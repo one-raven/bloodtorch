@@ -1,0 +1,118 @@
+namespace bloodtorch.optim
+
+/// Stochastic gradient descent, with PyTorch's momentum rule.
+pub struct Sgd<T> {
+    priv options: Sgd.Options
+    priv velocity: Vec<Vec<T>>
+}
+
+@derive(Copy)
+pub struct Sgd.Options {
+    pub rate: f64 = 0.01
+    pub momentum: f64 = 0.0
+    pub weight_decay: f64 = 0.0
+}
+
+pub fn Sgd.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params<T>, options: Sgd.Options) -> Sgd<T> {
+    Sgd { options, velocity: zeros_like(params) }
+}
+
+/// Moves every parameter that has a gradient one step downhill.
+pub fn Sgd.step<T: bloodtorch.Element + bloodtorch.Num>(mut o: Sgd<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
+    let rate = bloodtorch.Num.from_f64<T>(-o.options.rate)
+    let momentum = bloodtorch.Num.from_f64<T>(o.options.momentum)
+    let decay = bloodtorch.Num.from_f64<T>(o.options.weight_decay)
+    for i in 0..params.values.len() {
+        let .Some(g) = grads.get_view(params.at(i).var()) else { continue }
+        let xs = params.as_mut_slice(params.at(i))
+        for k in 0..g.len() {
+            let x = bloodtorch.Element.to_copy(xs[k])
+            let slope = plus_scaled(g.data[k], x, decay)
+            let v = plus_scaled(slope, o.velocity[i][k], momentum)
+            xs[k] = plus_scaled(x, v, rate)
+            o.velocity[i][k] = v
+        }
+    }
+}
+
+/// Adam, with PyTorch's defaults.
+pub struct Adam<T> {
+    priv options: Adam.Options
+    priv steps: u64
+    priv mean: Vec<Vec<T>>
+    priv square: Vec<Vec<T>>
+}
+
+@derive(Copy)
+pub struct Adam.Options {
+    pub rate: f64 = 0.001
+    pub beta1: f64 = 0.9
+    pub beta2: f64 = 0.999
+    pub epsilon: f64 = 0.00000001
+}
+
+pub fn Adam.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params<T>, options: Adam.Options) -> Adam<T> {
+    Adam { options, steps: 0, mean: zeros_like(params), square: zeros_like(params) }
+}
+
+/// Moves every parameter that has a gradient one step downhill.
+pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut o: Adam<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
+    o.steps += 1
+    let n = o.steps.to_f64()
+    let scales = Scales {
+        keep1: bloodtorch.Num.from_f64<T>(o.options.beta1)
+        take1: bloodtorch.Num.from_f64<T>(1.0 - o.options.beta1)
+        keep2: bloodtorch.Num.from_f64<T>(o.options.beta2)
+        take2: bloodtorch.Num.from_f64<T>(1.0 - o.options.beta2)
+        // Both averages start at zero, so early ones are too small by these factors.
+        rate: bloodtorch.Num.from_f64<T>(-o.options.rate / (1.0 - std.f64.pow(o.options.beta1, n)))
+        unbias: bloodtorch.Num.from_f64<T>(1.0 / (1.0 - std.f64.pow(o.options.beta2, n)).sqrt())
+        epsilon: bloodtorch.Num.from_f64<T>(o.options.epsilon)
+    }
+    for i in 0..params.values.len() {
+        let .Some(g) = grads.get_view(params.at(i).var()) else { continue }
+        let xs = params.as_mut_slice(params.at(i))
+        adam_run(mut xs, g.as_slice(), mut o.mean[i], mut o.square[i], scales)
+    }
+}
+
+/// One step's constants.
+@derive(Copy)
+priv struct Scales<T> {
+    keep1: T
+    take1: T
+    keep2: T
+    take2: T
+    rate: T
+    unbias: T
+    epsilon: T
+}
+
+/// Steps one parameter. Equal lengths let the compiler drop the bounds checks and use SIMD.
+priv fn adam_run<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>)
+    requires g.len() == xs.len() && mean.len() == xs.len() && square.len() == xs.len()
+{
+    for k in 0..xs.len() {
+        let (x, m, v) = adam_step(xs[k], g[k], mean[k], square[k], s)
+        xs[k] = x
+        mean[k] = m
+        square[k] = v
+    }
+}
+
+/// One weight's new value, and its new running averages of the gradient and of its square.
+@inline
+priv fn adam_step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(x: T, d: T, mean: T, square: T, s: Scales<T>) -> (T, T, T) from {} {
+    let m = plus_scaled(bloodtorch.Num.mul(mean, s.keep1), d, s.take1)
+    let v = plus_scaled(bloodtorch.Num.mul(square, s.keep2), bloodtorch.Num.mul(d, d), s.take2)
+    let spread = bloodtorch.Num.add(bloodtorch.Num.mul(bloodtorch.Float.sqrt(v), s.unbias), s.epsilon)
+    (plus_scaled(x, bloodtorch.Float.div(m, spread), s.rate), m, v)
+}
+
+priv fn zeros_like<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params<T>) -> Vec<Vec<T>> {
+    [Vec.filled(v.len(), bloodtorch.Num.zero<T>()) for v in params.values]
+}
+
+/// `x + y * by`.
+@inline
+priv fn plus_scaled<T: bloodtorch.Num>(x: T, y: T, by: T) -> T from {} { bloodtorch.Num.add(x, bloodtorch.Num.mul(y, by)) }

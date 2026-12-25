@@ -1,0 +1,25 @@
+namespace mnist.accelerate_tests
+
+test "the system BLAS agrees with pure Blood" {
+    let rng = std.rand.seeded(3)
+    let a = bloodtorch.Tensor.randn<f32>(mut rng, [2, 65, 40])
+    let b = bloodtorch.Tensor.randn<f32>(mut rng, [40, 33])
+    let slow = provide { blas.Ref } { a.matmul(b)? }
+    let fast = provide { blas.cblas.Sys, blas.cblas.Live } { a.matmul(b)? }
+    assert fast.shape() == [2, 65, 33]
+    assert fast.sub(slow)?.abs().max([], .Drop)?.item()? < 0.0001
+}
+
+test "the system BLAS multiplies 256 x 256 in under a millisecond" {
+    let rng = std.rand.seeded(3)
+    let a = bloodtorch.Tensor.randn<f32>(mut rng, [256, 256])
+    provide { blas.cblas.Sys, blas.cblas.Live } {
+        let best: u64 = std.u64.MAX
+        for _ in 0..50 {
+            let start = std.perf.now_ns()
+            let _ = a.matmul(a)?
+            best = std.num.min(best, std.perf.now_ns() - start)
+        }
+        assert dbg(best) < 1_000_000
+    }
+}

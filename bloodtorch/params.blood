@@ -1,0 +1,57 @@
+namespace bloodtorch
+
+/// A trainable tensor in a `Params`.
+@derive(Copy, Eq)
+pub struct Param { priv id: u64 }
+
+/// Every trainable tensor of a model, by name. Layers hold a `Param` and the values live here, so
+/// optimizers and files can reach all of them.
+pub struct Params<T> {
+    priv names: Vec<str>
+    priv values: Vec<Tensor<T>>
+}
+
+pub fn Params.new<T: Element>() -> Params<T> { Params { names: [], values: [] } }
+
+pub fn Params.add<T: Element>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param {
+    p.names.push(name.clone())
+    p.values.push(move value)
+    Param { id: p.values.len() - 1 }
+}
+
+pub fn Params.len<T>(p: Params<T>) -> u64 { p.values.len() }
+
+/// How many numbers the model trains.
+pub fn Params.element_count<T>(p: Params<T>) -> u64 {
+    let n: u64 = 0
+    for v in p.values { n += v.len() }
+    n
+}
+
+pub fn Params.value<T>(p: Params<T>, of: Param) -> view Tensor<T> from { p } { p.values[of.id] }
+
+/// A new tape that starts with a copy of every parameter.
+pub fn Params.to_tape<T: Element + Num + Float>(p: Params<T>) -> Tape<T> {
+    let t = Tape.new<T>()
+    for v in p.values {
+        let _ = t.leaf(v.view().to_tensor())
+    }
+    t
+}
+
+/// Where a tape made by `Params.to_tape` keeps this parameter.
+pub fn Param.var(p: Param) -> Var { Var { id: p.id } }
+
+/// The `i`th parameter added.
+pub fn Params.at<T>(p: Params<T>, i: u64) -> Param requires i < p.values.len() { Param { id: i } }
+
+/// Replaces a parameter's values. The shape has to stay the same.
+pub fn Params.set<T: Element>(mut p: Params<T>, of: Param, move value: Tensor<T>) fails { Error } {
+    if value.shape() != p.values[of.id].shape() {
+        fail .Mismatch { left: p.values[of.id].shape().to_vec(), right: value.shape().to_vec() }
+    }
+    p.values[of.id] = move value
+}
+
+/// A parameter's elements, to change in place.
+pub fn Params.as_mut_slice<T>(mut p: Params<T>, of: Param) -> [T] from { p } { p.values[of.id].data.view_of_mut() }

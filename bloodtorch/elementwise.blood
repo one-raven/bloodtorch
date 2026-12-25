@@ -1,0 +1,204 @@
+namespace bloodtorch
+
+/// How many elements of a stretched or gappy operand `zip` gathers at a time.
+const BLOCK: u64 = 1024
+
+/// Applies `f` to every element.
+///
+/// Calling `f` from one place in an `@inline` function lets the compiler build it into the loop
+/// and use SIMD. `zip` does the same. Zeroed outputs are cheap: the system hands out zeroed memory.
+@inline
+pub fn View.map<T: Element, U: Element>(v: View<T>, f: T -> U) -> Tensor<U> {
+    let n = v.len()
+    let whole = v.is_contiguous()
+    let copied: Vec<T> = if whole { [] } else { v.to_vec() }
+    let xs: [T] = if whole && n > 0 { v.data[v.offset..v.offset + n] } else { copied.view_of() }
+    let out = Vec.filled(n, Element.blank<U>())
+    let to = out.slice_mut(0, n)
+    for i in 0..n { to[i] = f(xs[i]) }
+    Tensor { data: out, shape: v.shape.clone() }
+}
+
+/// Broadcasts the operands together and applies `f` to each pair.
+@inline
+pub fn View.zip<T: Element, S: Element, U: Element>(a: View<T>, b: View<S>, f: (T, S) -> U) -> Tensor<U> fails { Error } {
+    let pair = Pair.new(a, b)?
+    let n = layout.len(pair.shape)
+    let out = Vec.filled(n, Element.blank<U>())
+    let whole = pair.dx == 1 && pair.dy == 1
+    let size = if whole { pair.len } else { std.num.min(pair.len, BLOCK) }
+    let left = Vec.filled(if pair.dx == 1 { 0 } else { size }, Element.blank<T>())
+    let right = Vec.filled(if pair.dy == 1 { 0 } else { size }, Element.blank<S>())
+    let done: u64 = 0
+    while pair.rows.next() is .Some(row) {
+        let at: u64 = 0
+        while at < pair.len {
+            let len = std.num.min(pair.len - at, size)
+            let xs = run_of(a.data, row.left + at * pair.dx, pair.dx, len, mut left)
+            let ys = run_of(b.data, row.right + at * pair.dy, pair.dy, len, mut right)
+            let to = out.slice_mut(done, done + len)
+            for i in 0..len { to[i] = f(xs[i], ys[i]) }
+            at += len
+            done += len
+        }
+    }
+    Tensor { data: out, shape: pair.shape.clone() }
+}
+
+/// How `zip` walks two operands: rows of `len` elements, `dx` and `dy` apart.
+priv struct Pair {
+    shape: Vec<u64>
+    rows: layout.Rows
+    len: u64
+    dx: u64
+    dy: u64
+}
+
+priv fn Pair.new<T, S>(a: View<T>, b: View<S>) -> Pair fails { Error } {
+    let shape = layout.broadcast(a.shape, b.shape)?
+    let x = a.expand(shape)?
+    let y = b.expand(shape)?
+    let start = layout.Row { left: x.offset, right: y.offset }
+    let n = layout.len(shape)
+    // With no gaps in either operand, the whole tensor is one row.
+    if x.is_contiguous() && y.is_contiguous() { return Pair { shape, rows: layout.Rows.new([n], [1], [1], start), len: n, dx: 1, dy: 1 } }
+    let last = shape.len() - 1
+    let rows = layout.Rows.new(shape, x.strides, y.strides, start)
+    Pair { len: shape[last], dx: x.strides[last], dy: y.strides[last], rows, shape }
+}
+
+/// `len` elements, `step` apart: borrowed where they are if they touch, and copied to `spare` if not.
+@inline
+priv fn run_of<T: Element>(data: [T], at: u64, step: u64, len: u64, mut spare: [T]) -> [T] from { data, spare } {
+    if step == 1 { return data[at..at + len] }
+    copy_spaced(mut spare[0..len], data[at..data.len()], step)
+    spare[0..len]
+}
+
+/// Converts between element types. Floats become integers by dropping the fraction.
+pub fn View.cast<T: Element + Num, U: Element + Num>(v: View<T>) -> Tensor<U> {
+    v.map { x => Num.from_f64<U>(Num.to_f64(x)) }
+}
+
+/// Takes from `a` where `mask` is true and from `b` elsewhere, broadcasting all three.
+pub fn choose<T: Element>(mask: View<bool>, a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+    let shape = layout.broadcast(mask.shape, layout.broadcast(a.shape, b.shape)?)?
+    let m = mask.expand(shape)?.to_vec()
+    let x = a.expand(shape)?.to_vec()
+    let y = b.expand(shape)?.to_vec()
+    Tensor { data: [if m[i] { Element.to_copy(x[i]) } else { Element.to_copy(y[i]) } for i in 0..m.len()], shape }
+}
+
+// ---- one operand
+
+pub fn View.neg<T: Element + Num>(v: View<T>) -> Tensor<T> { v.map { x => Num.neg(x) } }
+
+pub fn View.abs<T: Element + Num>(v: View<T>) -> Tensor<T> { v.map { x => Num.abs(x) } }
+
+pub fn View.sign<T: Element + Num>(v: View<T>) -> Tensor<T> { v.map { x => Num.sign(x) } }
+
+pub fn View.square<T: Element + Num>(v: View<T>) -> Tensor<T> { v.map { x => Num.mul(x, x) } }
+
+pub fn View.relu<T: Element + Num>(v: View<T>) -> Tensor<T> { v.map { x => if Num.lt(x, Num.zero<T>()) { Num.zero<T>() } else { Element.to_copy(x) } } }
+
+pub fn View.exp<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.exp(x) } }
+
+pub fn View.ln<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.ln(x) } }
+
+pub fn View.log2<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.log2(x) } }
+
+pub fn View.log10<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.log10(x) } }
+
+pub fn View.log1p<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.log1p(x) } }
+
+pub fn View.expm1<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.expm1(x) } }
+
+pub fn View.sqrt<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.sqrt(x) } }
+
+pub fn View.sin<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.sin(x) } }
+
+pub fn View.cos<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.cos(x) } }
+
+pub fn View.tan<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.tan(x) } }
+
+pub fn View.asin<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.asin(x) } }
+
+pub fn View.acos<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.acos(x) } }
+
+pub fn View.atan<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.atan(x) } }
+
+pub fn View.sinh<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.sinh(x) } }
+
+pub fn View.cosh<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.cosh(x) } }
+
+pub fn View.tanh<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.tanh(x) } }
+
+pub fn View.erf<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.erf(x) } }
+
+pub fn View.floor<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.floor(x) } }
+
+pub fn View.ceil<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.ceil(x) } }
+
+pub fn View.trunc<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.trunc(x) } }
+
+/// Rounds halves to even.
+pub fn View.round<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.round(x) } }
+
+pub fn View.recip<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.div(Num.one<T>(), x) } }
+
+pub fn View.rsqrt<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.div(Num.one<T>(), Float.sqrt(x)) } }
+
+pub fn View.sigmoid<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.div(Num.one<T>(), Num.add(Num.one<T>(), Float.exp(Num.neg(x)))) } }
+
+pub fn View.is_nan<T: Element + Num>(v: View<T>) -> Tensor<bool> { v.map { x => Num.is_nan(x) } }
+
+pub fn View.not(v: View<bool>) -> Tensor<bool> { v.map { x => !x } }
+
+// ---- two operands
+
+pub fn View.add<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Num.add(x, y) }? }
+
+pub fn View.sub<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Num.sub(x, y) }? }
+
+pub fn View.mul<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Num.mul(x, y) }? }
+
+/// The larger of each pair. NaN wins.
+pub fn View.maximum<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Num.maximum(x, y) }? }
+
+/// The smaller of each pair. NaN wins.
+pub fn View.minimum<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Num.minimum(x, y) }? }
+
+pub fn View.div<T: Element + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Float.div(x, y) }? }
+
+pub fn View.pow<T: Element + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Float.pow(x, y) }? }
+
+pub fn View.atan2<T: Element + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } { a.zip(b) { x, y => Float.atan2(x, y) }? }
+
+pub fn View.equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.eq(x, y) }? }
+
+pub fn View.not_equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => !Num.eq(x, y) }? }
+
+pub fn View.less<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.lt(x, y) }? }
+
+pub fn View.less_equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.le(x, y) }? }
+
+pub fn View.greater<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.lt(y, x) }? }
+
+pub fn View.greater_equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.le(y, x) }? }
+
+pub fn View.and(a: View<bool>, b: View<bool>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => x && y }? }
+
+pub fn View.or(a: View<bool>, b: View<bool>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => x || y }? }
+
+pub fn View.xor(a: View<bool>, b: View<bool>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => x != y }? }
+
+// ---- a tensor and a number
+
+pub fn View.add_scalar<T: Element + Num>(v: View<T>, n: T) -> Tensor<T> { v.map { x => Num.add(x, n) } }
+
+pub fn View.mul_scalar<T: Element + Num>(v: View<T>, n: T) -> Tensor<T> { v.map { x => Num.mul(x, n) } }
+
+pub fn View.pow_scalar<T: Element + Num + Float>(v: View<T>, n: T) -> Tensor<T> { v.map { x => Float.pow(x, n) } }
+
+/// Limits each element to `lo..=hi`. NaN stays NaN.
+pub fn View.clamp<T: Element + Num>(v: View<T>, lo: T, hi: T) -> Tensor<T> { v.map { x => if Num.lt(x, lo) { Element.to_copy(lo) } else if Num.lt(hi, x) { Element.to_copy(hi) } else { Element.to_copy(x) } } }

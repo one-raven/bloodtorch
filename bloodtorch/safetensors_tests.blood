@@ -1,0 +1,26 @@
+namespace bloodtorch.safetensors_tests
+
+priv fn model(seed: u64) -> bloodtorch.Params<f32> {
+    let params = bloodtorch.Params.new<f32>()
+    let rng = std.rand.seeded(seed)
+    let _ = bloodtorch.nn.Linear.new(mut params, mut rng, "one", 3, 2)
+    params
+}
+
+test "weights survive a round trip" {
+    let (a, b) = (model(1), model(2))
+    let bytes = bloodtorch.safetensors.encode(a)
+    assert bloodtorch.safetensors.encode(b).view_of() != bytes.view_of()
+    bloodtorch.safetensors.decode_into(mut b, bytes.view_of())?
+    assert bloodtorch.safetensors.encode(b).view_of() == bytes.view_of()
+}
+
+test "bad files are refused" {
+    let a = model(1)
+    let bytes = bloodtorch.safetensors.encode(a)
+    let cut = bytes.view_of()[0..bytes.len() - 1]
+    assert (try { bloodtorch.safetensors.decode_into(mut a, cut)? }) is .Err(bloodtorch.safetensors.Error.Malformed)
+    assert (try { bloodtorch.safetensors.decode_into(mut a, [])? }) is .Err(bloodtorch.safetensors.Error.Malformed)
+    let _ = a.add("extra", bloodtorch.Tensor.ones<f32>([1]))
+    assert (try { bloodtorch.safetensors.decode_into(mut a, bytes.view_of())? }) is .Err(bloodtorch.safetensors.Error.Missing { .. })
+}

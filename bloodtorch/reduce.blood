@@ -1,0 +1,210 @@
+namespace bloodtorch
+
+/// What a reduction does with the dimensions it reduces.
+@derive(Copy, Eq)
+pub enum Reduced {
+    /// Leave each one in the shape with size 1.
+    Keep
+    /// Remove them from the shape.
+    Drop
+}
+
+/// Hands `f` the elements along `dims` as one run, once for each index of the other dimensions.
+/// No `dims` means all of them.
+pub fn View.fold<T: Element, U>(v: View<T>, dims: [i64], reduced: Reduced, f: [T] -> U from {}) -> Tensor<U> fails { Error } {
+    let rank = v.shape.len()
+    let mask = layout.mask(dims, rank)?
+    let kept = [i.to_i64() for i in 0..rank if !mask[i]]
+    let gone = [i.to_i64() for i in 0..rank if mask[i]]
+    let shape = match reduced {
+        .Keep => [if mask[i] { 1 } else { v.shape[i] } for i in 0..rank]
+        .Drop => [v.shape[i] for i in 0..rank if !mask[i]]
+    }
+    kept.append_move(move gone)
+    let runs = layout.len(shape)
+    let len: u64 = 1
+    for i in 0..rank {
+        if mask[i] { len *= v.shape[i] }
+    }
+    let ordered = v.permute(kept)?
+    if ordered.is_contiguous() && runs * len > 0 {
+        let items = v.data[v.offset..v.offset + runs * len]
+        return Tensor { data: [f(items[i * len..(i + 1) * len]) for i in 0..runs], shape }
+    }
+    let items = ordered.to_vec()
+    Tensor { data: [f(items[i * len..(i + 1) * len]) for i in 0..runs], shape }
+}
+
+/// Rewrites each run of elements along `dim` in place, in a copy.
+pub fn View.along<T: Element>(v: View<T>, dim: i64, f: (mut [T]) -> ()) -> Tensor<T> fails { Error } {
+    let i = layout.dim(dim, v.shape.len())?
+    let len = v.shape[i]
+    let t = v.transpose(dim, -1)?.to_tensor()
+    if len > 0 {
+        for r in 0..t.data.len() / len { f(mut t.data[r * len..(r + 1) * len]) }
+    }
+    if i + 1 == v.shape.len() { return t }
+    t.view().transpose(dim, -1)?.to_tensor()
+}
+
+priv fn has(xs: [bool], want: bool) -> bool {
+    for x in xs {
+        if x == want { return true }
+    }
+    false
+}
+
+priv fn max_index<T: Element + Num>(xs: [T]) -> u64 {
+    let best: u64 = 0
+    for i in 0..xs.len() {
+        if Num.is_nan(xs[i]) { return i }
+        if Num.lt(xs[best], xs[i]) { best = i }
+    }
+    best
+}
+
+priv fn min_index<T: Element + Num>(xs: [T]) -> u64 {
+    let best: u64 = 0
+    for i in 0..xs.len() {
+        if Num.is_nan(xs[i]) { return i }
+        if Num.lt(xs[i], xs[best]) { best = i }
+    }
+    best
+}
+
+priv fn squares_from<T: Element + Num>(xs: [T], center: f64) -> f64 {
+    let total: f64 = 0.0
+    for x in xs {
+        let d = Num.to_f64(x) - center
+        total += d * d
+    }
+    total
+}
+
+priv fn check_runs<T>(v: View<T>, dims: [i64]) fails { Error } {
+    let mask = layout.mask(dims, v.shape.len())?
+    for i in 0..mask.len() {
+        if mask[i] && v.shape[i] == 0 { fail .Empty }
+    }
+}
+
+pub fn View.sum<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    v.fold(dims, reduced) { xs => Num.sum(xs) }?
+}
+
+pub fn View.mean<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    v.fold(dims, reduced) { xs => Float.div(Num.sum(xs), Num.from_f64<T>(xs.len().to_f64())) }?
+}
+
+pub fn View.prod<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    v.fold(dims, reduced) { xs => {
+        let total = Num.one<T>()
+        for x in xs { total = Num.mul(total, x) }
+        total
+    } }?
+}
+
+/// The largest element. NaN wins.
+pub fn View.max<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    check_runs(v, dims)?
+    v.fold(dims, reduced) { xs => Num.max(xs) }?
+}
+
+/// The smallest element. NaN wins.
+pub fn View.min<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    check_runs(v, dims)?
+    v.fold(dims, reduced) { xs => Num.min(xs) }?
+}
+
+/// Where the largest element is. The first one wins a tie.
+pub fn View.argmax<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<i64> fails { Error } {
+    check_runs(v, dims)?
+    v.fold(dims, reduced) { xs => max_index(xs).to_i64() }?
+}
+
+/// Where the smallest element is. The first one wins a tie.
+pub fn View.argmin<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<i64> fails { Error } {
+    check_runs(v, dims)?
+    v.fold(dims, reduced) { xs => min_index(xs).to_i64() }?
+}
+
+/// Divides by `n - correction`: 1 for a sample, 0 for a whole population.
+pub fn View.variance<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced, correction: f64) -> Tensor<T> fails { Error } {
+    v.fold(dims, reduced) { xs => {
+        let n = xs.len().to_f64()
+        let mean = Num.to_f64(Num.sum(xs)) / n
+        Num.from_f64<T>(squares_from(xs, mean) / (n - correction))
+    } }?
+}
+
+/// The square root of the sum of squares.
+pub fn View.norm<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    v.fold(dims, reduced) { xs => Num.from_f64<T>(squares_from(xs, 0.0).sqrt()) }?
+}
+
+pub fn View.any(v: View<bool>, dims: [i64], reduced: Reduced) -> Tensor<bool> fails { Error } {
+    v.fold(dims, reduced) { xs => has(xs, true) }?
+}
+
+pub fn View.all(v: View<bool>, dims: [i64], reduced: Reduced) -> Tensor<bool> fails { Error } {
+    v.fold(dims, reduced) { xs => !has(xs, false) }?
+}
+
+/// `ln(sum(exp(x)))` without overflow.
+pub fn View.logsumexp<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+    let top = v.max(dims, .Keep)?
+    let sums = v.sub(top.view())?.exp().sum(dims, .Keep)?
+    let out = sums.ln().add(top)?
+    match reduced {
+        .Keep => out
+        .Drop => out.sum(dims, .Drop)?
+    }
+}
+
+/// The running total along `dim`.
+pub fn View.cumsum<T: Element + Num>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
+    v.along(dim) { mut xs =>
+        let total = Num.zero<T>()
+        for x in mut xs {
+            total = Num.add(total, x)
+            x = Element.to_copy(total)
+        }
+    }?
+}
+
+/// Scales each run along `dim` to positive numbers that add up to 1.
+pub fn View.softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
+    v.along(dim) { mut xs =>
+        let top = Num.max(xs)
+        for x in mut xs { x = Float.exp(Num.sub(x, top)) }
+        let total = Num.sum(xs)
+        for x in mut xs { x = Float.div(x, total) }
+    }?
+}
+
+/// `softmax(dim).ln()`, without losing small probabilities.
+pub fn View.log_softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
+    v.along(dim) { mut xs =>
+        let top = Num.max(xs)
+        let parts = [Float.exp(Num.sub(x, top)) for x in xs]
+        let log_total = Num.add(top, Float.ln(Num.sum(parts)))
+        for x in mut xs { x = Num.sub(x, log_total) }
+    }?
+}
+
+/// Adds up whatever broadcasting repeated, giving back a tensor of shape `to`. This is how a
+/// gradient returns to the shape of its operand.
+pub fn View.sum_to<T: Element + Num>(v: View<T>, to: [u64]) -> Tensor<T> fails { Error } {
+    let _ = v.expand_check(to)?
+    let lead = v.shape.len() - to.len()
+    let dims = [i.to_i64() for i in 0..v.shape.len() if i < lead || (to[i - lead] == 1 && v.shape[i] != 1)]
+    if dims.len() == 0 { return v.to_tensor() }
+    Tensor { data: v.sum(dims, .Keep)?.into_vec(), shape: to.to_vec() }
+}
+
+/// Refuses unless `to` broadcasts to this view's shape.
+priv fn View.expand_check<T>(v: View<T>, to: [u64]) fails { Error } {
+    if to.len() > v.shape.len() || layout.broadcast(v.shape, to)? != v.shape {
+        fail .Broadcast { left: v.shape.clone(), right: to.to_vec() }
+    }
+}

@@ -1,0 +1,310 @@
+namespace bloodtorch
+
+/// A value on a `Tape`.
+@derive(Copy, Eq)
+pub struct Var { priv id: u64 }
+
+/// Records each operation as it runs, so `backward` can work out gradients.
+///
+/// The tape owns every value it records. Make one per training step and drop it afterwards.
+pub struct Tape<T> { priv nodes: Vec<Node<T>> }
+
+priv struct Node<T> {
+    value: Tensor<T>
+    op: Op<T>
+    /// Whether `backward` should work out a gradient for it.
+    tracked: bool
+}
+
+/// How a node was made, with whatever its gradient needs beyond the values themselves.
+priv enum Op<T> {
+    Leaf
+    Constant
+    Add { a: Var, b: Var }
+    Sub { a: Var, b: Var }
+    Mul { a: Var, b: Var }
+    Div { a: Var, b: Var }
+    MatMul { a: Var, b: Var }
+    MatMulTransposed { a: Var, b: Var }
+    Scale { x: Var, by: T }
+    Relu { x: Var }
+    Sigmoid { x: Var }
+    Tanh { x: Var }
+    Exp { x: Var }
+    Ln { x: Var }
+    Sqrt { x: Var }
+    Sum { x: Var, dims: Vec<i64> }
+    Reshape { x: Var }
+    Transpose { x: Var, a: i64, b: i64 }
+    LogSoftmax { x: Var, dim: i64 }
+    Gather { x: Var, dim: i64, index: Tensor<i64> }
+}
+
+/// Whether any operand needs a gradient, so the result does too.
+priv fn Tape.tracks<T>(t: Tape<T>, op: Op<T>) -> bool {
+    match op {
+        .Leaf => true
+        .Constant => false
+        .Add { a, b } => t.nodes[a.id].tracked || t.nodes[b.id].tracked
+        .Sub { a, b } => t.nodes[a.id].tracked || t.nodes[b.id].tracked
+        .Mul { a, b } => t.nodes[a.id].tracked || t.nodes[b.id].tracked
+        .Div { a, b } => t.nodes[a.id].tracked || t.nodes[b.id].tracked
+        .MatMul { a, b } => t.nodes[a.id].tracked || t.nodes[b.id].tracked
+        .MatMulTransposed { a, b } => t.nodes[a.id].tracked || t.nodes[b.id].tracked
+        .Scale { x, .. } => t.nodes[x.id].tracked
+        .Relu { x } => t.nodes[x.id].tracked
+        .Sigmoid { x } => t.nodes[x.id].tracked
+        .Tanh { x } => t.nodes[x.id].tracked
+        .Exp { x } => t.nodes[x.id].tracked
+        .Ln { x } => t.nodes[x.id].tracked
+        .Sqrt { x } => t.nodes[x.id].tracked
+        .Sum { x, .. } => t.nodes[x.id].tracked
+        .Reshape { x } => t.nodes[x.id].tracked
+        .Transpose { x, .. } => t.nodes[x.id].tracked
+        .LogSoftmax { x, .. } => t.nodes[x.id].tracked
+        .Gather { x, .. } => t.nodes[x.id].tracked
+    }
+}
+
+/// What `backward` found: a gradient for each tracked value that affects the result.
+pub struct Grads<T> { priv each: Map<u64, Tensor<T>> }
+
+/// The gradient of the result with respect to `v`, or `.None` if `v` doesn't affect it.
+pub fn Grads.get_view<T>(g: Grads<T>, v: Var) -> Option<view Tensor<T>> from { g } {
+    g.each.get_view(v.id)
+}
+
+pub fn Tape.new<T: Element + Num + Float>() -> Tape<T> { Tape { nodes: [] } }
+
+priv fn Tape.push<T: Element>(mut t: Tape<T>, move value: Tensor<T>, move op: Op<T>) -> Var {
+    let tracked = t.tracks(op)
+    t.nodes.push(Node { value, op, tracked })
+    Var { id: t.nodes.len() - 1 }
+}
+
+/// Puts a value on the tape that needs a gradient, such as a parameter.
+pub fn Tape.leaf<T: Element>(mut t: Tape<T>, move value: Tensor<T>) -> Var { t.push(move value, .Leaf) }
+
+/// Puts a value on the tape that needs no gradient, such as a batch of training data. `backward`
+/// skips the work it would take.
+pub fn Tape.constant<T: Element>(mut t: Tape<T>, move value: Tensor<T>) -> Var { t.push(move value, .Constant) }
+
+pub fn Tape.value<T>(t: Tape<T>, v: Var) -> view Tensor<T> from { t } { t.nodes[v.id].value }
+
+pub fn Tape.add<T: Element + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var fails { Error } {
+    let out = t.value(a).add(t.value(b))?
+    t.push(move out, .Add { a, b })
+}
+
+pub fn Tape.sub<T: Element + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var fails { Error } {
+    let out = t.value(a).sub(t.value(b))?
+    t.push(move out, .Sub { a, b })
+}
+
+pub fn Tape.mul<T: Element + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var fails { Error } {
+    let out = t.value(a).mul(t.value(b))?
+    t.push(move out, .Mul { a, b })
+}
+
+pub fn Tape.div<T: Element + Num + Float>(mut t: Tape<T>, a: Var, b: Var) -> Var fails { Error } {
+    let out = t.value(a).div(t.value(b))?
+    t.push(move out, .Div { a, b })
+}
+
+/// The matrix product. Both operands need at least two dimensions.
+pub fn Tape.matmul<T: Element + Num + Precision>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { blas.Blas } fails { Error, blas.Error } {
+    let (x, y) = (t.value(a), t.value(b))
+    if x.rank() < 2 || y.rank() < 2 { fail Error.MatMul { left: x.shape().to_vec(), right: y.shape().to_vec() } }
+    let out = x.matmul(y)?
+    t.push(move out, .MatMul { a, b })
+}
+
+/// The matrix product of `a` and the transpose of `b`, without a transposed copy. Both are matrices.
+pub fn Tape.matmul_transposed<T: Element + Num + Precision>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { blas.Blas } fails { Error, blas.Error } {
+    let (x, y) = (t.value(a), t.value(b))
+    if x.rank() != 2 || y.rank() != 2 { fail Error.MatMul { left: x.shape().to_vec(), right: y.shape().to_vec() } }
+    let out = x.view().matmul(y.view().transpose(0, 1)?)?
+    t.push(move out, .MatMulTransposed { a, b })
+}
+
+pub fn Tape.scale<T: Element + Num>(mut t: Tape<T>, x: Var, by: T) -> Var {
+    let out = t.value(x).mul_scalar(by)
+    t.push(move out, .Scale { x, by: Element.to_copy(by) })
+}
+
+pub fn Tape.relu<T: Element + Num>(mut t: Tape<T>, x: Var) -> Var {
+    let out = t.value(x).relu()
+    t.push(move out, .Relu { x })
+}
+
+pub fn Tape.sigmoid<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var {
+    let out = t.value(x).sigmoid()
+    t.push(move out, .Sigmoid { x })
+}
+
+pub fn Tape.tanh<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var {
+    let out = t.value(x).tanh()
+    t.push(move out, .Tanh { x })
+}
+
+pub fn Tape.exp<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var {
+    let out = t.value(x).exp()
+    t.push(move out, .Exp { x })
+}
+
+pub fn Tape.ln<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var {
+    let out = t.value(x).ln()
+    t.push(move out, .Ln { x })
+}
+
+pub fn Tape.sqrt<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var {
+    let out = t.value(x).sqrt()
+    t.push(move out, .Sqrt { x })
+}
+
+/// Adds up `dims`, which stay in the shape with size 1. No `dims` means all of them.
+pub fn Tape.sum<T: Element + Num>(mut t: Tape<T>, x: Var, dims: [i64]) -> Var fails { Error } {
+    let out = t.value(x).sum(dims, .Keep)?
+    t.push(move out, .Sum { x, dims: dims.to_vec() })
+}
+
+/// The mean over `dims`, which stay in the shape with size 1.
+pub fn Tape.mean<T: Element + Num + Float>(mut t: Tape<T>, x: Var, dims: [i64]) -> Var fails { Error } {
+    let total = t.sum(x, dims)?
+    let count = t.value(x).len().to_f64() / t.value(total).len().to_f64()
+    t.scale(total, Num.from_f64<T>(1.0 / count))
+}
+
+pub fn Tape.reshape<T: Element>(mut t: Tape<T>, x: Var, shape: [i64]) -> Var fails { Error } {
+    let out = t.value(x).view().reshape(shape)?.to_tensor()
+    t.push(move out, .Reshape { x })
+}
+
+pub fn Tape.transpose<T: Element>(mut t: Tape<T>, x: Var, a: i64, b: i64) -> Var fails { Error } {
+    let out = t.value(x).view().transpose(a, b)?.to_tensor()
+    t.push(move out, .Transpose { x, a, b })
+}
+
+pub fn Tape.log_softmax<T: Element + Num + Float>(mut t: Tape<T>, x: Var, dim: i64) -> Var fails { Error } {
+    let out = t.value(x).log_softmax(dim)?
+    t.push(move out, .LogSoftmax { x, dim })
+}
+
+/// Picks one element along `dim` for each entry of `index`.
+pub fn Tape.gather<T: Element>(mut t: Tape<T>, x: Var, dim: i64, move index: Tensor<i64>) -> Var fails { Error } {
+    let out = t.value(x).view().gather(dim, index.view())?
+    t.push(move out, .Gather { x, dim, index })
+}
+
+/// The mean cross-entropy between rows of scores and the class each row should have.
+pub fn Tape.cross_entropy<T: Element + Num + Float>(mut t: Tape<T>, scores: Var, classes: [i64]) -> Var fails { Error } {
+    let index = Tensor.from_vec(classes.to_vec(), [classes.len(), 1])?
+    let logs = t.log_softmax(scores, 1)?
+    let picked = t.gather(logs, 1, move index)?
+    let mean = t.mean(picked, [])?
+    t.scale(mean, Num.neg(Num.one<T>()))
+}
+
+/// The mean of the squared differences.
+pub fn Tape.mse<T: Element + Num + Float>(mut t: Tape<T>, got: Var, want: Var) -> Var fails { Error } {
+    let d = t.sub(got, want)?
+    let square = t.mul(d, d)?
+    t.mean(square, [])?
+}
+
+/// Works back from `result`, which holds one element, to the gradient of every value behind it.
+pub fn Tape.backward<T: Element + Num + Float + Precision>(t: Tape<T>, result: Var) -> Grads<T> needs { blas.Blas } fails { Error, blas.Error } {
+    let last = t.value(result)
+    if last.len() != 1 { fail Error.Count { expected: 1, actual: last.len() } }
+    let grads: Grads<T> = Grads { each: Map.new() }
+    grads.each.insert(result.id, Tensor.ones<T>(last.shape()))
+    let id = result.id + 1
+    while id > 0 {
+        id -= 1
+        // Later nodes are done, so this gradient is complete.
+        let .Some(g) = grads.each.remove(id) else { continue }
+        t.spread(id, g, mut grads)?
+        grads.each.insert(id, move g)
+    }
+    grads
+}
+
+/// Adds one node's share to the gradient of each of its operands.
+priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g: Tensor<T>, mut grads: Grads<T>) needs { blas.Blas } fails { Error, blas.Error } {
+    let out = t.nodes[id].value
+    match t.nodes[id].op {
+        .Leaf => {}
+        .Constant => {}
+        .Add { a, b } => {
+            grads.accumulate(t, a, g.view().to_tensor())?
+            grads.accumulate(t, b, g.view().to_tensor())?
+        }
+        .Sub { a, b } => {
+            grads.accumulate(t, a, g.view().to_tensor())?
+            grads.accumulate(t, b, g.neg())?
+        }
+        .Mul { a, b } => {
+            grads.accumulate(t, a, g.mul(t.value(b))?)?
+            grads.accumulate(t, b, g.mul(t.value(a))?)?
+        }
+        .Div { a, b } => {
+            let by_a = g.div(t.value(b))?
+            let by_b = by_a.mul(out)?.neg()
+            grads.accumulate(t, a, move by_a)?
+            grads.accumulate(t, b, move by_b)?
+        }
+        .MatMul { a, b } => {
+            if t.nodes[a.id].tracked { grads.accumulate(t, a, g.view().matmul(t.value(b).view().transpose(-1, -2)?)?)? }
+            if t.nodes[b.id].tracked { grads.accumulate(t, b, t.value(a).view().transpose(-1, -2)?.matmul(g.view())?)? }
+        }
+        .MatMulTransposed { a, b } => {
+            if t.nodes[a.id].tracked { grads.accumulate(t, a, g.matmul(t.value(b))?)? }
+            if t.nodes[b.id].tracked { grads.accumulate(t, b, g.view().transpose(0, 1)?.matmul(t.value(a).view())?)? }
+        }
+        .Scale { x, by } => grads.accumulate(t, x, g.mul_scalar(by))?
+        .Relu { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => if Num.lt(Num.zero<T>(), y) { Element.to_copy(d) } else { Num.zero<T>() } }?)?
+        .Sigmoid { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => Num.mul(d, Num.mul(y, Num.sub(Num.one<T>(), y))) }?)?
+        .Tanh { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => Num.mul(d, Num.sub(Num.one<T>(), Num.mul(y, y))) }?)?
+        .Exp { x } => grads.accumulate(t, x, g.mul(out)?)?
+        .Ln { x } => grads.accumulate(t, x, g.div(t.value(x))?)?
+        .Sqrt { x } => grads.accumulate(t, x, g.div(out.add(out)?)?)?
+        .Sum { x, .. } => grads.accumulate(t, x, g.view().expand(t.value(x).shape())?.to_tensor())?
+        .Reshape { x } => {
+            let back = Tensor.from_vec(g.view().to_vec(), t.value(x).shape())?
+            grads.accumulate(t, x, move back)?
+        }
+        .Transpose { x, a, b } => grads.accumulate(t, x, g.view().transpose(a, b)?.to_tensor())?
+        .LogSoftmax { x, dim } => {
+            let total = g.sum([dim], .Keep)?
+            grads.accumulate(t, x, g.sub(out.exp().mul(total)?)?)?
+        }
+        .Gather { x, dim, index } => grads.accumulate(t, x, scatter_add(t.value(x).shape(), dim, index.view(), g)?)?
+    }
+}
+
+/// Adds `g` to the gradient of `v`, first undoing any broadcasting `v` went through.
+priv fn Grads.accumulate<T: Element + Num>(mut grads: Grads<T>, t: Tape<T>, v: Var, move g: Tensor<T>) fails { Error } {
+    if !t.nodes[v.id].tracked { return }
+    let own = if g.shape() == t.value(v).shape() { g } else { g.sum_to(t.value(v).shape())? }
+    let total = if grads.each.get_view(v.id) is .Some(so_far) { so_far.add(own)? } else { own }
+    grads.each.insert(v.id, move total)
+}
+
+/// The reverse of `gather`: zeros of `shape`, plus each element of `src` at the place `index` names.
+pub fn scatter_add<T: Element + Num>(shape: [u64], dim: i64, index: View<i64>, src: Tensor<T>) -> Tensor<T> fails { Error } {
+    let d = layout.dim(dim, shape.len())?
+    if index.shape() != src.shape() || index.rank() != shape.len() { fail .Mismatch { left: index.shape().to_vec(), right: src.shape().to_vec() } }
+    let out = Tensor.zeros<T>(shape)
+    let picks = index.to_vec()
+    let steps = layout.strides(index.shape())
+    let strides = layout.strides(shape)
+    for i in 0..picks.len() {
+        if picks[i] < 0 || picks[i].to_u64() >= shape[d] { fail .Index { index: picks[i], size: shape[d] } }
+        let at = picks[i].to_u64() * strides[d]
+        for j in 0..steps.len() {
+            if j != d { at += i / steps[j] % index.shape()[j] * strides[j] }
+        }
+        out.data[at] = Num.add(out.data[at], src.as_slice()[i])
+    }
+    out
+}

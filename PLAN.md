@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: scaffold only, no tensor code yet.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -15,29 +15,69 @@ It declares 2,605 operators in `native_functions.yaml`. Token counts assume 3.2 
 
 ## Token estimates
 
+These were guesses made before any code existed:
+
 | Scope | Finished Blood code | Output tokens | All tokens, mostly cached input |
 |---|---|---|---|
 | 1. Small core | 0.4-0.6M | 1.5-3M | 50-150M |
 | 2. Useful CPU library | 3-5M | 10-15M | 0.4-0.9B |
 | 3. Everything, with tests | about 56M | 110-220M | 4-13B |
 
-Assumptions: each finished token costs 2-5 output tokens after rewrites and debugging, and agents re-read about 30-60 tokens of context per token written. These are guesses until step 3 below replaces them with measurements.
+What the small core has really used so far (2026-12-24): 92k output tokens and 8.3M in all, for about 27k tokens of finished code, not counting generated tests.
 
-## Scope 1: small core (start here)
+- Output per finished token was 3.4, inside the 2-5 that was assumed.
+- Total per output token was about 90, above the 30-60 that was assumed.
+- The code came out far smaller than guessed. Scopes 2 and 3 may be too high for the same reason, but they also hold the harder parts, so they stay as they are until some of scope 2 is measured.
 
-- Tensors: shape, strides, views, broadcasting, `f32`/`f64`/`i64`/`bool`
-- About 150 CPU operators
-- Reverse-mode autograd
-- Basic layers, losses, SGD and Adam
-- Saving and loading weights
-- Done when: a small MNIST classifier trains, and operators and gradients match PyTorch within tolerance
+## Scope 1: small core
+
+Done:
+
+- `Tensor<T>` owns its elements and `View<T>` borrows them with strides. `f32`, `f64`, `i64` and `bool`.
+- 112 differently named public functions, of about 150 planned
+- Reverse-mode autograd: `Tape`
+- `nn.Linear`, cross-entropy and MSE losses, SGD with momentum, Adam
+- Weights in the safetensors format. PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
+
+Not done:
+
+- The other operators: convolution, pooling, sorting, integer division, einsum and more
+- Layers beyond `Linear`: embedding, layer norm, dropout, convolution
+- Threads: every operator runs on one core, apart from any threads Accelerate starts itself
+
+### Speed
+
+Measured 2026-12-25 on an M4 Pro against PyTorch 2.16.0. An MNIST epoch takes 107-117 ms. PyTorch's best setup (one thread, fused Adam) takes 156 ms, and its default Adam 199 ms.
+
+Microseconds for a million `f32`:
+
+| Operation | Blood | PyTorch, 1 thread | PyTorch, 10 threads |
+|---|---|---|---|
+| `exp` | 428 | 654 | 110 |
+| `softmax` | 859 | 983 | 156 |
+| `sum` | 36 | 36 | 41 |
+| `relu` | 78 | 79 | 47 |
+| `add` | 80 | 67 | 46 |
+| `add` a row | 104 | 63 | 45 |
+| transposed copy | 392 | 295 | 79 |
+
+Matrix products use Accelerate in both. Blood's own `blas.Ref` is about 500x slower.
+
+A closure is only built into a loop, where SIMD can reach it, if the function taking it is `@inline`, calls it from one place, and has no `from {}` on the closure's type.
 
 Not included: GPU backends, `torch.compile`, distributed, quantization, ONNX, Python bindings.
 
-## First steps
+## Commands
 
-1. Tensor storage, shapes and views, with tests
-2. Elementwise operators, reductions and `matmul` (try Blood's `blas` package first; it is marked early)
-3. Record the real tokens used for steps 1-2 and redo the table above
-4. Autograd, with gradients checked against finite differences
-5. Layers, optimizers, then the MNIST run
+```sh
+blood test                 # 172 tests, 156 of them generated from PyTorch's answers
+tools/fetch_mnist.sh
+blood build mnist.main -o ./mnist-train && ./mnist-train data
+uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
+uv run --no-project --with torch --with safetensors --with numpy python tools/verify_mnist.py
+blood bench -k ops_bench   # compare with the next line
+uv run --no-project --with torch --with numpy python tools/bench_ops.py
+python3 tools/usage.py     # five-hour Claude usage; exits 1 at 90%
+```
+
+Work pauses when the five-hour usage reaches 90% and picks up after it resets.

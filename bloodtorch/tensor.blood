@@ -1,0 +1,301 @@
+namespace bloodtorch
+
+/// An n-dimensional array that owns its elements, stored row by row with no gaps.
+@derive(Eq)
+pub struct Tensor<T> {
+    priv data: Vec<T>
+    priv shape: Vec<u64>
+}
+
+/// A tensor's elements borrowed under some shape and strides. Transposing, slicing and expanding
+/// make a new view and copy nothing.
+pub struct View<T> {
+    priv data: [T]
+    priv shape: Vec<u64>
+    priv strides: Vec<u64>
+    priv offset: u64
+}
+
+const TILE: u64 = 16
+
+// ---- making tensors
+
+/// Takes over `data`, which has to hold exactly as many elements as `shape` asks for.
+pub fn Tensor.from_vec<T: Element>(move data: Vec<T>, shape: [u64]) -> Tensor<T> fails { Error } {
+    let n = layout.len(shape)
+    if n != data.len() { fail .Count { expected: n, actual: data.len() } }
+    Tensor { data, shape: shape.to_vec() }
+}
+
+pub fn Tensor.scalar<T: Element>(move x: T) -> Tensor<T> { Tensor { data: [x], shape: [] } }
+
+pub fn Tensor.full<T: Element>(shape: [u64], move x: T) -> Tensor<T> {
+    Tensor { data: Vec.filled(layout.len(shape), x), shape: shape.to_vec() }
+}
+
+pub fn Tensor.zeros<T: Element + Num>(shape: [u64]) -> Tensor<T> { Tensor.full(shape, Num.zero<T>()) }
+
+pub fn Tensor.ones<T: Element + Num>(shape: [u64]) -> Tensor<T> { Tensor.full(shape, Num.one<T>()) }
+
+/// The `n x n` identity matrix.
+pub fn Tensor.eye<T: Element + Num>(n: u64) -> Tensor<T> {
+    let t = Tensor.zeros<T>([n, n])
+    for i in 0..n { t.data[i * n + i] = Num.one<T>() }
+    t
+}
+
+/// `start`, `start + step`, ... for `n` elements.
+pub fn Tensor.arange<T: Element + Num>(start: f64, step: f64, n: u64) -> Tensor<T> {
+    let data = [Num.from_f64<T>(start + step * i.to_f64()) for i in 0..n]
+    Tensor { data, shape: [n] }
+}
+
+/// Uniform in `[0, 1)`.
+pub fn Tensor.rand<T: Element + Num>(mut rng: std.rand.Rng, shape: [u64]) -> Tensor<T> {
+    let data = [Num.from_f64<T>(rng.unit_f32().to_f64()) for _ in 0..layout.len(shape)]
+    Tensor { data, shape: shape.to_vec() }
+}
+
+/// Normal with mean 0 and standard deviation 1.
+pub fn Tensor.randn<T: Element + Num>(mut rng: std.rand.Rng, shape: [u64]) -> Tensor<T> {
+    let data = [Num.from_f64<T>(rng.normal()) for _ in 0..layout.len(shape)]
+    Tensor { data, shape: shape.to_vec() }
+}
+
+// ---- reading tensors
+
+pub fn Tensor.shape<T>(t: Tensor<T>) -> [u64] { t.shape.view_of() }
+
+pub fn Tensor.rank<T>(t: Tensor<T>) -> u64 { t.shape.len() }
+
+pub fn Tensor.len<T>(t: Tensor<T>) -> u64 { t.data.len() }
+
+/// Every element in row-major order.
+pub fn Tensor.as_slice<T>(t: Tensor<T>) -> [T] { t.data.view_of() }
+
+pub fn Tensor.as_mut_slice<T>(mut t: Tensor<T>) -> [T] { t.data.view_of_mut() }
+
+pub fn Tensor.into_vec<T>(move t: Tensor<T>) -> Vec<T> {
+    let Tensor { data, .. } = move t
+    data
+}
+
+pub fn Tensor.view<T: Element>(t: Tensor<T>) -> View<T> {
+    View { data: t.data.view_of(), shape: t.shape.clone(), strides: layout.strides(t.shape), offset: 0 }
+}
+
+/// The only element of a one-element tensor.
+pub fn Tensor.item<T: Element>(t: Tensor<T>) -> T fails { Error } {
+    if t.data.len() != 1 { fail .Count { expected: 1, actual: t.data.len() } }
+    Element.to_copy(t.data[0])
+}
+
+pub fn Tensor.at<T: Element>(t: Tensor<T>, index: [u64]) -> T fails { Error } { t.view().at(index)? }
+
+/// The same elements under a new shape, without a copy. One size may be `-1`.
+pub fn Tensor.reshape<T: Element>(move t: Tensor<T>, shape: [i64]) -> Tensor<T> fails { Error } {
+    let to = layout.infer(shape, t.data.len())?
+    let Tensor { data, .. } = move t
+    Tensor { data, shape: to }
+}
+
+// ---- views
+
+pub fn View.shape<T>(v: View<T>) -> [u64] { v.shape.view_of() }
+
+pub fn View.strides<T>(v: View<T>) -> [u64] { v.strides.view_of() }
+
+pub fn View.rank<T>(v: View<T>) -> u64 { v.shape.len() }
+
+pub fn View.len<T>(v: View<T>) -> u64 { layout.len(v.shape) }
+
+pub fn View.at<T: Element>(v: View<T>, index: [u64]) -> T fails { Error } {
+    if index.len() != v.shape.len() { fail .Dim { dim: index.len().to_i64(), rank: v.shape.len() } }
+    let at = v.offset
+    for i in 0..index.len() {
+        if index[i] >= v.shape[i] { fail .Index { index: index[i].to_i64(), size: v.shape[i] } }
+        at += index[i] * v.strides[i]
+    }
+    Element.to_copy(v.data[at])
+}
+
+/// Whether the elements sit in row-major order with no gaps.
+pub fn View.is_contiguous<T>(v: View<T>) -> bool {
+    let i = v.shape.len()
+    let step: u64 = 1
+    while i > 0 {
+        i -= 1
+        if v.shape[i] != 1 && v.strides[i] != step { return false }
+        step *= v.shape[i]
+    }
+    true
+}
+
+/// Copies the elements out in row-major order.
+pub fn View.to_vec<T: Element>(v: View<T>) -> Vec<T> from {} {
+    let n = v.len()
+    if n == 0 { return [] }
+    let rank = v.shape.len()
+    if rank >= 2 && !v.is_contiguous() && v.strides[rank - 1] != 1 { return v.to_vec_tiled() }
+    let out: Vec<T> = Vec.with_capacity(n)
+    if v.is_contiguous() {
+        Element.append(mut out, v.data[v.offset..v.offset + n])
+        return out
+    }
+    let last = v.shape.len() - 1
+    let len = v.shape[last]
+    let step = v.strides[last]
+    let rows = layout.Rows.new(v.shape, v.strides, v.strides, layout.Row { left: v.offset, right: v.offset })
+    while rows.next() is .Some(row) {
+        for i in 0..len { out.push(Element.to_copy(v.data[row.left + i * step])) }
+    }
+    out
+}
+
+/// Copies the last two dimensions a small square at a time, so a transposed read stays in cache.
+priv fn View.to_vec_tiled<T: Element>(v: View<T>) -> Vec<T> from {} {
+    let n = v.len()
+    let rank = v.shape.len()
+    let (rows, cols) = (v.shape[rank - 2], v.shape[rank - 1])
+    let (down, across) = (v.strides[rank - 2], v.strides[rank - 1])
+    let out = Vec.filled(n, Element.to_copy(v.data[v.offset]))
+    let outer = v.shape[0..rank - 2].to_vec()
+    outer.push(1)
+    let strides = v.strides[0..rank - 2].to_vec()
+    strides.push(0)
+    let starts = layout.Rows.new(outer, strides, strides, layout.Row { left: v.offset, right: v.offset })
+    let base: u64 = 0
+    while starts.next() is .Some(start) {
+        for top in 0..(rows + TILE - 1) / TILE {
+            for left in 0..(cols + TILE - 1) / TILE {
+                let (c0, c1) = (left * TILE, std.num.min((left + 1) * TILE, cols))
+                for r in top * TILE..std.num.min((top + 1) * TILE, rows) {
+                    let from = start.left + r * down + c0 * across
+                    copy_spaced(mut out[base + r * cols + c0..base + r * cols + c1], v.data[from..v.data.len()], across)
+                }
+            }
+        }
+        base += rows * cols
+    }
+    out
+}
+
+/// Fills `out` with every `step`th element of `xs`.
+@inline
+priv fn copy_spaced<T: Element>(mut out: [T], xs: [T], step: u64) {
+    for i in 0..out.len() { out[i] = Element.to_copy(xs[i * step]) }
+}
+
+pub fn View.to_tensor<T: Element>(v: View<T>) -> Tensor<T> from {} { Tensor { data: v.to_vec(), shape: v.shape.clone() } }
+
+pub fn View.transpose<T>(v: View<T>, a: i64, b: i64) -> View<T> fails { Error } {
+    let i = layout.dim(a, v.shape.len())?
+    let j = layout.dim(b, v.shape.len())?
+    let to = v.shape.clone()
+    let strides = v.strides.clone()
+    to.swap(i, j)
+    strides.swap(i, j)
+    View { data: v.data, shape: to, strides, offset: v.offset }
+}
+
+/// Reorders the dimensions. `dims` names each one once.
+pub fn View.permute<T>(v: View<T>, dims: [i64]) -> View<T> fails { Error } {
+    let rank = v.shape.len()
+    if dims.len() != rank { fail .Dim { dim: dims.len().to_i64(), rank } }
+    let _ = layout.mask(dims, rank)?
+    let to: Vec<u64> = Vec.with_capacity(rank)
+    let strides: Vec<u64> = Vec.with_capacity(rank)
+    for d in dims {
+        let i = layout.dim(d, rank)?
+        to.push(v.shape[i])
+        strides.push(v.strides[i])
+    }
+    View { data: v.data, shape: to, strides, offset: v.offset }
+}
+
+/// Every `step`th index of `dim` from `start` up to `end`.
+pub fn View.slice<T>(v: View<T>, dim: i64, start: u64, end: u64, step: u64) -> View<T> fails { Error } {
+    let i = layout.dim(dim, v.shape.len())?
+    let size = v.shape[i]
+    if end > size { fail .Index { index: end.to_i64(), size } }
+    if start > end { fail .Index { index: start.to_i64(), size: end } }
+    if step == 0 { fail .Index { index: 0, size } }
+    let to = v.shape.clone()
+    let strides = v.strides.clone()
+    to[i] = (end - start + step - 1) / step
+    strides[i] = v.strides[i] * step
+    // An empty view reads nothing, so it keeps an offset that stays inside the data.
+    let offset = if start == size { v.offset } else { v.offset + start * v.strides[i] }
+    View { data: v.data, shape: to, strides, offset }
+}
+
+/// One index of `dim`, which goes away.
+pub fn View.select<T>(v: View<T>, dim: i64, index: u64) -> View<T> fails { Error } {
+    let i = layout.dim(dim, v.shape.len())?
+    if index >= v.shape[i] { fail .Index { index: index.to_i64(), size: v.shape[i] } }
+    let to: Vec<u64> = []
+    let strides: Vec<u64> = []
+    for j in 0..v.shape.len() {
+        if j != i {
+            to.push(v.shape[j])
+            strides.push(v.strides[j])
+        }
+    }
+    View { data: v.data, shape: to, strides, offset: v.offset + index * v.strides[i] }
+}
+
+/// Drops `dim` if its size is 1.
+pub fn View.squeeze<T>(v: View<T>, dim: i64) -> View<T> fails { Error } {
+    let i = layout.dim(dim, v.shape.len())?
+    let to: Vec<u64> = []
+    let strides: Vec<u64> = []
+    for j in 0..v.shape.len() {
+        if j != i || v.shape[j] != 1 {
+            to.push(v.shape[j])
+            strides.push(v.strides[j])
+        }
+    }
+    View { data: v.data, shape: to, strides, offset: v.offset }
+}
+
+/// Adds a dimension of size 1 at `dim`, which may be one past the last.
+pub fn View.unsqueeze<T>(v: View<T>, dim: i64) -> View<T> fails { Error } {
+    let i = layout.dim(dim, v.shape.len() + 1)?
+    let to: Vec<u64> = []
+    let strides: Vec<u64> = []
+    for j in 0..=v.shape.len() {
+        if j == i {
+            to.push(1)
+            strides.push(0)
+        }
+        if j < v.shape.len() {
+            to.push(v.shape[j])
+            strides.push(v.strides[j])
+        }
+    }
+    View { data: v.data, shape: to, strides, offset: v.offset }
+}
+
+/// Repeats dimensions of size 1, and adds leading ones, to reach the shape `to`.
+pub fn View.expand<T>(v: View<T>, to: [u64]) -> View<T> fails { Error } {
+    let rank = v.shape.len()
+    if to.len() < rank { fail .Broadcast { left: v.shape.clone(), right: to.to_vec() } }
+    let lead = to.len() - rank
+    let strides: Vec<u64> = Vec.filled(to.len(), 0)
+    for i in 0..rank {
+        if v.shape[i] == to[lead + i] {
+            strides[lead + i] = v.strides[i]
+        } else if v.shape[i] != 1 {
+            fail .Broadcast { left: v.shape.clone(), right: to.to_vec() }
+        }
+    }
+    View { data: v.data, shape: to.to_vec(), strides, offset: v.offset }
+}
+
+/// A new shape over the same elements. Needs a contiguous view: otherwise use `to_tensor().reshape(..)`.
+pub fn View.reshape<T>(v: View<T>, to: [i64]) -> View<T> fails { Error } {
+    if !v.is_contiguous() { fail .NotContiguous }
+    let new = layout.infer(to, v.len())?
+    let strides = layout.strides(new)
+    View { data: v.data, shape: new, strides, offset: v.offset }
+}

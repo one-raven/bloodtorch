@@ -1,0 +1,32 @@
+namespace mnist
+
+@derive(Eq, Show)
+pub enum DataError {
+    /// The file isn't in MNIST's IDX format.
+    BadFile { path: str }
+}
+
+/// Handwritten digits: a row of 784 pixels for each, and which digit it is.
+pub struct Dataset {
+    pub images: bloodtorch.Tensor<f32>
+    pub labels: Vec<i64>
+}
+
+/// Reads the images and labels whose files start with `dir/name`.
+pub fn Dataset.open(dir: str, name: str) -> Dataset needs { std.sys.Fs } fails { std.sys.IoError, DataError } {
+    let pixels = read_idx(std.path.join(dir, "$name-images-idx3-ubyte.gz"), 2051, 16)?
+    let digits = read_idx(std.path.join(dir, "$name-labels-idx1-ubyte.gz"), 2049, 8)?
+    if pixels.len() != digits.len() * 784 { fail DataError.BadFile { path: std.path.join(dir, name) } }
+    // The mean and spread of the training images, so pixels are centred on zero.
+    let scaled = [(p.to_f32() / 255.0 - 0.1307) / 0.3081 for p in pixels]
+    let images = try { bloodtorch.Tensor.from_vec(move scaled, [digits.len(), 784])? } catch { _ => fail DataError.BadFile { path: dir.clone() } }
+    Dataset { images, labels: [d.to_i64() for d in digits] }
+}
+
+/// The bytes after an IDX file's header, which starts with `magic` and the number of items.
+priv fn read_idx(path: str, magic: u32, header: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, DataError } {
+    let packed = std.sys.Fs.read(path)?
+    let bytes = try { std.compress.gzip.decompress(packed, 100_000_000)? } catch { _ => fail DataError.BadFile { path: path.clone() } }
+    if bytes.len() < header || std.bytes.load_u32_be(bytes, 0) != magic { fail DataError.BadFile { path: path.clone() } }
+    bytes[header..bytes.len()].to_vec()
+}

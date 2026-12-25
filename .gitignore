@@ -6,3 +6,7 @@
 *.exp
 *.o
 *.obj
+data/
+*.safetensors
+__pycache__/
+mnist-train

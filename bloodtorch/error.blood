@@ -1,0 +1,22 @@
+namespace bloodtorch
+
+/// Why a tensor operation was refused.
+@derive(Eq, Show)
+pub enum Error {
+    /// The data holds a different number of elements than the shape asks for.
+    Count { expected: u64, actual: u64 }
+    /// The shapes can't be broadcast together.
+    Broadcast { left: Vec<u64>, right: Vec<u64> }
+    /// The inner dimensions of a matrix product differ, or an operand is a scalar.
+    MatMul { left: Vec<u64>, right: Vec<u64> }
+    /// The shapes have to match and don't.
+    Mismatch { left: Vec<u64>, right: Vec<u64> }
+    /// `dim` is outside `-rank..rank`, or is named twice.
+    Dim { dim: i64, rank: u64 }
+    /// An index is past the end of its dimension.
+    Index { index: i64, size: u64 }
+    /// The view's strides don't allow this reshape without a copy.
+    NotContiguous
+    /// The operation needs at least one element.
+    Empty
+}

@@ -1,0 +1,10 @@
+/// Trains a digit classifier with `bloodtorch`, multiplying matrices with the system's BLAS.
+Package {
+    name: "mnist"
+    entry: "mnist.main"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+    ]
+}

@@ -1,0 +1,389 @@
+namespace bloodtorch
+
+/// The types a tensor can hold: `f32`, `f64`, `i64` and `bool`.
+pub trait Element {
+    /// A copy that owns itself, so a result never borrows from the tensor it came from.
+    fn to_copy(x: Self) -> Self from {}
+    /// What fills a buffer before the real values arrive.
+    fn blank() -> Self from {}
+    /// Appends a copy of `xs` in one move.
+    fn append(mut out: Vec<Self>, xs: [Self])
+}
+
+impl Element for f32 {
+    @inline fn blank() -> f32 { 0.0 }
+    @inline fn to_copy(x: f32) -> f32 { x }
+    @inline fn append(mut out: Vec<f32>, xs: [f32]) { append_run(mut out, xs) }
+}
+impl Element for f64 {
+    @inline fn blank() -> f64 { 0.0 }
+    @inline fn to_copy(x: f64) -> f64 { x }
+    @inline fn append(mut out: Vec<f64>, xs: [f64]) { append_run(mut out, xs) }
+}
+impl Element for i64 {
+    @inline fn blank() -> i64 { 0 }
+    @inline fn to_copy(x: i64) -> i64 { x }
+    @inline fn append(mut out: Vec<i64>, xs: [i64]) { append_run(mut out, xs) }
+}
+impl Element for bool {
+    @inline fn blank() -> bool { false }
+    @inline fn to_copy(x: bool) -> bool { x }
+    @inline fn append(mut out: Vec<bool>, xs: [bool]) { append_run(mut out, xs) }
+}
+
+priv fn append_run<T: std.Copy>(mut out: Vec<T>, xs: [T]) {
+    if xs.len() == 0 { return }
+    let used = out.len()
+    out.reserve(xs.len())
+    out.items.copy_from_slice(used, xs, 0, xs.len())
+}
+
+/// Adds halves separately down to short runs, which go 4 vectors at a time.
+priv fn sum_f32(xs: [f32]) -> f32 {
+    if xs.len() > 1024 {
+        let mid = xs.len() / 64 * 32
+        return sum_f32(xs[0..mid]) + sum_f32(xs[mid..xs.len()])
+    }
+    let zero = std.simd.f32x8.splat(0.0)
+    let (a, b, c, d) = (zero, zero, zero, zero)
+    let whole = xs.len() / 32 * 32
+    let i: u64 = 0
+    while i < whole {
+        a = std.simd.f32x8.add(a, std.simd.f32x8.load_slice(xs, i))
+        b = std.simd.f32x8.add(b, std.simd.f32x8.load_slice(xs, i + 8))
+        c = std.simd.f32x8.add(c, std.simd.f32x8.load_slice(xs, i + 16))
+        d = std.simd.f32x8.add(d, std.simd.f32x8.load_slice(xs, i + 24))
+        i += 32
+    }
+    let total = std.simd.f32x8.reduce_add(std.simd.f32x8.add(std.simd.f32x8.add(a, b), std.simd.f32x8.add(c, d)))
+    for x in xs[whole..xs.len()] { total += x }
+    total
+}
+
+/// Adds halves separately down to short runs, which go 4 vectors at a time.
+priv fn sum_f64(xs: [f64]) -> f64 {
+    if xs.len() > 1024 {
+        let mid = xs.len() / 32 * 16
+        return sum_f64(xs[0..mid]) + sum_f64(xs[mid..xs.len()])
+    }
+    let zero = std.simd.f64x4.splat(0.0)
+    let (a, b, c, d) = (zero, zero, zero, zero)
+    let whole = xs.len() / 16 * 16
+    let i: u64 = 0
+    while i < whole {
+        a = std.simd.f64x4.add(a, std.simd.f64x4.load_slice(xs, i))
+        b = std.simd.f64x4.add(b, std.simd.f64x4.load_slice(xs, i + 4))
+        c = std.simd.f64x4.add(c, std.simd.f64x4.load_slice(xs, i + 8))
+        d = std.simd.f64x4.add(d, std.simd.f64x4.load_slice(xs, i + 12))
+        i += 16
+    }
+    let total = std.simd.f64x4.reduce_add(std.simd.f64x4.add(std.simd.f64x4.add(a, b), std.simd.f64x4.add(c, d)))
+    for x in xs[whole..xs.len()] { total += x }
+    total
+}
+
+/// Element types with arithmetic. Integers wrap on overflow, as they do in PyTorch.
+pub trait Num {
+    fn zero() -> Self from {}
+    fn one() -> Self from {}
+    fn from_f64(x: f64) -> Self from {}
+    fn to_f64(x: Self) -> f64
+    fn add(a: Self, b: Self) -> Self from {}
+    fn sub(a: Self, b: Self) -> Self from {}
+    fn mul(a: Self, b: Self) -> Self from {}
+    fn neg(x: Self) -> Self from {}
+    fn abs(x: Self) -> Self from {}
+    /// -1, 0 or 1. NaN gives 0, as it does in PyTorch.
+    fn sign(x: Self) -> Self from {}
+    /// The larger value. NaN wins.
+    fn maximum(a: Self, b: Self) -> Self from {}
+    /// The smaller value. NaN wins.
+    fn minimum(a: Self, b: Self) -> Self from {}
+    fn eq(a: Self, b: Self) -> bool
+    fn lt(a: Self, b: Self) -> bool
+    fn le(a: Self, b: Self) -> bool
+    fn is_nan(x: Self) -> bool
+    /// The total, with rounding error that grows with log(n) and not n.
+    fn sum(xs: [Self]) -> Self from {}
+    /// The largest of a run that isn't empty. NaN wins.
+    fn max(xs: [Self]) -> Self from {}
+    /// The smallest of a run that isn't empty. NaN wins.
+    fn min(xs: [Self]) -> Self from {}
+}
+
+/// The largest of a run that isn't empty, 4 vectors at a time.
+priv fn max_f32(xs: [f32]) -> f32 {
+    let start = std.simd.f32x8.splat(xs[0])
+    let (a, b, c, d) = (start, start, start, start)
+    let odd = std.simd.f32x8.splat(0.0)
+    let whole = xs.len() / 32 * 32
+    let i: u64 = 0
+    while i < whole {
+        let (w, x, y, z) = (std.simd.f32x8.load_slice(xs, i), std.simd.f32x8.load_slice(xs, i + 8), std.simd.f32x8.load_slice(xs, i + 16), std.simd.f32x8.load_slice(xs, i + 24))
+        a = std.simd.f32x8.max(a, w)
+        b = std.simd.f32x8.max(b, x)
+        c = std.simd.f32x8.max(c, y)
+        d = std.simd.f32x8.max(d, z)
+        // Stays 0 unless something is NaN or infinite.
+        odd = std.simd.f32x8.add(odd, std.simd.f32x8.mul(std.simd.f32x8.add(std.simd.f32x8.add(w, x), std.simd.f32x8.add(y, z)), std.simd.f32x8.splat(0.0)))
+        i += 32
+    }
+    // Vector `max` can lose a NaN, so go one at a time if there might be one.
+    if std.f32.is_nan(std.simd.f32x8.reduce_add(odd)) { whole = 0 }
+    let best = if whole == 0 { xs[0] } else { std.simd.f32x8.reduce_max(std.simd.f32x8.max(std.simd.f32x8.max(a, b), std.simd.f32x8.max(c, d))) }
+    for x in xs[whole..xs.len()] { best = std.f32.maximum(best, x) }
+    best
+}
+
+/// The smallest of a run that isn't empty, 4 vectors at a time.
+priv fn min_f32(xs: [f32]) -> f32 {
+    let start = std.simd.f32x8.splat(xs[0])
+    let (a, b, c, d) = (start, start, start, start)
+    let odd = std.simd.f32x8.splat(0.0)
+    let whole = xs.len() / 32 * 32
+    let i: u64 = 0
+    while i < whole {
+        let (w, x, y, z) = (std.simd.f32x8.load_slice(xs, i), std.simd.f32x8.load_slice(xs, i + 8), std.simd.f32x8.load_slice(xs, i + 16), std.simd.f32x8.load_slice(xs, i + 24))
+        a = std.simd.f32x8.min(a, w)
+        b = std.simd.f32x8.min(b, x)
+        c = std.simd.f32x8.min(c, y)
+        d = std.simd.f32x8.min(d, z)
+        // Stays 0 unless something is NaN or infinite.
+        odd = std.simd.f32x8.add(odd, std.simd.f32x8.mul(std.simd.f32x8.add(std.simd.f32x8.add(w, x), std.simd.f32x8.add(y, z)), std.simd.f32x8.splat(0.0)))
+        i += 32
+    }
+    // Vector `min` can lose a NaN, so go one at a time if there might be one.
+    if std.f32.is_nan(std.simd.f32x8.reduce_add(odd)) { whole = 0 }
+    let best = if whole == 0 { xs[0] } else { std.simd.f32x8.reduce_min(std.simd.f32x8.min(std.simd.f32x8.min(a, b), std.simd.f32x8.min(c, d))) }
+    for x in xs[whole..xs.len()] { best = std.f32.minimum(best, x) }
+    best
+}
+
+/// The largest of a run that isn't empty, 4 vectors at a time.
+priv fn max_f64(xs: [f64]) -> f64 {
+    let start = std.simd.f64x4.splat(xs[0])
+    let (a, b, c, d) = (start, start, start, start)
+    let odd = std.simd.f64x4.splat(0.0)
+    let whole = xs.len() / 16 * 16
+    let i: u64 = 0
+    while i < whole {
+        let (w, x, y, z) = (std.simd.f64x4.load_slice(xs, i), std.simd.f64x4.load_slice(xs, i + 4), std.simd.f64x4.load_slice(xs, i + 8), std.simd.f64x4.load_slice(xs, i + 12))
+        a = std.simd.f64x4.max(a, w)
+        b = std.simd.f64x4.max(b, x)
+        c = std.simd.f64x4.max(c, y)
+        d = std.simd.f64x4.max(d, z)
+        // Stays 0 unless something is NaN or infinite.
+        odd = std.simd.f64x4.add(odd, std.simd.f64x4.mul(std.simd.f64x4.add(std.simd.f64x4.add(w, x), std.simd.f64x4.add(y, z)), std.simd.f64x4.splat(0.0)))
+        i += 16
+    }
+    // Vector `max` can lose a NaN, so go one at a time if there might be one.
+    if std.f64.is_nan(std.simd.f64x4.reduce_add(odd)) { whole = 0 }
+    let best = if whole == 0 { xs[0] } else { std.simd.f64x4.reduce_max(std.simd.f64x4.max(std.simd.f64x4.max(a, b), std.simd.f64x4.max(c, d))) }
+    for x in xs[whole..xs.len()] { best = std.f64.maximum(best, x) }
+    best
+}
+
+/// The smallest of a run that isn't empty, 4 vectors at a time.
+priv fn min_f64(xs: [f64]) -> f64 {
+    let start = std.simd.f64x4.splat(xs[0])
+    let (a, b, c, d) = (start, start, start, start)
+    let odd = std.simd.f64x4.splat(0.0)
+    let whole = xs.len() / 16 * 16
+    let i: u64 = 0
+    while i < whole {
+        let (w, x, y, z) = (std.simd.f64x4.load_slice(xs, i), std.simd.f64x4.load_slice(xs, i + 4), std.simd.f64x4.load_slice(xs, i + 8), std.simd.f64x4.load_slice(xs, i + 12))
+        a = std.simd.f64x4.min(a, w)
+        b = std.simd.f64x4.min(b, x)
+        c = std.simd.f64x4.min(c, y)
+        d = std.simd.f64x4.min(d, z)
+        // Stays 0 unless something is NaN or infinite.
+        odd = std.simd.f64x4.add(odd, std.simd.f64x4.mul(std.simd.f64x4.add(std.simd.f64x4.add(w, x), std.simd.f64x4.add(y, z)), std.simd.f64x4.splat(0.0)))
+        i += 16
+    }
+    // Vector `min` can lose a NaN, so go one at a time if there might be one.
+    if std.f64.is_nan(std.simd.f64x4.reduce_add(odd)) { whole = 0 }
+    let best = if whole == 0 { xs[0] } else { std.simd.f64x4.reduce_min(std.simd.f64x4.min(std.simd.f64x4.min(a, b), std.simd.f64x4.min(c, d))) }
+    for x in xs[whole..xs.len()] { best = std.f64.minimum(best, x) }
+    best
+}
+
+/// Floating-point element types.
+pub trait Float {
+    fn div(a: Self, b: Self) -> Self from {}
+    fn pow(a: Self, b: Self) -> Self from {}
+    fn atan2(y: Self, x: Self) -> Self from {}
+    /// Rounds halves to even, as PyTorch does.
+    fn round(x: Self) -> Self from {}
+    fn exp(x: Self) -> Self from {}
+    fn ln(x: Self) -> Self from {}
+    fn log2(x: Self) -> Self from {}
+    fn log10(x: Self) -> Self from {}
+    fn log1p(x: Self) -> Self from {}
+    fn expm1(x: Self) -> Self from {}
+    fn sqrt(x: Self) -> Self from {}
+    fn sin(x: Self) -> Self from {}
+    fn cos(x: Self) -> Self from {}
+    fn tan(x: Self) -> Self from {}
+    fn asin(x: Self) -> Self from {}
+    fn acos(x: Self) -> Self from {}
+    fn atan(x: Self) -> Self from {}
+    fn sinh(x: Self) -> Self from {}
+    fn cosh(x: Self) -> Self from {}
+    fn tanh(x: Self) -> Self from {}
+    fn erf(x: Self) -> Self from {}
+    fn floor(x: Self) -> Self from {}
+    fn ceil(x: Self) -> Self from {}
+    fn trunc(x: Self) -> Self from {}
+}
+
+impl Num for f32 {
+    @inline fn zero() -> f32 { 0.0 }
+    @inline fn one() -> f32 { 1.0 }
+    @inline fn from_f64(x: f64) -> f32 { x.to_f32() }
+    @inline fn to_f64(x: f32) -> f64 { x.to_f64() }
+    @inline fn add(a: f32, b: f32) -> f32 { a + b }
+    @inline fn sub(a: f32, b: f32) -> f32 { a - b }
+    @inline fn mul(a: f32, b: f32) -> f32 { a * b }
+    @inline fn neg(x: f32) -> f32 { -x }
+    @inline fn abs(x: f32) -> f32 { std.f32.abs(x) }
+    @inline fn sign(x: f32) -> f32 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
+    @inline fn maximum(a: f32, b: f32) -> f32 { std.f32.maximum(a, b) }
+    @inline fn minimum(a: f32, b: f32) -> f32 { std.f32.minimum(a, b) }
+    @inline fn eq(a: f32, b: f32) -> bool { a == b }
+    @inline fn lt(a: f32, b: f32) -> bool { a < b }
+    @inline fn le(a: f32, b: f32) -> bool { a <= b }
+    @inline fn is_nan(x: f32) -> bool { std.f32.is_nan(x) }
+    fn sum(xs: [f32]) -> f32 { sum_f32(xs) }
+    fn max(xs: [f32]) -> f32 { max_f32(xs) }
+    fn min(xs: [f32]) -> f32 { min_f32(xs) }
+}
+
+impl Float for f32 {
+    @inline fn div(a: f32, b: f32) -> f32 { a / b }
+    @inline fn pow(a: f32, b: f32) -> f32 { std.f32.pow(a, b) }
+    @inline fn atan2(y: f32, x: f32) -> f32 { std.f32.atan2(y, x) }
+    @inline fn round(x: f32) -> f32 { std.f32.round_ties_even(x) }
+    @inline fn exp(x: f32) -> f32 { exp_f32(x) }
+    @inline fn ln(x: f32) -> f32 { std.f32.ln(x) }
+    @inline fn log2(x: f32) -> f32 { std.f32.log2(x) }
+    @inline fn log10(x: f32) -> f32 { std.f32.log10(x) }
+    @inline fn log1p(x: f32) -> f32 { std.f32.log1p(x) }
+    @inline fn expm1(x: f32) -> f32 { std.f32.expm1(x) }
+    @inline fn sqrt(x: f32) -> f32 { std.f32.sqrt(x) }
+    @inline fn sin(x: f32) -> f32 { std.f32.sin(x) }
+    @inline fn cos(x: f32) -> f32 { std.f32.cos(x) }
+    @inline fn tan(x: f32) -> f32 { std.f32.tan(x) }
+    @inline fn asin(x: f32) -> f32 { std.f32.asin(x) }
+    @inline fn acos(x: f32) -> f32 { std.f32.acos(x) }
+    @inline fn atan(x: f32) -> f32 { std.f32.atan(x) }
+    @inline fn sinh(x: f32) -> f32 { std.f32.sinh(x) }
+    @inline fn cosh(x: f32) -> f32 { std.f32.cosh(x) }
+    @inline fn tanh(x: f32) -> f32 { std.f32.tanh(x) }
+    @inline fn erf(x: f32) -> f32 { std.f32.erf(x) }
+    @inline fn floor(x: f32) -> f32 { std.f32.floor(x) }
+    @inline fn ceil(x: f32) -> f32 { std.f32.ceil(x) }
+    @inline fn trunc(x: f32) -> f32 { std.f32.trunc(x) }
+}
+
+impl Num for f64 {
+    @inline fn zero() -> f64 { 0.0 }
+    @inline fn one() -> f64 { 1.0 }
+    @inline fn from_f64(x: f64) -> f64 { x }
+    @inline fn to_f64(x: f64) -> f64 { x }
+    @inline fn add(a: f64, b: f64) -> f64 { a + b }
+    @inline fn sub(a: f64, b: f64) -> f64 { a - b }
+    @inline fn mul(a: f64, b: f64) -> f64 { a * b }
+    @inline fn neg(x: f64) -> f64 { -x }
+    @inline fn abs(x: f64) -> f64 { std.f64.abs(x) }
+    @inline fn sign(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
+    @inline fn maximum(a: f64, b: f64) -> f64 { std.f64.maximum(a, b) }
+    @inline fn minimum(a: f64, b: f64) -> f64 { std.f64.minimum(a, b) }
+    @inline fn eq(a: f64, b: f64) -> bool { a == b }
+    @inline fn lt(a: f64, b: f64) -> bool { a < b }
+    @inline fn le(a: f64, b: f64) -> bool { a <= b }
+    @inline fn is_nan(x: f64) -> bool { std.f64.is_nan(x) }
+    fn sum(xs: [f64]) -> f64 { sum_f64(xs) }
+    fn max(xs: [f64]) -> f64 { max_f64(xs) }
+    fn min(xs: [f64]) -> f64 { min_f64(xs) }
+}
+
+impl Float for f64 {
+    @inline fn div(a: f64, b: f64) -> f64 { a / b }
+    @inline fn pow(a: f64, b: f64) -> f64 { std.f64.pow(a, b) }
+    @inline fn atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+    @inline fn round(x: f64) -> f64 { std.f64.round_ties_even(x) }
+    @inline fn exp(x: f64) -> f64 { std.f64.exp(x) }
+    @inline fn ln(x: f64) -> f64 { std.f64.ln(x) }
+    @inline fn log2(x: f64) -> f64 { std.f64.log2(x) }
+    @inline fn log10(x: f64) -> f64 { std.f64.log10(x) }
+    @inline fn log1p(x: f64) -> f64 { std.f64.log1p(x) }
+    @inline fn expm1(x: f64) -> f64 { std.f64.expm1(x) }
+    @inline fn sqrt(x: f64) -> f64 { std.f64.sqrt(x) }
+    @inline fn sin(x: f64) -> f64 { std.f64.sin(x) }
+    @inline fn cos(x: f64) -> f64 { std.f64.cos(x) }
+    @inline fn tan(x: f64) -> f64 { std.f64.tan(x) }
+    @inline fn asin(x: f64) -> f64 { std.f64.asin(x) }
+    @inline fn acos(x: f64) -> f64 { std.f64.acos(x) }
+    @inline fn atan(x: f64) -> f64 { std.f64.atan(x) }
+    @inline fn sinh(x: f64) -> f64 { std.f64.sinh(x) }
+    @inline fn cosh(x: f64) -> f64 { std.f64.cosh(x) }
+    @inline fn tanh(x: f64) -> f64 { std.f64.tanh(x) }
+    @inline fn erf(x: f64) -> f64 { std.f64.erf(x) }
+    @inline fn floor(x: f64) -> f64 { std.f64.floor(x) }
+    @inline fn ceil(x: f64) -> f64 { std.f64.ceil(x) }
+    @inline fn trunc(x: f64) -> f64 { std.f64.trunc(x) }
+}
+
+impl Num for i64 {
+    @inline fn zero() -> i64 { 0 }
+    @inline fn one() -> i64 { 1 }
+    @inline fn from_f64(x: f64) -> i64 { x.to_i64() }
+    @inline fn to_f64(x: i64) -> f64 { x.to_f64() }
+    @inline fn add(a: i64, b: i64) -> i64 { a.wrapping_add(b) }
+    @inline fn sub(a: i64, b: i64) -> i64 { a.wrapping_sub(b) }
+    @inline fn mul(a: i64, b: i64) -> i64 { a.wrapping_mul(b) }
+    @inline fn neg(x: i64) -> i64 { x.wrapping_neg() }
+    @inline fn abs(x: i64) -> i64 { if x < 0 { x.wrapping_neg() } else { x } }
+    @inline fn sign(x: i64) -> i64 { if x > 0 { 1 } else if x < 0 { -1 } else { 0 } }
+    @inline fn maximum(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+    @inline fn minimum(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+    @inline fn eq(a: i64, b: i64) -> bool { a == b }
+    @inline fn lt(a: i64, b: i64) -> bool { a < b }
+    @inline fn le(a: i64, b: i64) -> bool { a <= b }
+    @inline fn is_nan(_x: i64) -> bool { false }
+    fn sum(xs: [i64]) -> i64 {
+        let total: i64 = 0
+        for x in xs { total = total.wrapping_add(x) }
+        total
+    }
+    fn max(xs: [i64]) -> i64 {
+        let best = xs[0]
+        for x in xs { best = if x > best { x } else { best } }
+        best
+    }
+    fn min(xs: [i64]) -> i64 {
+        let best = xs[0]
+        for x in xs { best = if x < best { x } else { best } }
+        best
+    }
+}
+
+/// `std.f32.exp` without its early returns, so SIMD can run it. `x` is `k * ln(2) + r`, and the
+/// answer is `e^r * 2^k`. Like `std`, answers too small for a normal `f32` become zero.
+@inline @overflow(wrap)
+pub fn exp_f32(x: f32) -> f32 {
+    // Adding 1.5 * 2^23 leaves the nearest whole number in the low bits.
+    let shifted = std.f32.fma(x, 1.442_695_02, 12_582_912.0)
+    let k = (shifted.to_bits() - 0x4b40_0000u32).to_i32()
+    let whole = shifted - 12_582_912.0
+    let r = std.f32.fma(whole, -0.000_001_428_606_765_330_187, std.f32.fma(whole, -0.693_145_751_953_125, x))
+    let r2 = r * r
+    let low = std.f32.fma(r2, std.f32.fma(r, 0.166_666_67, 0.5), 1.0 + r)
+    let high = std.f32.fma(r2, std.f32.fma(r, 0.000_198_412_7, 0.001_388_888_9), std.f32.fma(r, 0.008_333_334, 0.041_666_668))
+    let p = std.f32.fma(r2 * r2, high, low)
+    // 2^128 doesn't fit, so scale in two halves.
+    let half = k >> 1i32
+    let scaled = p * std.f32.from_bits((half + 127i32).to_u32() << 23u32) * std.f32.from_bits((k - half + 127i32).to_u32() << 23u32)
+    let floored = if x <= -87.336_545 { 0.0 } else { scaled }
+    if x > 88.72284 { std.f32.from_bits(std.f32.INF) } else { floored }
+}

@@ -1,0 +1,124 @@
+namespace bloodtorch.layout
+
+/// How many elements a shape holds. A scalar's shape is empty and holds one.
+pub fn len(shape: [u64]) -> u64 {
+    let n: u64 = 1
+    for d in shape { n *= d }
+    n
+}
+
+/// Row-major strides, counted in elements.
+pub fn strides(shape: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(shape.len(), 1)
+    let i = shape.len()
+    let step: u64 = 1
+    while i > 0 {
+        i -= 1
+        out[i] = step
+        step *= shape[i]
+    }
+    out
+}
+
+/// Turns a dimension that may count from the end into an index.
+pub fn dim(d: i64, rank: u64) -> u64 fails { bloodtorch.Error } {
+    let r = rank.to_i64()
+    if d < -r || d >= r { fail .Dim { dim: d, rank } }
+    if d < 0 { (d + r).to_u64() } else { d.to_u64() }
+}
+
+/// Marks which dimensions `dims` names. An empty list names all of them.
+pub fn mask(dims: [i64], rank: u64) -> Vec<bool> fails { bloodtorch.Error } {
+    if dims.len() == 0 { return Vec.filled(rank, true) }
+    let out: Vec<bool> = Vec.filled(rank, false)
+    for d in dims {
+        let i = dim(d, rank)?
+        if out[i] { fail .Dim { dim: d, rank } }
+        out[i] = true
+    }
+    out
+}
+
+/// The shape two operands broadcast to.
+pub fn broadcast(a: [u64], b: [u64]) -> Vec<u64> fails { bloodtorch.Error } {
+    let rank = std.num.max(a.len(), b.len())
+    let out: Vec<u64> = Vec.with_capacity(rank)
+    for i in 0..rank {
+        let x = if i + a.len() < rank { 1 } else { a[i + a.len() - rank] }
+        let y = if i + b.len() < rank { 1 } else { b[i + b.len() - rank] }
+        if x != y && x != 1 && y != 1 { fail .Broadcast { left: a.to_vec(), right: b.to_vec() } }
+        out.push(if x == 1 { y } else { x })
+    }
+    out
+}
+
+/// Fills in the one size written as `-1`, so the shape holds `n` elements.
+pub fn infer(shape: [i64], n: u64) -> Vec<u64> fails { bloodtorch.Error } {
+    let known: u64 = 1
+    let hole: Option<u64> = .None
+    let out: Vec<u64> = Vec.with_capacity(shape.len())
+    for i in 0..shape.len() {
+        let d = shape[i]
+        if d == -1 && hole.is_none() {
+            hole = .Some(i)
+            out.push(0)
+        } else {
+            if d < 0 { fail .Index { index: d, size: n } }
+            known *= d.to_u64()
+            out.push(d.to_u64())
+        }
+    }
+    if hole is .Some(i) {
+        if known == 0 || n % known != 0 { fail .Count { expected: known, actual: n } }
+        out[i] = n / known
+    } else if known != n {
+        fail .Count { expected: known, actual: n }
+    }
+    out
+}
+
+/// Walks the rows (the last dimension) of two operands laid over one shape. A scalar is one row.
+pub struct Rows {
+    priv shape: Vec<u64>
+    priv left: Vec<u64>
+    priv right: Vec<u64>
+    priv at: Vec<u64>
+    priv next: Option<Row>
+}
+
+/// Where one row starts in each operand's data.
+@derive(Copy)
+pub struct Row { pub left: u64, pub right: u64 }
+
+/// `left` and `right` are the operands' strides over `shape`, and `start` is their first element.
+pub fn Rows.new(shape: [u64], left: [u64], right: [u64], start: Row) -> Rows {
+    let outer = if shape.len() == 0 { 0 } else { shape.len() - 1 }
+    Rows {
+        shape: shape[0..outer].to_vec()
+        left: left[0..outer].to_vec()
+        right: right[0..outer].to_vec()
+        at: Vec.filled(outer, 0)
+        next: if len(shape) == 0 { .None } else { .Some(start) }
+    }
+}
+
+pub fn Rows.next(mut rows: Rows) -> Option<Row> {
+    let .Some(row) = rows.next else { return .None }
+    rows.next = .None
+    let to = row
+    let d = rows.shape.len()
+    while d > 0 {
+        d -= 1
+        rows.at[d] += 1
+        to.left += rows.left[d]
+        to.right += rows.right[d]
+        if rows.at[d] < rows.shape[d] {
+            rows.next = .Some(to)
+            break
+        }
+        to.left -= rows.left[d] * rows.shape[d]
+        to.right -= rows.right[d] * rows.shape[d]
+        rows.at[d] = 0
+    }
+    .Some(row)
+}

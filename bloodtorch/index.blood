@@ -1,0 +1,116 @@
+namespace bloodtorch
+
+/// Joins tensors end to end along `dim`. Their other sizes have to match.
+pub fn cat<T: Element>(parts: [View<T>], dim: i64) -> Tensor<T> fails { Error } {
+    if parts.len() == 0 { fail .Empty }
+    let shape = parts[0].shape.clone()
+    let d = layout.dim(dim, shape.len())?
+    shape[d] = 0
+    for p in parts {
+        let same = p.shape.len() == shape.len()
+        if same {
+            for i in 0..shape.len() { same = same && (i == d || p.shape[i] == shape[i]) }
+        }
+        if !same { fail .Mismatch { left: parts[0].shape.clone(), right: p.shape.clone() } }
+        shape[d] += p.shape[d]
+    }
+    let inner = layout.len(shape[d + 1..shape.len()])
+    let items = [p.to_vec() for p in parts]
+    let lens = [p.shape[d] * inner for p in parts]
+    let data = interleave(items, lens, layout.len(shape[0..d]))
+    Tensor { data, shape }
+}
+
+/// Joins tensors of one shape along a new dimension.
+pub fn stack<T: Element>(parts: [View<T>], dim: i64) -> Tensor<T> fails { Error } {
+    if parts.len() == 0 { fail .Empty }
+    let each = parts[0].shape.clone()
+    for p in parts {
+        if p.shape != each { fail .Mismatch { left: each.clone(), right: p.shape.clone() } }
+    }
+    let d = layout.dim(dim, each.len() + 1)?
+    let shape = each[0..d].to_vec()
+    shape.push(parts.len())
+    for size in each[d..each.len()] { shape.push(size) }
+    let items = [p.to_vec() for p in parts]
+    let data = interleave(items, Vec.filled(parts.len(), layout.len(each[d..each.len()])), layout.len(each[0..d]))
+    Tensor { data, shape }
+}
+
+/// Takes `lens[i]` elements from each of `items` in turn, `rounds` times over.
+priv fn interleave<T: Element>(items: [Vec<T>], lens: [u64], rounds: u64) -> Vec<T> from {} {
+    let total: u64 = 0
+    for len in lens { total += len * rounds }
+    let out: Vec<T> = Vec.with_capacity(total)
+    for r in 0..rounds {
+        for i in 0..items.len() {
+            Element.append(mut out, items[i][r * lens[i]..(r + 1) * lens[i]])
+        }
+    }
+    out
+}
+
+/// The given indices of `dim`, in the order asked for.
+pub fn View.index_select<T: Element>(v: View<T>, dim: i64, indices: [u64]) -> Tensor<T> fails { Error } {
+    let d = layout.dim(dim, v.shape.len())?
+    for i in indices {
+        if i >= v.shape[d] { fail .Index { index: i.to_i64(), size: v.shape[d] } }
+    }
+    let shape = v.shape.clone()
+    shape[d] = indices.len()
+    let outer = layout.len(shape[0..d])
+    let inner = layout.len(shape[d + 1..shape.len()])
+    if !v.is_contiguous() { return v.to_tensor().view().index_select(dim, indices)? }
+    let data: Vec<T> = Vec.with_capacity(layout.len(shape))
+    for o in 0..outer {
+        for i in indices {
+            let at = v.offset + (o * v.shape[d] + i) * inner
+            Element.append(mut data, v.data[at..at + inner])
+        }
+    }
+    Tensor { data, shape }
+}
+
+/// Picks one element along `dim` for each entry of `index`, which has as many dimensions as `v`.
+pub fn View.gather<T: Element>(v: View<T>, dim: i64, index: View<i64>) -> Tensor<T> fails { Error } {
+    let d = layout.dim(dim, v.shape.len())?
+    let fits = index.shape.len() == v.shape.len()
+    if fits {
+        for i in 0..v.shape.len() { fits = fits && (i == d || index.shape[i] <= v.shape[i]) }
+    }
+    if !fits { fail .Mismatch { left: v.shape.clone(), right: index.shape.clone() } }
+    let picks = index.to_vec()
+    let steps = layout.strides(index.shape)
+    let data: Vec<T> = Vec.with_capacity(picks.len())
+    for i in 0..picks.len() {
+        let pick = picks[i]
+        if pick < 0 || pick.to_u64() >= v.shape[d] { fail .Index { index: pick, size: v.shape[d] } }
+        let at = v.offset + pick.to_u64() * v.strides[d]
+        for j in 0..steps.len() {
+            if j != d { at += i / steps[j] % index.shape[j] * v.strides[j] }
+        }
+        data.push(Element.to_copy(v.data[at]))
+    }
+    Tensor { data, shape: index.shape.clone() }
+}
+
+/// Zeros everything above the `k`th diagonal of the last two dimensions.
+pub fn View.tril<T: Element + Num>(v: View<T>, k: i64) -> Tensor<T> fails { Error } {
+    v.keep_where { row, col => col - row <= k }?
+}
+
+/// Zeros everything below the `k`th diagonal of the last two dimensions.
+pub fn View.triu<T: Element + Num>(v: View<T>, k: i64) -> Tensor<T> fails { Error } {
+    v.keep_where { row, col => col - row >= k }?
+}
+
+priv fn View.keep_where<T: Element + Num>(v: View<T>, keep: (i64, i64) -> bool) -> Tensor<T> fails { Error } {
+    let rank = v.shape.len()
+    if rank < 2 { fail .Dim { dim: -2, rank } }
+    let (rows, cols) = (v.shape[rank - 2], v.shape[rank - 1])
+    let t = v.to_tensor()
+    for i in 0..t.data.len() {
+        if !keep((i / cols % rows).to_i64(), (i % cols).to_i64()) { t.data[i] = Num.zero<T>() }
+    }
+    t
+}

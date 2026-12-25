@@ -1,9 +1,0 @@
-namespace bloodtorch
-
-pub fn greet() -> str {
-    "hello from bloodtorch\n"
-}
-
-test "greets" {
-    assert greet() == "hello from bloodtorch\n"
-}

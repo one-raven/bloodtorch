@@ -1,0 +1,71 @@
+/// Weight files in the safetensors format, which PyTorch reads and writes too.
+namespace bloodtorch.safetensors
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The bytes aren't a safetensors file.
+    Malformed
+    /// The model has a parameter the file lacks.
+    Missing { name: str }
+    /// The file's tensor has another shape or element type.
+    Mismatch { name: str }
+}
+
+/// Every parameter as one file's bytes.
+pub fn encode(params: bloodtorch.Params<f32>) -> std.bytes.Bytes {
+    let header = std.bytes.Bytes.new()
+    header.push_byte('{')
+    let at: u64 = 0
+    for i in 0..params.values.len() {
+        if i > 0 { header.push_byte(',') }
+        std.json.push_str(mut header, params.names[i])
+        header.push_str(":{\"dtype\":\"F32\",\"shape\":[")
+        let shape = params.values[i].shape()
+        for d in 0..shape.len() {
+            if d > 0 { header.push_byte(',') }
+            header.push_u64(shape[d])
+        }
+        let end = at + params.values[i].len() * 4
+        header.push_str("],\"data_offsets\":[$at,$end]}")
+        at = end
+    }
+    header.push_byte('}')
+    // The format asks for data that starts on an 8-byte boundary.
+    while header.len() % 8 != 0 { header.push_byte(' ') }
+    let out = std.bytes.Bytes.with_capacity(8 + header.len() + at)
+    out.push_u64_le(header.len())
+    out.push_bytes(header.view_of())
+    for v in params.values {
+        for x in v.as_slice() { out.push_u32_le(x.to_bits()) }
+    }
+    out
+}
+
+/// Fills in every parameter from a file with the same names and shapes.
+pub fn decode_into(mut params: bloodtorch.Params<f32>, bytes: [u8]) fails { Error } {
+    if bytes.len() < 8 { fail .Malformed }
+    let size = std.bytes.load_u64_le(bytes, 0)
+    if size > bytes.len() - 8 { fail .Malformed }
+    let data = bytes[8 + size..bytes.len()]
+    let header = std.json.Cursor.new(bytes[8..8 + size])
+    for i in 0..params.values.len() {
+        let name = params.names[i].clone()
+        let (dtype, shape, start, end) = try {
+            let .Some(entry) = header.get_field(name)? else { fail Error.Missing { name } }
+            let offsets = entry.field("data_offsets")?
+            (entry.field("dtype")?.as_str()?, entry.field("shape")?.decode<Vec<u64>>()?, offsets.index(0)?.as_u64()?, offsets.index(1)?.as_u64()?)
+        } catch {
+            std.json.Bad { .. } => fail Error.Malformed
+            _ => ?
+        }
+        let len = params.values[i].len()
+        if dtype != "F32" || shape != params.values[i].shape().to_vec() { fail .Mismatch { name } }
+        if end > data.len() || start > end || end - start != len * 4 { fail .Malformed }
+        let values = [std.f32.from_bits(std.bytes.load_u32_le(data, start + k * 4)) for k in 0..len]
+        try {
+            params.set(params.at(i), bloodtorch.Tensor.from_vec(move values, shape)?)?
+        } catch {
+            _ => fail Error.Mismatch { name }
+        }
+    }
+}

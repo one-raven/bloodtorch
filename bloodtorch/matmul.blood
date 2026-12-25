@@ -1,0 +1,139 @@
+namespace bloodtorch
+
+/// Element types BLAS can multiply matrices of. Traits stay pure in Blood, so this one only says
+/// which precision the data has, and `Product` makes the call.
+pub trait Precision {
+    fn operands(a: [Self], b: [Self]) -> Operands from { a, b }
+    fn from_product(move p: Elements) -> Option<Vec<Self>>
+}
+
+/// Both operands' data, in the one precision they share.
+@derive(Copy)
+pub enum Operands {
+    F32 { a: [f32], b: [f32] }
+    F64 { a: [f64], b: [f64] }
+}
+
+/// A product's elements.
+pub enum Elements {
+    F32(Vec<f32>)
+    F64(Vec<f64>)
+}
+
+impl Precision for f32 {
+    fn operands(a: [f32], b: [f32]) -> Operands { .F32 { a, b } }
+    fn from_product(move p: Elements) -> Option<Vec<f32>> {
+        match move p {
+            .F32(xs) => .Some(xs)
+            .F64(_) => .None
+        }
+    }
+}
+
+impl Precision for f64 {
+    fn operands(a: [f64], b: [f64]) -> Operands { .F64 { a, b } }
+    fn from_product(move p: Elements) -> Option<Vec<f64>> {
+        match move p {
+            .F64(xs) => .Some(xs)
+            .F32(_) => .None
+        }
+    }
+}
+
+/// How BLAS reads one operand: whether transposed, and how far apart its rows are.
+@derive(Copy)
+priv struct Reading { trans: blas.Transpose, stride: u64 }
+
+/// A batch of `m x k` by `k x n` products.
+priv struct Product {
+    m: u64
+    n: u64
+    k: u64
+    left: Reading
+    right: Reading
+    starts: Vec<layout.Row>
+}
+
+priv fn Product.run_f32(p: Product, a: [f32], b: [f32]) -> Vec<f32> needs { blas.Blas } fails { blas.Error } {
+    let size = p.m * p.n
+    let out: Vec<f32> = Vec.filled(p.starts.len() * size, 0.0)
+    if out.len() == 0 { return out }
+    for i in 0..p.starts.len() {
+        let (x, y) = (a[p.starts[i].left..a.len()], b[p.starts[i].right..b.len()])
+        blas.Blas.sgemm(p.left.trans, p.right.trans, p.m, p.n, p.k, 1.0, x, p.left.stride, y, p.right.stride, 0.0, mut out[i * size..(i + 1) * size], p.n)?
+    }
+    out
+}
+
+priv fn Product.run_f64(p: Product, a: [f64], b: [f64]) -> Vec<f64> needs { blas.Blas } fails { blas.Error } {
+    let size = p.m * p.n
+    let out: Vec<f64> = Vec.filled(p.starts.len() * size, 0.0)
+    if out.len() == 0 { return out }
+    for i in 0..p.starts.len() {
+        let (x, y) = (a[p.starts[i].left..a.len()], b[p.starts[i].right..b.len()])
+        blas.Blas.dgemm(p.left.trans, p.right.trans, p.m, p.n, p.k, 1.0, x, p.left.stride, y, p.right.stride, 0.0, mut out[i * size..(i + 1) * size], p.n)?
+    }
+    out
+}
+
+/// How BLAS can read the last two dimensions in place, or `.None` if they need a copy first.
+priv fn View.reading<T>(v: View<T>) -> Option<Reading> {
+    let r = v.shape.len()
+    let (rows, cols) = (v.shape[r - 2], v.shape[r - 1])
+    let (down, across) = (v.strides[r - 2], v.strides[r - 1])
+    if across == 1 && down >= std.num.max(cols, 1) { return .Some(Reading { trans: .NoTrans, stride: down }) }
+    if down == 1 && across >= std.num.max(rows, 1) { return .Some(Reading { trans: .Trans, stride: across }) }
+    .None
+}
+
+/// The matrix product, following PyTorch's rules: a vector on the left counts as a row, one on the
+/// right as a column, and dimensions before the last two broadcast.
+///
+/// The caller picks the BLAS: `blas.Ref` is pure Blood, and `blas.cblas.Live` is the system's.
+pub fn View.matmul<T: Element + Num + Precision>(a: View<T>, b: View<T>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    if a.shape.len() == 0 || b.shape.len() == 0 { fail Error.MatMul { left: a.shape.clone(), right: b.shape.clone() } }
+    if a.shape.len() == 1 {
+        let out = a.unsqueeze(0)?.matmul(b)?
+        let dim: i64 = if b.shape.len() == 1 { -1 } else { -2 }
+        return out.view().squeeze(dim)?.to_tensor()
+    }
+    if b.shape.len() == 1 { return a.matmul(b.unsqueeze(1)?)?.view().squeeze(-1)?.to_tensor() }
+    let (ra, rb) = (a.shape.len(), b.shape.len())
+    let (m, k, n) = (a.shape[ra - 2], a.shape[ra - 1], b.shape[rb - 1])
+    if b.shape[rb - 2] != k { fail Error.MatMul { left: a.shape.clone(), right: b.shape.clone() } }
+    let .Some(left) = a.reading() else { return a.to_tensor().view().matmul(b)? }
+    let .Some(right) = b.reading() else { return a.matmul(b.to_tensor().view())? }
+
+    let batch = layout.broadcast(a.shape[0..ra - 2], b.shape[0..rb - 2])?
+    let shape = batch.clone()
+    shape.push(m)
+    shape.push(n)
+    let starts: Vec<layout.Row> = []
+    // Each batch index is a row of one matrix.
+    let (down, across) = (batch_strides(a, batch), batch_strides(b, batch))
+    batch.push(1)
+    let rows = layout.Rows.new(batch, down, across, layout.Row { left: a.offset, right: b.offset })
+    while rows.next() is .Some(row) { starts.push(row) }
+    let p = Product { m, n, k, left, right, starts }
+    let product = match Precision.operands<T>(a.data, b.data) {
+        .F32 { a: x, b: y } => Elements.F32(p.run_f32(x, y)?)
+        .F64 { a: x, b: y } => Elements.F64(p.run_f64(x, y)?)
+    }
+    let .Some(data) = Precision.from_product<T>(move product) else { fail Error.Empty }
+    Tensor { data, shape }
+}
+
+/// The strides of the dimensions before the last two, stretched over `batch`.
+priv fn batch_strides<T>(v: View<T>, batch: [u64]) -> Vec<u64> {
+    let own = v.shape.len() - 2
+    let lead = batch.len() - own
+    let out = [if i < lead || v.shape[i - lead] == 1 { 0 } else { v.strides[i - lead] } for i in 0..batch.len()]
+    out.push(0)
+    out
+}
+
+priv fn View.squeeze_only<T>(v: View<T>, dim: i64) -> View<T> fails { Error } { v.squeeze(dim)? }
+
+pub fn Tensor.matmul<T: Element + Num + Precision>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { blas.Blas } fails { Error, blas.Error } {
+    a.view().matmul(b.view())?
+}

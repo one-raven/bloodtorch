@@ -1,0 +1,41 @@
+namespace bloodtorch.nn
+
+/// `x * weight + bias`, with PyTorch's weight layout (`outputs x inputs`) and starting values.
+@derive(Copy)
+pub struct Linear {
+    pub weight: bloodtorch.Param
+    pub bias: bloodtorch.Param
+}
+
+/// Adds the layer's parameters as `name.weight` and `name.bias`.
+pub fn Linear.new<T: bloodtorch.Element + bloodtorch.Num>(
+    mut params: bloodtorch.Params<T>,
+    mut rng: std.rand.Rng,
+    name: str,
+    inputs: u64,
+    outputs: u64,
+) -> Linear {
+    let bound = 1.0 / inputs.to_f64().sqrt()
+    let weight = uniform<T>(mut rng, [outputs, inputs], bound)
+    let bias = uniform<T>(mut rng, [outputs], bound)
+    Linear {
+        weight: params.add("$name.weight", move weight)
+        bias: params.add("$name.bias", move bias)
+    }
+}
+
+/// Runs the layer on a tape made by `Params.to_tape`. `x` is `batch x inputs`.
+pub fn Linear.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precision>(
+    l: Linear,
+    mut t: bloodtorch.Tape<T>,
+    x: bloodtorch.Var,
+) -> bloodtorch.Var needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let product = t.matmul_transposed(x, l.weight.var())?
+    t.add(product, l.bias.var())?
+}
+
+/// Uniform between `-bound` and `bound`.
+pub fn uniform<T: bloodtorch.Element + bloodtorch.Num>(mut rng: std.rand.Rng, shape: [u64], bound: f64) -> bloodtorch.Tensor<T> {
+    let unit = bloodtorch.Tensor.rand<f64>(mut rng, shape)
+    unit.view().map { x => bloodtorch.Num.from_f64<T>((x * 2.0 - 1.0) * bound) }
+}
