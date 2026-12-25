@@ -46,16 +46,33 @@ pub fn EmbeddingBag.new<T: bloodtorch.Element + bloodtorch.Num>(
     count: u64,
     size: u64,
 ) -> EmbeddingBag {
-    EmbeddingBag { table: params.add("$name.weight", bloodtorch.Tensor.randn<T>(mut rng, [count, size])) }
+    EmbeddingBag { table: params.add_table("$name.weight", bloodtorch.Tensor.randn<T>(mut rng, [count, size])) }
 }
 
-/// Runs the layer on a tape made by `Params.to_tape`. Gives one row per bag.
+/// Runs the layer on a tape made by `Params.to_tape`. Gives one row per bag. A tape can only run it once.
 pub fn EmbeddingBag.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
     e: EmbeddingBag,
     mut t: bloodtorch.Tape<T>,
+    params: bloodtorch.Params<T>,
     move bags: Vec<Vec<u64>>,
 ) -> bloodtorch.Var fails { bloodtorch.Error } {
-    t.embedding_bag(e.table.var(), move bags)?
+    let rows: Vec<u64> = []
+    let places: Map<u64, u64> = Map.new()
+    for b in 0..bags.len() {
+        for i in 0..bags[b].len() {
+            let row = bags[b][i]
+            // From here on, a bag names a place in `rows`.
+            if places.get_cloned(row) is .Some(place) {
+                bags[b][i] = place
+            } else {
+                bags[b][i] = rows.len()
+                places.insert(row, rows.len())
+                rows.push(row)
+            }
+        }
+    }
+    let used = t.pick_rows(params, e.table, move rows)?
+    t.embedding_bag(used, move bags)?
 }
 
 /// Uniform between `-bound` and `bound`.

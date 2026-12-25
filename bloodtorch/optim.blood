@@ -18,6 +18,7 @@ pub fn Sgd.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params
 }
 
 /// Moves every parameter that has a gradient one step downhill.
+/// In a table, that means only the rows the tape picked: the others keep their values and momentum.
 pub fn Sgd.step<T: bloodtorch.Element + bloodtorch.Num>(mut o: Sgd<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
     let rate = bloodtorch.Num.from_f64<T>(-o.options.rate)
     let momentum = bloodtorch.Num.from_f64<T>(o.options.momentum)
@@ -25,13 +26,29 @@ pub fn Sgd.step<T: bloodtorch.Element + bloodtorch.Num>(mut o: Sgd<T>, mut param
     for i in 0..params.values.len() {
         let .Some(g) = grads.get_view(params.at(i).var()) else { continue }
         let xs = params.as_mut_slice(params.at(i))
-        for k in 0..g.len() {
-            let x = bloodtorch.Element.to_copy(xs[k])
-            let slope = plus_scaled(g.data[k], x, decay)
-            let v = plus_scaled(slope, o.velocity[i][k], momentum)
-            xs[k] = plus_scaled(x, v, rate)
-            o.velocity[i][k] = v
+        sgd_run(mut xs, g.as_slice(), mut o.velocity[i], rate, momentum, decay)
+    }
+    for p in grads.picks {
+        let .Some(g) = grads.get_view(p.values) else { continue }
+        let size = g.shape()[1]
+        let xs = params.as_mut_slice(p.param)
+        for r in 0..p.rows.len() {
+            let (from, to) = (p.rows[r] * size, (p.rows[r] + 1) * size)
+            sgd_run(mut xs[from..to], g.data[r * size..(r + 1) * size], mut o.velocity[p.param.id][from..to], rate, momentum, decay)
         }
+    }
+}
+
+/// Steps one parameter, or one row of a table.
+priv fn sgd_run<T: bloodtorch.Element + bloodtorch.Num>(mut xs: [T], g: [T], mut velocity: [T], rate: T, momentum: T, decay: T)
+    requires g.len() == xs.len() && velocity.len() == xs.len()
+{
+    for k in 0..xs.len() {
+        let x = bloodtorch.Element.to_copy(xs[k])
+        let slope = plus_scaled(g[k], x, decay)
+        let v = plus_scaled(slope, velocity[k], momentum)
+        xs[k] = plus_scaled(x, v, rate)
+        velocity[k] = v
     }
 }
 
@@ -56,6 +73,7 @@ pub fn Adam.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Param
 }
 
 /// Moves every parameter that has a gradient one step downhill.
+/// In a table, that means only the rows the tape picked, like PyTorch's `SparseAdam`.
 pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut o: Adam<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
     o.steps += 1
     let n = o.steps.to_f64()
@@ -74,6 +92,15 @@ pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut 
         let xs = params.as_mut_slice(params.at(i))
         adam_run(mut xs, g.as_slice(), mut o.mean[i], mut o.square[i], scales)
     }
+    for p in grads.picks {
+        let .Some(g) = grads.get_view(p.values) else { continue }
+        let (id, size) = (p.param.id, g.shape()[1])
+        let xs = params.as_mut_slice(p.param)
+        for r in 0..p.rows.len() {
+            let (from, to) = (p.rows[r] * size, (p.rows[r] + 1) * size)
+            adam_run(mut xs[from..to], g.data[r * size..(r + 1) * size], mut o.mean[id][from..to], mut o.square[id][from..to], scales)
+        }
+    }
 }
 
 /// One step's constants.
@@ -88,7 +115,7 @@ priv struct Scales<T> {
     epsilon: T
 }
 
-/// Steps one parameter. Equal lengths let the compiler drop the bounds checks and use SIMD.
+/// Steps one parameter, or one row of a table. Equal lengths let the compiler drop the bounds checks and use SIMD.
 priv fn adam_run<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>)
     requires g.len() == xs.len() && mean.len() == xs.len() && square.len() == xs.len()
 {

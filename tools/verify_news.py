@@ -2,10 +2,10 @@
 
     uv run --no-project --with torch --with safetensors --with numpy --with xxhash python tools/verify_news.py
 """
-import csv, re, time, torch, xxhash
+import csv, functools, itertools, re, time, torch, xxhash
 from safetensors.torch import load_file
 
-IDS, SIZE, BATCH, EPOCHS, HELD_BACK = 524_288, 16, 128, 2, 6_000
+IDS, SIZE, BATCH, EPOCHS, HELD_BACK = 524_288, 16, 128, 3, 6_000
 WORD = re.compile(rb"[a-z0-9\x80-\xff]+")
 
 
@@ -20,9 +20,9 @@ def read(name):
 
 
 class Classifier(torch.nn.Module):
-    def __init__(self):
+    def __init__(self, sparse=False):
         super().__init__()
-        self.words, self.scores = torch.nn.EmbeddingBag(IDS, SIZE, mode="mean"), torch.nn.Linear(SIZE, 4)
+        self.words, self.scores = torch.nn.EmbeddingBag(IDS, SIZE, mode="mean", sparse=sparse), torch.nn.Linear(SIZE, 4)
         torch.nn.init.uniform_(self.words.weight, -1 / SIZE, 1 / SIZE)
 
     def forward(self, bags):
@@ -40,11 +40,13 @@ model = Classifier()
 model.load_state_dict(load_file("news.safetensors"))
 print("Blood's weights in PyTorch:", right(model), f"of {len(test_y)} right")
 
-for threads in (1, torch.get_num_threads()):
+# Sparse updates only the vectors a batch uses, as Blood does.
+for threads, sparse in itertools.product((1, torch.get_num_threads()), (True, False)):
     torch.set_num_threads(threads)
     torch.manual_seed(1)
-    model = Classifier()
-    adam = torch.optim.Adam(model.parameters(), lr=0.003, fused=True)
+    model = Classifier(sparse)
+    Words = torch.optim.SparseAdam if sparse else functools.partial(torch.optim.Adam, fused=True)
+    adams = [Words(model.words.parameters(), lr=0.003), torch.optim.Adam(model.scores.parameters(), lr=0.003, fused=True)]
     best = float("inf")
     order = torch.randperm(len(train_y))[HELD_BACK:]
     for epoch in range(EPOCHS):
@@ -52,8 +54,9 @@ for threads in (1, torch.get_num_threads()):
         start = time.perf_counter()
         for picks in order[: len(order) // BATCH * BATCH].reshape(-1, BATCH):
             loss = torch.nn.functional.cross_entropy(model([train_x[i] for i in picks.tolist()]), train_y[picks])
-            adam.zero_grad()
+            model.zero_grad()
             loss.backward()
-            adam.step()
+            for adam in adams:
+                adam.step()
         best = min(best, (time.perf_counter() - start) * 1000)
-    print(f"PyTorch, {threads} threads: {right(model)} of {len(test_y)} right, best epoch {best:.0f} ms")
+    print(f"PyTorch, {threads} threads, sparse={sparse}: {right(model)} of {len(test_y)} right, best epoch {best:.0f} ms")

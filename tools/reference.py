@@ -228,6 +228,41 @@ x = rand(4, 3)
 case("embedding_bag", "x.embedding_bag([[1, 3, 1], [], [0]])?",
      torch.nn.functional.embedding_bag(torch.tensor(sum(bags, [])), x, torch.tensor([0, 3, 3]), mode="mean"), x=x)
 
+
+def row_optimizer(name, make, build):
+    """Five steps on a table where each step uses only some rows, and row 4 is never used."""
+    table, target = rand(5, 3), rand(2, 3)
+    steps = [[[1, 3, 1], [0]], [[3, 2], [2, 1]], [[1], [1]], [[0, 2], [3]], [[3, 1], []]]
+    x = table.clone().requires_grad_()
+    o = build([x])
+    for bags in steps:
+        o.zero_grad()
+        out = torch.nn.functional.embedding_bag(torch.tensor(sum(bags, [])), x, torch.tensor([0, len(bags[0])]), mode="mean", sparse=True)
+        ((out - target) ** 2).sum().backward()
+        o.step()
+    tests.append(f'''test "{name} on a table's rows matches PyTorch" {{
+    let params = bloodtorch.Params.new<f32>()
+    let layer = bloodtorch.nn.EmbeddingBag {{ table: params.add_table("x", bloodtorch.Tensor.from_vec({vec(table)}, [5, 3])?) }}
+    let o = {make}
+    let steps: Vec<Vec<Vec<u64>>> = {steps}
+    provide {{ blas.Ref }} {{
+        for bags in steps {{
+            let t = params.to_tape()
+            let target = t.constant(bloodtorch.Tensor.from_vec({vec(target)}, [2, 3])?)
+            let out = layer.forward(mut t, params, bags.clone())?
+            let d = t.sub(out, target)?
+            let square = t.mul(d, d)?
+            let loss = t.sum(square, [])?
+            o.step(mut params, t.backward(loss)?)
+        }}
+    }}
+    assert close(params.value(layer.table), [5, 3], {vec(x.detach())})
+}}''')
+
+
+row_optimizer("Sgd", "bloodtorch.optim.Sgd.new(params, bloodtorch.optim.Sgd.Options { rate: 0.1 })", lambda p: O.SGD(p, lr=0.1))
+row_optimizer("Adam", "bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options { rate: 0.1 })", lambda p: O.SparseAdam(p, lr=0.1))
+
 HEAD = f'''// Written by tools/reference.py from PyTorch {torch.__version__}. Edit that file, not this one.
 namespace bloodtorch.reference_tests
 

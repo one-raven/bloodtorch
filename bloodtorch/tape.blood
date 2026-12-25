@@ -7,7 +7,17 @@ pub struct Var { priv id: u64 }
 /// Records each operation as it runs, so `backward` can work out gradients.
 ///
 /// The tape owns every value it records. Make one per training step and drop it afterwards.
-pub struct Tape<T> { priv nodes: Vec<Node<T>> }
+pub struct Tape<T> {
+    priv nodes: Vec<Node<T>>
+    priv picks: Vec<Pick>
+}
+
+/// The rows of a table parameter that a tape uses, which it holds as one small value.
+priv struct Pick {
+    param: Param
+    rows: Vec<u64>
+    values: Var
+}
 
 priv struct Node<T> {
     value: Tensor<T>
@@ -69,14 +79,17 @@ priv fn Tape.tracks<T>(t: Tape<T>, op: Op<T>) -> bool {
 }
 
 /// What `backward` found: a gradient for each tracked value that affects the result.
-pub struct Grads<T> { priv each: Map<u64, Tensor<T>> }
+pub struct Grads<T> {
+    priv each: Map<u64, Tensor<T>>
+    priv picks: Vec<Pick>
+}
 
 /// The gradient of the result with respect to `v`, or `.None` if `v` doesn't affect it.
 pub fn Grads.get_view<T>(g: Grads<T>, v: Var) -> Option<view Tensor<T>> from { g } {
     g.each.get_view(v.id)
 }
 
-pub fn Tape.new<T: Element + Num + Float>() -> Tape<T> { Tape { nodes: [] } }
+pub fn Tape.new<T: Element + Num + Float>() -> Tape<T> { Tape { nodes: [], picks: [] } }
 
 priv fn Tape.push<T: Element>(mut t: Tape<T>, move value: Tensor<T>, move op: Op<T>) -> Var {
     let tracked = t.tracks(op)
@@ -224,7 +237,7 @@ pub fn Tape.mse<T: Element + Num + Float>(mut t: Tape<T>, got: Var, want: Var) -
 pub fn Tape.backward<T: Element + Num + Float + Precision>(t: Tape<T>, result: Var) -> Grads<T> needs { blas.Blas } fails { Error, blas.Error } {
     let last = t.value(result)
     if last.len() != 1 { fail Error.Count { expected: 1, actual: last.len() } }
-    let grads: Grads<T> = Grads { each: Map.new() }
+    let grads: Grads<T> = Grads { each: Map.new(), picks: t.picks.clone() }
     grads.each.insert(result.id, Tensor.ones<T>(last.shape()))
     let id = result.id + 1
     while id > 0 {

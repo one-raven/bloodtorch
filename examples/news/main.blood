@@ -5,7 +5,7 @@ pub const IDS: u64 = 524_288
 /// How many numbers describe each word.
 const SIZE: u64 = 16
 const BATCH: u64 = 128
-const EPOCHS: u64 = 2
+const EPOCHS: u64 = 3
 /// Training stories kept back to check progress, so the test set is only used once, at the end.
 const HELD_BACK: u64 = 6_000
 const WEIGHTS: str = "news.safetensors"
@@ -24,15 +24,15 @@ pub fn Classifier.new(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng)
     }
 }
 
-pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, move stories: Vec<Vec<u64>>) -> bloodtorch.Var needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
-    let mean = c.words.forward(mut t, move stories)?
+pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, params: bloodtorch.Params<f32>, move stories: Vec<Vec<u64>>) -> bloodtorch.Var needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let mean = c.words.forward(mut t, params, move stories)?
     c.scores.forward(mut t, mean)?
 }
 
 /// The share of the picked stories whose topic the model gets right.
 pub fn Classifier.accuracy(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset, picks: [u64]) -> f64 needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
     let t = params.to_tape()
-    let scores = c.forward(mut t, [data.stories[i].clone() for i in picks])?
+    let scores = c.forward(mut t, params, [data.stories[i].clone() for i in picks])?
     let guesses = t.value(scores).argmax([1], .Drop)?
     let right: u64 = 0
     for i in 0..picks.len() {
@@ -65,7 +65,7 @@ priv fn train(dir: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas } fails { D
             let picks = order[b * BATCH..(b + 1) * BATCH]
             let labels = [data.labels[i] for i in picks]
             let t = params.to_tape()
-            let scores = model.forward(mut t, [data.stories[i].clone() for i in picks])?
+            let scores = model.forward(mut t, params, [data.stories[i].clone() for i in picks])?
             let loss = t.cross_entropy(scores, labels)?
             adam.step(mut params, t.backward(loss)?)
             total += t.value(loss).item()?.to_f64()
@@ -87,7 +87,7 @@ priv fn classify(text: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas } fails
     let model = Classifier.new(mut params, mut std.rand.seeded(1))
     bloodtorch.safetensors.decode_into(mut params, std.sys.Fs.read(WEIGHTS)?)?
     let t = params.to_tape()
-    let scores = model.forward(mut t, [features(std.bytes.of_str(text))])?
+    let scores = model.forward(mut t, params, [features(std.bytes.of_str(text))])?
     let chances = t.value(scores).softmax(1)?
     for i in 0..TOPICS.len() {
         std.sys.Stdio.write_out("${TOPICS[i]}: ${percent(chances.as_slice()[i].to_f64())}\n")?

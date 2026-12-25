@@ -9,14 +9,25 @@ pub struct Param { priv id: u64 }
 pub struct Params<T> {
     priv names: Vec<str>
     priv values: Vec<Tensor<T>>
+    /// Whether each is a table, which tapes use a few rows of at a time.
+    priv tables: Vec<bool>
 }
 
-pub fn Params.new<T: Element>() -> Params<T> { Params { names: [], values: [] } }
+pub fn Params.new<T: Element>() -> Params<T> { Params { names: [], values: [], tables: [] } }
 
 pub fn Params.add<T: Element>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param {
     p.names.push(name.clone())
     p.values.push(move value)
+    p.tables.push(false)
     Param { id: p.values.len() - 1 }
+}
+
+/// Adds a matrix that each step uses only a few rows of, such as one vector per word. Read it with
+/// `Tape.pick_rows`. Tapes don't copy the rest of it, and optimizers leave the rest alone.
+pub fn Params.add_table<T: Element>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param requires value.rank() == 2 {
+    let param = p.add(name, move value)
+    p.tables[param.id] = true
+    param
 }
 
 pub fn Params.len<T>(p: Params<T>) -> u64 { p.values.len() }
@@ -30,13 +41,23 @@ pub fn Params.element_count<T>(p: Params<T>) -> u64 {
 
 pub fn Params.value<T>(p: Params<T>, of: Param) -> view Tensor<T> from { p } { p.values[of.id] }
 
-/// A new tape that starts with a copy of every parameter.
+/// A new tape that starts with a copy of every parameter, except that tables are left empty.
 pub fn Params.to_tape<T: Element + Num + Float>(p: Params<T>) -> Tape<T> {
     let t = Tape.new<T>()
-    for v in p.values {
-        let _ = t.leaf(v.view().to_tensor())
+    for i in 0..p.values.len() {
+        let _ = if p.tables[i] { t.constant(Tensor.zeros<T>([0, p.values[i].shape()[1]])) } else { t.leaf(p.values[i].view().to_tensor()) }
     }
     t
+}
+
+/// Puts the given rows of a table on the tape, in order. The rows have to be different from each
+/// other, and a tape can only pick from each table once.
+pub fn Tape.pick_rows<T: Element>(mut t: Tape<T>, params: Params<T>, table: Param, move rows: Vec<u64>) -> Var fails { Error } {
+    assert params.tables[table.id]
+    for p in t.picks { assert p.param != table }
+    let values = t.leaf(params.values[table.id].view().index_select(0, rows)?)
+    t.picks.push(Pick { param: table, rows, values })
+    values
 }
 
 /// Where a tape made by `Params.to_tape` keeps this parameter.
