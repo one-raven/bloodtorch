@@ -10,3 +10,4 @@ data/
 *.safetensors
 __pycache__/
 mnist-train
+news-classifier

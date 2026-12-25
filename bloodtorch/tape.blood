@@ -38,6 +38,7 @@ priv enum Op<T> {
     Transpose { x: Var, a: i64, b: i64 }
     LogSoftmax { x: Var, dim: i64 }
     Gather { x: Var, dim: i64, index: Tensor<i64> }
+    EmbeddingBag { table: Var, bags: Vec<Vec<u64>> }
 }
 
 /// Whether any operand needs a gradient, so the result does too.
@@ -63,6 +64,7 @@ priv fn Tape.tracks<T>(t: Tape<T>, op: Op<T>) -> bool {
         .Transpose { x, .. } => t.nodes[x.id].tracked
         .LogSoftmax { x, .. } => t.nodes[x.id].tracked
         .Gather { x, .. } => t.nodes[x.id].tracked
+        .EmbeddingBag { table, .. } => t.nodes[table.id].tracked
     }
 }
 
@@ -196,6 +198,12 @@ pub fn Tape.gather<T: Element>(mut t: Tape<T>, x: Var, dim: i64, move index: Ten
     t.push(move out, .Gather { x, dim, index })
 }
 
+/// For each bag, the mean of the rows of `table` it names. An empty bag gives zeros.
+pub fn Tape.embedding_bag<T: Element + Num + Float>(mut t: Tape<T>, table: Var, move bags: Vec<Vec<u64>>) -> Var fails { Error } {
+    let out = t.value(table).embedding_bag(bags)?
+    t.push(move out, .EmbeddingBag { table, bags })
+}
+
 /// The mean cross-entropy between rows of scores and the class each row should have.
 pub fn Tape.cross_entropy<T: Element + Num + Float>(mut t: Tape<T>, scores: Var, classes: [i64]) -> Var fails { Error } {
     let index = Tensor.from_vec(classes.to_vec(), [classes.len(), 1])?
@@ -279,6 +287,7 @@ priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g
             grads.accumulate(t, x, g.sub(out.exp().mul(total)?)?)?
         }
         .Gather { x, dim, index } => grads.accumulate(t, x, scatter_add(t.value(x).shape(), dim, index.view(), g)?)?
+        .EmbeddingBag { table, bags } => grads.accumulate(t, table, spread_bags(t.value(table).shape(), bags, g))?
     }
 }
 

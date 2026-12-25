@@ -220,6 +220,14 @@ optimizer("Sgd with momentum and decay", "bloodtorch.optim.Sgd.new(params, blood
           lambda p: O.SGD(p, lr=0.05, momentum=0.9, weight_decay=0.01))
 optimizer("Adam", "bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options { rate: 0.1 })", lambda p: O.Adam(p, lr=0.1))
 
+# New cases go last, so the random inputs of the ones above stay the same.
+bags = [[1, 3, 1], [], [0]]
+grad("embedding_bag", "t.embedding_bag(x, [[1, 3, 1], [], [0]])?",
+     lambda x: torch.nn.functional.embedding_bag(torch.tensor(sum(bags, [])), x, torch.tensor([0, 3, 3]), mode="mean"), x=rand(4, 3))
+x = rand(4, 3)
+case("embedding_bag", "x.embedding_bag([[1, 3, 1], [], [0]])?",
+     torch.nn.functional.embedding_bag(torch.tensor(sum(bags, [])), x, torch.tensor([0, 3, 3]), mode="mean"), x=x)
+
 HEAD = f'''// Written by tools/reference.py from PyTorch {torch.__version__}. Edit that file, not this one.
 namespace bloodtorch.reference_tests
 

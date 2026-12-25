@@ -1,0 +1,33 @@
+namespace news.dataset_tests
+
+test "case and punctuation don't change a text's features" {
+    assert news.features(std.bytes.of_str("Oil prices, UP!")) == news.features(std.bytes.of_str("  oil PRICES up"))
+}
+
+test "features are each word and each pair of neighbours" {
+    let id = std.hash.xxh64(std.bytes.of_str("oil"), 0) % news.IDS
+    let pair = std.hash.xxh64(std.bytes.of_str("oil prices"), 0) % news.IDS
+    let both = news.features(std.bytes.of_str("Oil prices"))
+    assert both.len() == 3
+    assert both[0] == id
+    assert both.contains(pair)
+    assert news.features(std.bytes.of_str(" -- ")).len() == 0
+}
+
+test "Dataset.open reads quoted rows and refuses bad ones" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("good.csv", "\"3\",\"Oil, up\",\"Says \"\"Bob\"\"\"\n\"1\",\"a\",\"b\"\n")?
+        let data = news.Dataset.open("good.csv")?
+        assert data.labels == [2, 0]
+        assert data.stories[0] == news.features(std.bytes.of_str("oil up says bob"))
+        std.sys.write_text("bad.csv", "\"1\",\"a\",\"b\"\n\"5\",\"a\",\"b\"\n")?
+        let bad_row: u64 = try {
+            let _ = news.Dataset.open("bad.csv")?
+            0
+        } catch {
+            news.DataError.BadRow { row, .. } => row
+            std.sys.IoError { .. } => 0
+        }
+        assert bad_row == 2
+    }
+}

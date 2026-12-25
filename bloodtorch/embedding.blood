@@ -1,0 +1,35 @@
+namespace bloodtorch
+
+/// For each bag, the mean of the rows of the matrix `table` it names. An empty bag gives zeros.
+pub fn Tensor.embedding_bag<T: Element + Num + Float>(table: Tensor<T>, bags: [Vec<u64>]) -> Tensor<T> fails { Error } {
+    if table.rank() != 2 { fail .Dim { dim: 1, rank: table.rank() } }
+    let (rows, size) = (table.shape[0], table.shape[1])
+    let out = Tensor.zeros<T>([bags.len(), size])
+    for b in 0..bags.len() {
+        let share = Num.from_f64<T>(1.0 / bags[b].len().to_f64())
+        for row in bags[b] {
+            if row >= rows { fail .Index { index: row.to_i64(), size: rows } }
+            add_scaled(mut out.data[b * size..(b + 1) * size], table.data[row * size..(row + 1) * size], share)
+        }
+    }
+    out
+}
+
+/// The gradient of `embedding_bag` for a table of this shape: each row gets its share from every
+/// bag that named it. The bags were checked on the way forward.
+priv fn spread_bags<T: Element + Num + Float>(shape: [u64], bags: [Vec<u64>], g: Tensor<T>) -> Tensor<T> {
+    let size = shape[1]
+    let out = Tensor.zeros<T>(shape)
+    for b in 0..bags.len() {
+        let share = Num.from_f64<T>(1.0 / bags[b].len().to_f64())
+        for row in bags[b] {
+            add_scaled(mut out.data[row * size..(row + 1) * size], g.data[b * size..(b + 1) * size], share)
+        }
+    }
+    out
+}
+
+/// Adds `from * by` to `to`. Equal lengths let the compiler drop the bounds checks and use SIMD.
+priv fn add_scaled<T: Element + Num>(mut to: [T], from: [T], by: T) requires from.len() == to.len() {
+    for i in 0..to.len() { to[i] = Num.add(to[i], Num.mul(from[i], by)) }
+}

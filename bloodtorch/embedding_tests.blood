@@ -1,0 +1,6 @@
+namespace bloodtorch.embedding_tests
+
+test "embedding_bag refuses a row the table doesn't have" {
+    let table = bloodtorch.Tensor.zeros<f32>([3, 2])
+    assert (try table.embedding_bag([[0, 3]])) is .Err(bloodtorch.Error.Index { index: 3, size: 3 })
+}

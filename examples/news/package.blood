@@ -1,0 +1,11 @@
+/// Trains a news topic classifier with `bloodtorch`, multiplying matrices with the system's BLAS.
+Package {
+    name: "news"
+    entry: "news.main"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+        Dep { name: "csv", source: .Blood }
+    ]
+}

@@ -1105,3 +1105,22 @@ test "Adam matches PyTorch" {
     assert close(params.value(x), [2, 3], [-1.10804391, 1.97010601, -1.61641133, 0.588505924, 0.330026805, 1.81594074])
     assert close(params.value(idle), [2], [1.0, 1.0])
 }
+
+test "gradient of embedding_bag matches PyTorch" {
+    let t = bloodtorch.Tape.new<f32>()
+    let x = t.leaf(bloodtorch.Tensor.from_vec<f32>([-2.6960001, 1.48899996, 1.33899999, -0.758000016, -2.7420001, 2.03299999, 2.90300012, 2.99300003, -1.24699998, -2.59500003, 1.93799996, 1.523], [4, 3])?)
+    provide { blas.Ref } {
+        let y = t.embedding_bag(x, [[1, 3, 1], [], [0]])?
+        let w = t.leaf(bloodtorch.Tensor.from_vec<f32>([2.34800005, 0.786000013, 2.03500009, -1.32799995, -2.43499994, 0.467999995, 2.55999994, -1.87199998, 1.56099999], [3, 3])?)
+        let weighted = t.mul(y, w)?
+        let total = t.sum(weighted, [])?
+        let grads = t.backward(total)?
+        let .Some(dx) = grads.get_view(x) else { return assert false }
+        assert close(dx, [4, 3], [2.55999994, -1.87199998, 1.56099999, 1.56533337, 0.524000049, 1.3566668, 0.0, 0.0, 0.0, 0.782666683, 0.262000024, 0.678333402])
+    }
+}
+
+test "embedding_bag matches PyTorch" {
+    let x = bloodtorch.Tensor.from_vec<f32>([-1.26100004, -1.85399997, -0.828000009, 2.9519999, 2.58400011, 2.454, 2.88000011, -0.100000001, 1.31799996, 1.02999997, -1.24800003, 1.96800005], [4, 3])?
+    assert close(x.embedding_bag([[1, 3, 1], [], [0]])?, [3, 3], [2.31133342, 1.30666673, 2.29200006, 0.0, 0.0, 0.0, -1.26100004, -1.85399997, -0.828000009])
+}

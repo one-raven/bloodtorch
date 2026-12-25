@@ -34,6 +34,30 @@ pub fn Linear.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precis
     t.add(product, l.bias.var())?
 }
 
+/// Turns each bag of ids into the mean of their vectors, which training learns.
+@derive(Copy)
+pub struct EmbeddingBag { pub table: bloodtorch.Param }
+
+/// Adds `count` vectors of `size` numbers as `name.weight`, with PyTorch's starting values.
+pub fn EmbeddingBag.new<T: bloodtorch.Element + bloodtorch.Num>(
+    mut params: bloodtorch.Params<T>,
+    mut rng: std.rand.Rng,
+    name: str,
+    count: u64,
+    size: u64,
+) -> EmbeddingBag {
+    EmbeddingBag { table: params.add("$name.weight", bloodtorch.Tensor.randn<T>(mut rng, [count, size])) }
+}
+
+/// Runs the layer on a tape made by `Params.to_tape`. Gives one row per bag.
+pub fn EmbeddingBag.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
+    e: EmbeddingBag,
+    mut t: bloodtorch.Tape<T>,
+    move bags: Vec<Vec<u64>>,
+) -> bloodtorch.Var fails { bloodtorch.Error } {
+    t.embedding_bag(e.table.var(), move bags)?
+}
+
 /// Uniform between `-bound` and `bound`.
 pub fn uniform<T: bloodtorch.Element + bloodtorch.Num>(mut rng: std.rand.Rng, shape: [u64], bound: f64) -> bloodtorch.Tensor<T> {
     let unit = bloodtorch.Tensor.rand<f64>(mut rng, shape)

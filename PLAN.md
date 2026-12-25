@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.32%.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -36,18 +36,20 @@ Done:
 - `Tensor<T>` owns its elements and `View<T>` borrows them with strides. `f32`, `f64`, `i64` and `bool`.
 - 112 differently named public functions, of about 150 planned
 - Reverse-mode autograd: `Tape`
-- `nn.Linear`, cross-entropy and MSE losses, SGD with momentum, Adam
+- `nn.Linear`, `nn.EmbeddingBag`, cross-entropy and MSE losses, SGD with momentum, Adam
 - Weights in the safetensors format. PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
 
 Not done:
 
 - The other operators: convolution, pooling, sorting, integer division, einsum and more
-- Layers beyond `Linear`: embedding, layer norm, dropout, convolution
+- Other layers: one vector per word (`Embedding`), layer norm, dropout, convolution
 - Threads: every operator runs on one core, apart from any threads Accelerate starts itself
 
 ### Speed
 
 Measured 2026-12-25 on an M4 Pro against PyTorch 2.16.0. An MNIST epoch takes 107-117 ms. PyTorch's best setup (one thread, fused Adam) takes 156 ms, and its default Adam 199 ms.
+
+The news classifier is slower than PyTorch: an epoch takes 3.3 s, against 3.7 s for PyTorch on one thread but 1.5 s on twelve. Every step copies and updates all 524,288 word vectors, though a batch uses only a few thousand. Updating just those is the next thing to try, before threads.
 
 Microseconds for a million `f32`:
 
@@ -70,11 +72,15 @@ Not included: GPU backends, `torch.compile`, distributed, quantization, ONNX, Py
 ## Commands
 
 ```sh
-blood test                 # 172 tests, 156 of them generated from PyTorch's answers
+blood test                 # 178 tests, 158 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
 uv run --no-project --with torch --with safetensors --with numpy python tools/verify_mnist.py
+tools/fetch_news.sh
+blood build news.main -o ./news-classifier && ./news-classifier train
+./news-classifier classify "Striker scores twice as United win the cup final"
+uv run --no-project --with torch --with safetensors --with numpy --with xxhash python tools/verify_news.py
 blood bench -k ops_bench   # compare with the next line
 uv run --no-project --with torch --with numpy python tools/bench_ops.py
 python3 tools/usage.py     # five-hour Claude usage; exits 1 at 90%
