@@ -18,7 +18,7 @@ def median_us(f, runs=300):
 cores = torch.get_num_threads()
 x, row, m = torch.randn(1000, 1000), torch.randn(1000), torch.randn(256, 256)
 ops = {"add_1m": lambda: x + x, "add_row_1m": lambda: x + row, "exp_1m": x.exp, "sum_1m": x.sum,
-       "relu_1m": x.relu, "transpose_1m": lambda: x.t().contiguous(), "softmax_1m": lambda: x.softmax(1), "matmul_256": lambda: m @ m}
+       "relu_1m": x.relu, "gelu_1m": lambda: torch.nn.functional.gelu(x), "transpose_1m": lambda: x.t().contiguous(), "softmax_1m": lambda: x.softmax(1), "matmul_256": lambda: m @ m}
 print(f"{'':14}{'1 thread':>10}{f'{cores} threads':>12}   (microseconds)")
 for name, f in ops.items():
     cells = []

@@ -34,6 +34,72 @@ pub fn Linear.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precis
     t.add(product, l.bias.var())?
 }
 
+/// The layer whose parameters are `name.weight` and `name.bias`, in weights that are already loaded.
+pub fn Linear.named<T>(params: bloodtorch.Params<T>, name: str) -> Linear fails { bloodtorch.Error } {
+    Linear { weight: params.named("$name.weight")?, bias: params.named("$name.bias")? }
+}
+
+/// Runs the layer without a tape, for a model that isn't being trained.
+pub fn Linear.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precision>(
+    l: Linear,
+    params: bloodtorch.Params<T>,
+    x: bloodtorch.View<T>,
+) -> bloodtorch.Tensor<T> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    x.matmul(params.value(l.weight).view().transpose(0, 1)?)?.add(params.value(l.bias))?
+}
+
+/// Rescales each vector to a mean of 0 and a variance of 1, then by a learned weight and bias.
+@derive(Copy)
+pub struct LayerNorm {
+    pub weight: bloodtorch.Param
+    pub bias: bloodtorch.Param
+    pub epsilon: f64
+}
+
+/// The layer whose parameters are `name.weight` and `name.bias`, in weights that are already loaded.
+pub fn LayerNorm.named<T>(params: bloodtorch.Params<T>, name: str, epsilon: f64) -> LayerNorm fails { bloodtorch.Error } {
+    LayerNorm { weight: params.named("$name.weight")?, bias: params.named("$name.bias")?, epsilon }
+}
+
+/// Runs the layer without a tape.
+pub fn LayerNorm.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
+    l: LayerNorm,
+    params: bloodtorch.Params<T>,
+    x: bloodtorch.View<T>,
+) -> bloodtorch.Tensor<T> fails { bloodtorch.Error } {
+    x.normalize(l.epsilon)?.mul(params.value(l.weight))?.add(params.value(l.bias))?
+}
+
+/// Lets each word of a text gather information from the others.
+///
+/// Each word makes a query, a key and a value. A word's result is the average of every word's
+/// value, weighted by how well its query matches their keys. Each of the `heads` does this
+/// separately, on its own share of the numbers.
+pub struct Attention {
+    pub query: Linear
+    pub key: Linear
+    pub value: Linear
+    pub out: Linear
+    pub heads: u64
+}
+
+/// Runs the layer without a tape. `x` has a row for each word, and `heads` divides its width.
+pub fn Attention.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+    a: Attention,
+    params: bloodtorch.Params<T>,
+    x: bloodtorch.View<T>,
+) -> bloodtorch.Tensor<T> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let (q, k, v) = (a.query.infer(params, x)?, a.key.infer(params, x)?, a.value.infer(params, x)?)
+    let words = x.shape()[0].to_i64()
+    // heads x words x numbers
+    let split: [i64] = [words, a.heads.to_i64(), -1]
+    let (qs, ks, vs) = (q.view().reshape(split)?.transpose(0, 1)?, k.view().reshape(split)?.transpose(0, 1)?, v.view().reshape(split)?.transpose(0, 1)?)
+    let scale = bloodtorch.Num.from_f64<T>(1.0 / qs.shape()[2].to_f64().sqrt())
+    let shares = qs.matmul(ks.transpose(1, 2)?)?.mul_scalar(scale).softmax(-1)?
+    let joined = shares.view().matmul(vs)?.view().transpose(0, 1)?.to_tensor().reshape([words, -1])?
+    a.out.infer(params, joined.view())?
+}
+
 /// Turns each bag of ids into the mean of their vectors, which training learns.
 @derive(Copy)
 pub struct EmbeddingBag { pub table: bloodtorch.Param }

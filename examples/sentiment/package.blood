@@ -1,0 +1,10 @@
+/// Tells positive sentences from negative ones, by running a pre-trained DistilBERT with `bloodtorch`.
+Package {
+    name: "sentiment"
+    entry: "sentiment.main"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+    ]
+}

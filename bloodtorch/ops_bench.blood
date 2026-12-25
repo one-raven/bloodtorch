@@ -64,3 +64,10 @@ pub fn bench_softmax_1m(mut b: std.perf.Bencher) -> u64 {
     }
     n
 }
+
+pub fn bench_gelu_1m(mut b: std.perf.Bencher) -> u64 {
+    let x = noise([1000, 1000])
+    let n: u64 = 0
+    while b.step() { n = n.wrapping_add(x.gelu().len().black_box()) }
+    n
+}

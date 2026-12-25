@@ -150,6 +150,9 @@ pub fn View.rsqrt<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x
 
 pub fn View.sigmoid<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.div(Num.one<T>(), Num.add(Num.one<T>(), Float.exp(Num.neg(x)))) } }
 
+/// `x` times the chance that a normally distributed number is below `x`: a smooth `relu`.
+pub fn View.gelu<T: Element + Num + Float>(v: View<T>) -> Tensor<T> { v.map { x => Float.gelu(x) } }
+
 pub fn View.is_nan<T: Element + Num>(v: View<T>) -> Tensor<bool> { v.map { x => Num.is_nan(x) } }
 
 pub fn View.not(v: View<bool>) -> Tensor<bool> { v.map { x => !x } }

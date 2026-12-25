@@ -59,6 +59,8 @@ pub fn Tensor.rsqrt<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.vie
 
 pub fn Tensor.sigmoid<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().sigmoid() }
 
+pub fn Tensor.gelu<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().gelu() }
+
 pub fn Tensor.is_nan<T: Element + Num>(t: Tensor<T>) -> Tensor<bool> { t.view().is_nan() }
 
 pub fn Tensor.not(t: Tensor<bool>) -> Tensor<bool> { t.view().not() }

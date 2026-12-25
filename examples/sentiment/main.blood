@@ -1,0 +1,44 @@
+namespace sentiment
+
+const DIR: str = "data/sentiment"
+
+/// Prints how likely a text is to be positive.
+priv fn classify(m: Model, t: Tokenizer, text: str) needs { std.sys.Stdio, blas.Blas } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
+    let chance = m.infer(t.encode(text))?.softmax(1)?.as_slice()[1].to_f64()
+    let (label, sure) = if chance >= 0.5 { ("Positive", chance) } else { ("Negative", 1.0 - chance) }
+    std.sys.Stdio.write_out("$label: ${std.text.fmt_f64_fixed(sure * 100.0, 2)}%\n")?
+}
+
+/// Prints the two scores and the token ids for each line of a file, for tools/verify_sentiment.py.
+priv fn score_lines(m: Model, t: Tokenizer, text: str) needs { std.sys.Stdio, blas.Blas } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
+    let took: u64 = 0
+    for line in text.lines() {
+        let start = std.perf.now_ns()
+        let tokens = t.encode(line)
+        let scores = m.infer(tokens)?
+        took += std.perf.now_ns() - start
+        let ids = std.text.join([std.text.show(id) for id in tokens], " ")
+        std.sys.Stdio.write_out("${scores.as_slice()[0]}\t${scores.as_slice()[1]}\t$ids\n")?
+    }
+    std.sys.Stdio.eprintln("${took / 1_000_000} ms")
+}
+
+/// `sentiment classify TEXT` judges one text. `sentiment lines FILE` scores each line of a file.
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
+        let args = std.os.args()
+        if args.len() != 2 || (args[0] != "classify" && args[0] != "lines") {
+            std.sys.Stdio.eprintln("usage: sentiment classify TEXT | sentiment lines FILE")
+            return 2
+        }
+        let tokenizer = Tokenizer.new(std.sys.Fs.read_text(std.path.join(DIR, "vocab.txt"))?)?
+        let weights = std.sys.Fs.read(std.path.join(DIR, "model.safetensors"))?
+        let model = Model.new(bloodtorch.safetensors.decode(weights)?)?
+        if args[0] == "classify" {
+            classify(model, tokenizer, args[1])?
+        } else {
+            score_lines(model, tokenizer, std.sys.Fs.read_text(args[1])?)?
+        }
+    }
+    0
+}

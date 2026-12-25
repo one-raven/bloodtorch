@@ -1,0 +1,39 @@
+namespace sentiment.tokenizer_tests
+
+/// Ids run from 0 in this order.
+priv fn tiny() -> sentiment.Tokenizer fails { sentiment.VocabError } {
+    sentiment.Tokenizer.new("[UNK]\n[CLS]\n[SEP]\nun\n##believ\n##able\nfilm\n##s\n!\nunder\n")?
+}
+
+test "words split into the longest pieces the vocabulary has" {
+    assert tiny()?.encode("Unbelievable films!") == [1, 3, 4, 5, 6, 7, 8, 2]
+}
+
+test "a word with a part that isn't in the vocabulary is unknown as a whole" {
+    assert tiny()?.encode("unfair film") == [1, 0, 6, 2]
+}
+
+test "long texts are cut to 512 tokens and still end with the marker" {
+    let text = ""
+    for _ in 0..600 { text.push("film ") }
+    let ids = tiny()?.encode(text)
+    assert ids.len() == 512
+    assert ids[510] == 6
+    assert ids[511] == 2
+}
+
+test "a vocabulary without the markers is refused" {
+    assert (try sentiment.Tokenizer.new("film\n[UNK]\n")) is .Err(sentiment.VocabError.MissingToken { .. })
+}
+
+// What Hugging Face's BertNormalizer and BertPreTokenizer give for the same texts.
+test "splitting drops case, accents and invisible characters" {
+    assert sentiment.split_words("Crème  BRÛLÉE,\tnaïve!") == ["creme", "brulee", ",", "naive", "!"]
+    assert sentiment.split_words("e\u{301}t\u{200b}e\u{ad}") == ["ete"]
+    assert sentiment.split_words("don't—stop") == ["don", "'", "t", "—", "stop"]
+}
+
+test "splitting handles Chinese characters and Korean syllables" {
+    assert sentiment.split_words("a电影b") == ["a", "电", "影", "b"]
+    assert sentiment.split_words("좋다") == ["\u{110c}\u{1169}\u{11c2}\u{1103}\u{1161}"]
+}

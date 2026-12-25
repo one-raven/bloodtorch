@@ -231,6 +231,8 @@ pub trait Float {
     fn cosh(x: Self) -> Self from {}
     fn tanh(x: Self) -> Self from {}
     fn erf(x: Self) -> Self from {}
+    /// `x` times the chance that a normally distributed number is below `x`.
+    fn gelu(x: Self) -> Self from {}
     fn floor(x: Self) -> Self from {}
     fn ceil(x: Self) -> Self from {}
     fn trunc(x: Self) -> Self from {}
@@ -280,6 +282,7 @@ impl Float for f32 {
     @inline fn cosh(x: f32) -> f32 { std.f32.cosh(x) }
     @inline fn tanh(x: f32) -> f32 { std.f32.tanh(x) }
     @inline fn erf(x: f32) -> f32 { std.f32.erf(x) }
+    @inline fn gelu(x: f32) -> f32 { gelu_f32(x) }
     @inline fn floor(x: f32) -> f32 { std.f32.floor(x) }
     @inline fn ceil(x: f32) -> f32 { std.f32.ceil(x) }
     @inline fn trunc(x: f32) -> f32 { std.f32.trunc(x) }
@@ -329,6 +332,7 @@ impl Float for f64 {
     @inline fn cosh(x: f64) -> f64 { std.f64.cosh(x) }
     @inline fn tanh(x: f64) -> f64 { std.f64.tanh(x) }
     @inline fn erf(x: f64) -> f64 { std.f64.erf(x) }
+    @inline fn gelu(x: f64) -> f64 { x * 0.5 * (1.0 + std.f64.erf(x * 0.707_106_781_186_547_5)) }
     @inline fn floor(x: f64) -> f64 { std.f64.floor(x) }
     @inline fn ceil(x: f64) -> f64 { std.f64.ceil(x) }
     @inline fn trunc(x: f64) -> f64 { std.f64.trunc(x) }
@@ -386,4 +390,18 @@ pub fn exp_f32(x: f32) -> f32 {
     let scaled = p * std.f32.from_bits((half + 127i32).to_u32() << 23u32) * std.f32.from_bits((k - half + 127i32).to_u32() << 23u32)
     let floored = if x <= -87.336_545 { 0.0 } else { scaled }
     if x > 88.72284 { std.f32.from_bits(std.f32.INF) } else { floored }
+}
+
+/// GELU without branches, so SIMD can run it. The chance of a number further out than `x` comes from
+/// the `erfc` formula in Numerical Recipes, which is accurate to about 1 part in 10 million.
+@inline
+pub fn gelu_f32(x: f32) -> f32 {
+    let z = std.f32.abs(x) * 0.707_106_77
+    let t = 1.0 / (1.0 + 0.5 * z)
+    let a = std.f32.fma(t, std.f32.fma(t, 0.170_872_77, -0.822_152_23), 1.488_515_87)
+    let b = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, a, -1.135_203_98), 0.278_868_07), -0.186_288_06)
+    let c = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, b, 0.096_784_18), 0.374_091_96), 1.000_023_68)
+    let beyond = 0.5 * t * exp_f32(std.f32.fma(t, c, -1.265_512_23) - z * z)
+    let below = if x < 0.0 { beyond } else { 1.0 - beyond }
+    x * below
 }

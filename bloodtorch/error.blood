@@ -17,6 +17,8 @@ pub enum Error {
     Index { index: i64, size: u64 }
     /// The view's strides don't allow this reshape without a copy.
     NotContiguous
+    /// The model has no parameter with this name.
+    NoParam { name: str }
     /// The operation needs at least one element.
     Empty
 }

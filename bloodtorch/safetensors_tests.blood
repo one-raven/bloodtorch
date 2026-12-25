@@ -15,6 +15,16 @@ test "weights survive a round trip" {
     assert bloodtorch.safetensors.encode(b).view_of() == bytes.view_of()
 }
 
+test "decode finds every tensor by name" {
+    let a = model(1)
+    let b = bloodtorch.safetensors.decode(bloodtorch.safetensors.encode(a).view_of())?
+    assert b.len() == 2
+    let weight = b.named("one.weight")?
+    assert b.value(weight).shape() == [2, 3]
+    assert b.value(weight).as_slice() == a.value(a.named("one.weight")?).as_slice()
+    assert (try b.named("two")) is .Err(bloodtorch.Error.NoParam { .. })
+}
+
 test "bad files are refused" {
     let a = model(1)
     let bytes = bloodtorch.safetensors.encode(a)

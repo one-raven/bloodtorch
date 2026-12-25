@@ -1,0 +1,139 @@
+namespace sentiment
+
+/// The most tokens the model can read at once.
+const LIMIT: u64 = 512
+/// Words longer than this many characters become `[UNK]`.
+const LONGEST_WORD: u64 = 100
+
+@derive(Eq, Show)
+pub enum VocabError {
+    /// The vocabulary lacks a token that every text needs.
+    MissingToken { token: str }
+}
+
+/// Splits text into the word pieces BERT was trained on, and gives each one's id.
+pub struct Tokenizer {
+    priv ids: Map<str, u64>
+    priv unknown: u64
+    priv start: u64
+    priv end: u64
+}
+
+/// Takes the text of a `vocab.txt`, where each token's id is its line number, from 0.
+pub fn Tokenizer.new(vocab: str) -> Tokenizer fails { VocabError } {
+    let ids: Map<str, u64> = Map.new()
+    let id: u64 = 0
+    for token in vocab.lines() {
+        ids.insert(token.clone(), id)
+        id += 1
+    }
+    Tokenizer { unknown: special(ids, "[UNK]")?, start: special(ids, "[CLS]")?, end: special(ids, "[SEP]")?, ids }
+}
+
+priv fn special(ids: Map<str, u64>, token: str) -> u64 fails { VocabError } {
+    ids.get_cloned(token) ?? fail .MissingToken { token: token.clone() }
+}
+
+/// The ids of a text's tokens, between the start and end markers. Text past the limit is cut off.
+pub fn Tokenizer.encode(t: Tokenizer, text: str) -> Vec<u64> {
+    let out = [t.start]
+    for word in split_words(text) { t.push_pieces(word, mut out) }
+    if out.len() > LIMIT - 1 { out.truncate(LIMIT - 1) }
+    out.push(t.end)
+    out
+}
+
+/// Adds the longest token that starts the word, then the longest that continues it, and so on.
+/// Tokens that continue a word start with `##`. A word that can't be made up of tokens is unknown.
+priv fn Tokenizer.push_pieces(t: Tokenizer, word: str, mut out: Vec<u64>) {
+    if std.text.char_count(word) > LONGEST_WORD {
+        out.push(t.unknown)
+        return
+    }
+    let before = out.len()
+    let at: u64 = 0
+    while at < word.len() {
+        let end = word.len()
+        let found: Option<u64> = .None
+        while end > at {
+            let part = word[at..end]
+            found = t.ids.get_cloned(if at == 0 { part.clone() } else { "##$part" })
+            if found.is_some() { break }
+            end = word.floor_char_boundary(end - 1)
+        }
+        let .Some(id) = found else {
+            out.truncate(before)
+            out.push(t.unknown)
+            return
+        }
+        out.push(id)
+        at = end
+    }
+}
+
+/// Lowercases text, takes off its accents, and splits it at spaces and around punctuation.
+/// Each Chinese character counts as a word too.
+pub fn split_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        let space = c == '\t' || c == '\n' || c == '\r' || (!is_dropped(c) && std.text.is_whitespace(c))
+        if !space && is_dropped(c) { continue }
+        let plain = without_accent(c)
+        let alone = is_chinese(c) || is_punctuation(plain[0])
+        if (space || alone) && word.len() > 0 { words.push(std.mem.take(mut word)) }
+        if space { continue }
+        for p in plain {
+            if p != 0 { std.text.push_char(mut word, std.text.lower_char(p)) }
+        }
+        if alone { words.push(std.mem.take(mut word)) }
+    }
+    if word.len() > 0 { words.push(word) }
+    words
+}
+
+/// Control characters and combining accents, which BERT ignores.
+priv fn is_dropped(c: std.text.Char) -> bool {
+    if c < 128 { c < 32 || c == 127 } else { c == 0xFFFD || in_ranges(DROPPED, c) }
+}
+
+priv fn is_punctuation(c: std.text.Char) -> bool {
+    if c >= 128 { return in_ranges(PUNCTUATION, c) }
+    (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+}
+
+/// The blocks BERT counts as Chinese characters.
+priv fn is_chinese(c: std.text.Char) -> bool {
+    (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x2A6DF)
+        || (c >= 0x2A700 && c <= 0x2CEAF) || (c >= 0x2F800 && c <= 0x2FA1F)
+}
+
+/// The one to three characters that `c` is without its accents, filled up with zeros. A Korean
+/// syllable splits into its letters, by Unicode's formula.
+priv fn without_accent(c: std.text.Char) -> [std.text.Char; 3] {
+    if c < 128 { return [c, 0, 0] }
+    if c >= 0xAC00 && c <= 0xD7A3 {
+        let n = c - 0xAC00
+        return [std.text.Char(0x1100 + n / 588), std.text.Char(0x1161 + n % 588 / 28), if n % 28 > 0 { std.text.Char(0x11A7 + n % 28) } else { 0 }]
+    }
+    let i = rows_up_to(BASES, 4, c)
+    if i == 0 || BASES[(i - 1) * 4] != c { return [c, 0, 0] }
+    let at = (i - 1) * 4
+    [std.text.Char(BASES[at + 1]), std.text.Char(BASES[at + 2]), std.text.Char(BASES[at + 3])]
+}
+
+/// Whether `c` is in one of the ranges, which are sorted.
+priv fn in_ranges(ranges: [u32], c: u32) -> bool {
+    let i = rows_up_to(ranges, 2, c)
+    i > 0 && c <= ranges[i * 2 - 1]
+}
+
+/// How many rows of `width` numbers start at or before `c`. The rows are sorted by their first number.
+priv fn rows_up_to(table: [u32], width: u64, c: u32) -> u64 {
+    let (low, high) = (0u64, table.len() / width)
+    while low < high {
+        let mid = (low + high) / 2
+        if table[mid * width] <= c { low = mid + 1 } else { high = mid }
+    }
+    low
+}

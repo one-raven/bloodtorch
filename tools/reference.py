@@ -2,7 +2,7 @@
 
     uv run --no-project --with torch python tools/reference.py
 """
-import math, pathlib, torch
+import collections, math, pathlib, torch
 
 torch.manual_seed(7)
 F, I, B = torch.float32, torch.int64, torch.bool
@@ -262,6 +262,48 @@ def row_optimizer(name, make, build):
 
 row_optimizer("Sgd", "bloodtorch.optim.Sgd.new(params, bloodtorch.optim.Sgd.Options { rate: 0.1 })", lambda p: O.SGD(p, lr=0.1))
 row_optimizer("Adam", "bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options { rate: 0.1 })", lambda p: O.SparseAdam(p, lr=0.1))
+
+x = rand(2, 3)
+case("gelu", "x.gelu()", torch.nn.functional.gelu(x), x=x)
+case("gelu on special values", "x.gelu()", torch.nn.functional.gelu(special), x=special)
+x = rand(2, 5)
+case("normalize", "x.view().normalize(0.01)?", torch.nn.functional.layer_norm(x, (5,), eps=0.01), x=x)
+x = torch.full((1, 3), 2.0)
+case("normalize on equal numbers", "x.view().normalize(0.00001)?", torch.nn.functional.layer_norm(x, (3,)), x=x)
+
+
+def layer(name, module, x, build):
+    """Checks a layer that runs without a tape. Its weights go in by PyTorch's names, and `build` is Blood source that makes it."""
+    lines = [f'test "{name} matches PyTorch" {{', "    let params = bloodtorch.Params.new<f32>()"]
+    for key, v in module.state_dict().items():
+        v.copy_(rand(*v.shape, lo=-1, hi=1))
+        lines.append(f'    let _ = params.add("{key}", bloodtorch.Tensor.from_vec<f32>({vec(v)}, {shape(v)})?)')
+    want = module(x).detach()
+    lines += [f"    let x = bloodtorch.Tensor.from_vec<f32>({vec(x)}, {shape(x)})?", f"    let layer = {build}", "    provide { blas.Ref } {",
+              f"        assert close(layer.infer(params, x.view())?, {shape(want)}, {vec(want)})", "    }", "}"]
+    tests.append("\n".join(lines))
+
+
+class Attention(torch.nn.Module):
+    def __init__(self, width, heads):
+        super().__init__()
+        self.heads = heads
+        self.q, self.k, self.v, self.out = (torch.nn.Linear(width, width) for _ in range(4))
+
+    def forward(self, x):
+        q, k, v = (f(x).reshape(len(x), self.heads, -1).transpose(0, 1) for f in (self.q, self.k, self.v))
+        return self.out(torch.nn.functional.scaled_dot_product_attention(q, k, v).transpose(0, 1).reshape(x.shape))
+
+
+layer("LayerNorm", torch.nn.Sequential(collections.OrderedDict(norm=torch.nn.LayerNorm(4))), rand(2, 4), 'bloodtorch.nn.LayerNorm.named(params, "norm", 0.00001)?')
+layer("Attention", Attention(6, 2), rand(3, 6),
+      """bloodtorch.nn.Attention {
+        query: bloodtorch.nn.Linear.named(params, "q")?
+        key: bloodtorch.nn.Linear.named(params, "k")?
+        value: bloodtorch.nn.Linear.named(params, "v")?
+        out: bloodtorch.nn.Linear.named(params, "out")?
+        heads: 2
+    }""")
 
 HEAD = f'''// Written by tools/reference.py from PyTorch {torch.__version__}. Edit that file, not this one.
 namespace bloodtorch.reference_tests

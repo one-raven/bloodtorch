@@ -63,6 +63,14 @@ pub fn Tape.pick_rows<T: Element>(mut t: Tape<T>, params: Params<T>, table: Para
 /// Where a tape made by `Params.to_tape` keeps this parameter.
 pub fn Param.var(p: Param) -> Var { Var { id: p.id } }
 
+/// The parameter with this name, as a weight file spells it.
+pub fn Params.named<T>(p: Params<T>, name: str) -> Param fails { Error } {
+    for i in 0..p.names.len() {
+        if p.names[i] == name { return Param { id: i } }
+    }
+    fail .NoParam { name: name.clone() }
+}
+
 /// The `i`th parameter added.
 pub fn Params.at<T>(p: Params<T>, i: u64) -> Param requires i < p.values.len() { Param { id: i } }
 

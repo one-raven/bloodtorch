@@ -1,0 +1,76 @@
+namespace sentiment
+
+/// The numbers this model was built with, from its `config.json`.
+const LAYERS: u64 = 6
+const HEADS: u64 = 12
+const EPSILON: f64 = 0.000000000001
+
+/// DistilBERT, with two scores on top: negative and positive.
+pub struct Model {
+    priv params: bloodtorch.Params<f32>
+    priv words: bloodtorch.Param
+    priv positions: bloodtorch.Param
+    priv norm: bloodtorch.nn.LayerNorm
+    priv blocks: Vec<Block>
+    priv hidden: bloodtorch.nn.Linear
+    priv scores: bloodtorch.nn.Linear
+}
+
+/// One of the model's repeated layers: words share information, then each is worked on by itself.
+priv struct Block {
+    attention: bloodtorch.nn.Attention
+    attention_norm: bloodtorch.nn.LayerNorm
+    widen: bloodtorch.nn.Linear
+    narrow: bloodtorch.nn.Linear
+    norm: bloodtorch.nn.LayerNorm
+}
+
+/// Finds each layer's weights by the names Hugging Face gives them.
+pub fn Model.new(move params: bloodtorch.Params<f32>) -> Model fails { bloodtorch.Error } {
+    let blocks: Vec<Block> = []
+    for i in 0..LAYERS { blocks.push(Block.named(params, "distilbert.transformer.layer.$i")?) }
+    Model {
+        words: params.named("distilbert.embeddings.word_embeddings.weight")?
+        positions: params.named("distilbert.embeddings.position_embeddings.weight")?
+        norm: bloodtorch.nn.LayerNorm.named(params, "distilbert.embeddings.LayerNorm", EPSILON)?
+        blocks
+        hidden: bloodtorch.nn.Linear.named(params, "pre_classifier")?
+        scores: bloodtorch.nn.Linear.named(params, "classifier")?
+        params
+    }
+}
+
+priv fn Block.named(params: bloodtorch.Params<f32>, name: str) -> Block fails { bloodtorch.Error } {
+    Block {
+        attention: bloodtorch.nn.Attention {
+            query: bloodtorch.nn.Linear.named(params, "$name.attention.q_lin")?
+            key: bloodtorch.nn.Linear.named(params, "$name.attention.k_lin")?
+            value: bloodtorch.nn.Linear.named(params, "$name.attention.v_lin")?
+            out: bloodtorch.nn.Linear.named(params, "$name.attention.out_lin")?
+            heads: HEADS
+        }
+        attention_norm: bloodtorch.nn.LayerNorm.named(params, "$name.sa_layer_norm", EPSILON)?
+        widen: bloodtorch.nn.Linear.named(params, "$name.ffn.lin1")?
+        narrow: bloodtorch.nn.Linear.named(params, "$name.ffn.lin2")?
+        norm: bloodtorch.nn.LayerNorm.named(params, "$name.output_layer_norm", EPSILON)?
+    }
+}
+
+/// Each step adds to what it was given, so nothing is lost on the way up.
+priv fn Block.infer(b: Block, params: bloodtorch.Params<f32>, x: bloodtorch.Tensor<f32>) -> bloodtorch.Tensor<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let shared = b.attention_norm.infer(params, b.attention.infer(params, x.view())?.add(x)?.view())?
+    let wide = b.widen.infer(params, shared.view())?.gelu()
+    b.norm.infer(params, b.narrow.infer(params, wide.view())?.add(shared)?.view())?
+}
+
+/// The negative and positive scores for one text, before softmax.
+pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let words = m.params.value(m.words).view().index_select(0, tokens)?
+    let positions = m.params.value(m.positions).view().slice(0, 0, tokens.len(), 1)?
+    let x = m.norm.infer(m.params, words.view().add(positions)?.view())?
+    for b in m.blocks { x = b.infer(m.params, x)? }
+    // The start marker's row has gathered what the whole text says.
+    let first = x.view().slice(0, 0, 1, 1)?
+    let hidden = m.hidden.infer(m.params, first)?.relu()
+    m.scores.infer(m.params, hidden.view())?
+}

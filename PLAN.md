@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%. It also runs a pre-trained DistilBERT, with the same scores as PyTorch.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -37,12 +37,13 @@ Done:
 - 112 differently named public functions, of about 150 planned
 - Reverse-mode autograd: `Tape`
 - `nn.Linear`, `nn.EmbeddingBag`, cross-entropy and MSE losses, SGD with momentum, Adam
+- `nn.Attention`, `nn.LayerNorm` and `gelu`, for running models but not yet for training them
 - Weights in the safetensors format. PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
 
 Not done:
 
 - The other operators: convolution, pooling, sorting, integer division, einsum and more
-- Other layers: one vector per word (`Embedding`), layer norm, dropout, convolution
+- Other layers: one vector per word (`Embedding`), dropout, convolution
 - Threads: every operator runs on one core, apart from any threads Accelerate starts itself
 
 ### Speed
@@ -50,6 +51,8 @@ Not done:
 Measured 2026-12-25 on an M4 Pro against PyTorch 2.16.0. An MNIST epoch takes 107-117 ms. PyTorch's best setup (one thread, fused Adam) takes 156 ms, and its default Adam 199 ms.
 
 A news classifier epoch takes about 345 ms. PyTorch's best setup (one thread, `SparseAdam`) takes 1,062 ms, and its ordinary Adam 1,486 ms on twelve threads. Both sparse versions update only the word vectors a batch uses, about 6,400 of 524,288. PyTorch's times include joining each batch's word lists in Python.
+
+DistilBERT takes 5.6 s for 892 short texts, one at a time. PyTorch takes 5.9 s on one thread and 6.7 s on twelve.
 
 Microseconds for a million `f32`:
 
@@ -59,6 +62,7 @@ Microseconds for a million `f32`:
 | `softmax` | 859 | 983 | 156 |
 | `sum` | 36 | 36 | 41 |
 | `relu` | 78 | 79 | 47 |
+| `gelu` | 1,441 | 430 | 91 |
 | `add` | 80 | 67 | 46 |
 | `add` a row | 104 | 63 | 45 |
 | transposed copy | 392 | 295 | 79 |
@@ -72,7 +76,7 @@ Not included: GPU backends, `torch.compile`, distributed, quantization, ONNX, Py
 ## Commands
 
 ```sh
-blood test                 # 180 tests, 160 of them generated from PyTorch's answers
+blood test                 # 194 tests, 166 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
@@ -81,6 +85,10 @@ tools/fetch_news.sh
 blood build news.main -o ./news-classifier && ./news-classifier train
 ./news-classifier classify "Striker scores twice as United win the cup final"
 uv run --no-project --with torch --with safetensors --with numpy --with xxhash python tools/verify_news.py
+tools/fetch_sentiment.sh
+blood build sentiment.main -o ./sentiment-classifier
+./sentiment-classifier classify "A warm, funny and surprisingly moving film"
+uv run --no-project --with torch --with transformers python tools/verify_sentiment.py
 blood bench -k ops_bench   # compare with the next line
 uv run --no-project --with torch --with numpy python tools/bench_ops.py
 python3 tools/usage.py     # five-hour Claude usage; exits 1 at 90%

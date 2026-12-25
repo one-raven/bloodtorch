@@ -182,6 +182,19 @@ pub fn View.softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T>
     }?
 }
 
+/// Shifts and scales each run along the last dimension to a mean of 0 and a variance of 1.
+/// `epsilon` keeps a run of equal numbers from dividing by zero.
+pub fn View.normalize<T: Element + Num + Float>(v: View<T>, epsilon: f64) -> Tensor<T> fails { Error } {
+    v.along(-1) { mut xs =>
+        let share = Num.from_f64<T>(1.0 / xs.len().to_f64())
+        let mean = Num.mul(Num.sum(xs), share)
+        for x in mut xs { x = Num.sub(x, mean) }
+        let squares = [Num.mul(x, x) for x in xs]
+        let spread = Float.sqrt(Num.add(Num.mul(Num.sum(squares), share), Num.from_f64<T>(epsilon)))
+        for x in mut xs { x = Float.div(x, spread) }
+    }?
+}
+
 /// `softmax(dim).ln()`, without losing small probabilities.
 pub fn View.log_softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
     v.along(dim) { mut xs =>
