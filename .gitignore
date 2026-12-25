@@ -12,3 +12,4 @@ __pycache__/
 mnist-train
 news-classifier
 sentiment-classifier
+decide-model

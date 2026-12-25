@@ -9,8 +9,9 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/mnist`](examples/mnist) | Reads handwritten digits | 97.74% of test images right |
 | [`examples/news`](examples/news) | Sorts news stories into four topics ([how it works](docs/news-classifier.md)) | 92.24% of test stories right |
 | [`examples/sentiment`](examples/sentiment) | Runs DistilBERT to tell positive text from negative ([how it works](docs/sentiment.md)) | 91.06% of test sentences right, with the same scores as PyTorch |
+| [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
 
-A training pass is faster than PyTorch's best CPU setup for the first two, and DistilBERT runs at about PyTorch's speed. [PLAN.md](PLAN.md) has the measurements and what's missing.
+A training pass is faster than PyTorch's best CPU setup for the first two, and DistilBERT runs at between two thirds of PyTorch's speed and about the same. [PLAN.md](PLAN.md) has the measurements and what's missing.
 
 ## Try it
 
@@ -30,4 +31,5 @@ blood build news.main -o ./news-classifier
 - [Training a model](docs/training.md): tensors, tapes, parameters and optimizers, for people new to machine learning
 - [The news classifier](docs/news-classifier.md): how text becomes numbers, and why training is fast
 - [Running DistilBERT](docs/sentiment.md): tokenizers, attention, and checking a real language model against PyTorch
+- [The decision model](docs/decide.md): one model for any question, and how far to trust it
 - [Classifier models](docs/classifier-models.md): the main kinds, including Jev and Clef, and when to use each

@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%. It also runs a pre-trained DistilBERT, with the same scores as PyTorch.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -52,7 +52,7 @@ Measured 2026-12-25 on an M4 Pro against PyTorch 2.16.0. An MNIST epoch takes 10
 
 A news classifier epoch takes about 345 ms. PyTorch's best setup (one thread, `SparseAdam`) takes 1,062 ms, and its ordinary Adam 1,486 ms on twelve threads. Both sparse versions update only the word vectors a batch uses, about 6,400 of 524,288. PyTorch's times include joining each batch's word lists in Python.
 
-DistilBERT takes 5.6 s for 892 short texts, one at a time. PyTorch takes 5.9 s on one thread and 6.7 s on twelve.
+DistilBERT takes 5.6 s for 892 short texts, one at a time. PyTorch takes 5.9 s on one thread and 6.7 s on twelve. On longer texts it falls behind: 2,004 news judgements take 21.7 s, against 14.8 s on one thread.
 
 Microseconds for a million `f32`:
 
@@ -76,7 +76,7 @@ Not included: GPU backends, `torch.compile`, distributed, quantization, ONNX, Py
 ## Commands
 
 ```sh
-blood test                 # 194 tests, 166 of them generated from PyTorch's answers
+blood test                 # 197 tests, 166 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
@@ -89,6 +89,10 @@ tools/fetch_sentiment.sh
 blood build sentiment.main -o ./sentiment-classifier
 ./sentiment-classifier classify "A warm, funny and surprisingly moving film"
 uv run --no-project --with torch --with transformers python tools/verify_sentiment.py
+tools/fetch_decide.sh
+blood build decide.main -o ./decide-model
+./decide-model pick "My card was charged twice" billing shipping "a bug in the app"
+uv run --no-project --with torch --with transformers python tools/verify_decide.py
 blood bench -k ops_bench   # compare with the next line
 uv run --no-project --with torch --with numpy python tools/bench_ops.py
 python3 tools/usage.py     # five-hour Claude usage; exits 1 at 90%

@@ -1,11 +1,11 @@
-namespace sentiment
+namespace distilbert
 
-/// The numbers this model was built with, from its `config.json`.
+/// The numbers every standard DistilBERT was built with, from its `config.json`.
 const LAYERS: u64 = 6
 const HEADS: u64 = 12
 const EPSILON: f64 = 0.000000000001
 
-/// DistilBERT, with two scores on top: negative and positive.
+/// DistilBERT, with a score for each answer on top. The weights decide what the answers are.
 pub struct Model {
     priv params: bloodtorch.Params<f32>
     priv words: bloodtorch.Param
@@ -63,7 +63,7 @@ priv fn Block.infer(b: Block, params: bloodtorch.Params<f32>, x: bloodtorch.Tens
     b.norm.infer(params, b.narrow.infer(params, wide.view())?.add(shared)?.view())?
 }
 
-/// The negative and positive scores for one text, before softmax.
+/// One row with a score for each answer, before softmax. The tokens come from `Tokenizer`.
 pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
     let words = m.params.value(m.words).view().index_select(0, tokens)?
     let positions = m.params.value(m.positions).view().slice(0, 0, tokens.len(), 1)?

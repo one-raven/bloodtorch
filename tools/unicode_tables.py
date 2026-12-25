@@ -1,4 +1,4 @@
-"""Writes examples/sentiment/unicode.blood: what BERT's tokenizer needs to know about characters outside ASCII.
+"""Writes distilbert/unicode.blood: what BERT's tokenizer needs to know about characters outside ASCII.
 
     python3 tools/unicode_tables.py
 """
@@ -33,13 +33,13 @@ for c in CHARS:
         assert len(base) <= 3, (c, base)
         bases += [ord(c), *map(ord, base.ljust(3, "\0"))]
 
-out = f"// Written by tools/unicode_tables.py from Unicode {unicodedata.unidata_version}. Edit that file, not this one.\nnamespace sentiment\n\n"
+out = f"// Written by tools/unicode_tables.py from Unicode {unicodedata.unidata_version}. Edit that file, not this one.\nnamespace distilbert\n\n"
 out += "\n".join([
     table("DROPPED", "Control characters and combining accents, as the first and last of each range.",
           ranges(lambda c: unicodedata.category(c)[0] == "C" or unicodedata.category(c) == "Mn")),
     table("PUNCTUATION", "Punctuation, as the first and last of each range.", ranges(lambda c: unicodedata.category(c)[0] == "P")),
     table("BASES", "Each accented character, followed by the one to three characters it is without its accent, filled up with zeros.", bases),
 ])
-path = pathlib.Path(__file__).parent.parent / "examples" / "sentiment" / "unicode.blood"
+path = pathlib.Path(__file__).parent.parent / "distilbert" / "unicode.blood"
 path.write_text(out)
 print(path, len(out), "bytes")

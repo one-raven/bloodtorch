@@ -4,6 +4,7 @@ Package {
     entry: "sentiment.main"
     deps: [
         Dep { name: "bloodtorch" }
+        Dep { name: "distilbert" }
         Dep { name: "blas", source: .Blood }
         Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
     ]

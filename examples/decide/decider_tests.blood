@@ -1,0 +1,12 @@
+namespace decide.decider_tests
+
+test "softmax shares out 1 and survives large scores" {
+    assert decide.softmax([1000.0, 1000.0]) == [0.5, 0.5]
+    let chances = decide.softmax([0.0, 1.0986123])
+    assert (chances[0] - 0.25).abs() < 0.00001
+    assert (chances[1] - 0.75).abs() < 0.00001
+}
+
+test "chance_true weighs the first score against the last and ignores the middle one" {
+    assert (decide.chance_true([1.0986123, 50.0, 0.0]) - 0.75).abs() < 0.00001
+}

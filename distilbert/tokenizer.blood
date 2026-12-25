@@ -1,4 +1,4 @@
-namespace sentiment
+namespace distilbert
 
 /// The most tokens the model can read at once.
 const LIMIT: u64 = 512
@@ -39,6 +39,22 @@ pub fn Tokenizer.encode(t: Tokenizer, text: str) -> Vec<u64> {
     let out = [t.start]
     for word in split_words(text) { t.push_pieces(word, mut out) }
     if out.len() > LIMIT - 1 { out.truncate(LIMIT - 1) }
+    out.push(t.end)
+    out
+}
+
+/// The same for two texts, with a marker after each. Only the first is cut to fit.
+pub fn Tokenizer.encode_pair(t: Tokenizer, first: str, second: str) -> Vec<u64> {
+    let rest: Vec<u64> = []
+    for word in split_words(second) { t.push_pieces(word, mut rest) }
+    // Room for three markers and at least one token of the first text.
+    if rest.len() > LIMIT - 4 { rest.truncate(LIMIT - 4) }
+    let out: Vec<u64> = [t.start]
+    for word in split_words(first) { t.push_pieces(word, mut out) }
+    let room = LIMIT - 2 - rest.len()
+    if out.len() > room { out.truncate(room) }
+    out.push(t.end)
+    for id in rest { out.push(id) }
     out.push(t.end)
     out
 }

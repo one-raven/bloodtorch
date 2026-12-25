@@ -1,5 +1,5 @@
 // Written by tools/unicode_tables.py from Unicode 17.0.0. Edit that file, not this one.
-namespace sentiment
+namespace distilbert
 
 /// Control characters and combining accents, as the first and last of each range.
 priv const DROPPED: [u32; 1828] = [

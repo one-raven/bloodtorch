@@ -10,8 +10,8 @@ blood build sentiment.main -o ./sentiment-classifier
 
 ## How it works
 
-1. **Split the text into tokens** (`tokenizer.blood`). Lowercase it, take off accents, and split it into words and punctuation. A word outside the 30,522-token vocabulary becomes smaller pieces, so "unbelievable" might be `un`, `##believ` and `##able`.
-2. **Look up vectors** (`model.blood`). Each token gets 768 numbers for what it is, plus 768 for where it is in the text.
+1. **Split the text into tokens** (`distilbert/tokenizer.blood`). Lowercase it, take off accents, and split it into words and punctuation. A word outside the 30,522-token vocabulary becomes smaller pieces, so "unbelievable" might be `un`, `##believ` and `##able`.
+2. **Look up vectors** (`distilbert/model.blood`). Each token gets 768 numbers for what it is, plus 768 for where it is in the text.
 3. **Run six blocks.** In each one, **attention** lets every token gather information from the others, so "bad" can notice the "not" before it. Then a small network works on each token separately.
 4. **Score.** The first token is a marker that isn't part of the text. By the end it has gathered what the whole text says, and two more layers turn it into a negative and a positive score.
 

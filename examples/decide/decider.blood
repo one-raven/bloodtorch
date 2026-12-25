@@ -1,0 +1,48 @@
+namespace decide
+
+/// Where the model puts its scores for "the statement follows from the text" and "it contradicts it".
+/// The one between them is for "neither".
+const FOLLOWS: u64 = 0
+const CONTRADICTS: u64 = 2
+
+/// Answers questions about a text that nobody trained it on.
+///
+/// The model inside was trained to judge whether a statement follows from a text. Every question
+/// becomes one or more statements for it to judge.
+pub struct Decider {
+    priv model: distilbert.Model
+    priv tokenizer: distilbert.Tokenizer
+}
+
+pub fn Decider.new(move model: distilbert.Model, move tokenizer: distilbert.Tokenizer) -> Decider { Decider { model, tokenizer } }
+
+/// How likely each option is to be what the text is about. The chances add up to 1, so one option
+/// always comes out ahead, even if none fits.
+pub fn Decider.pick(d: Decider, text: str, options: [str]) -> Vec<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let scores: Vec<f32> = []
+    for option in options { scores.push(d.judge(text, "This text is about $option.")?[FOLLOWS]) }
+    softmax(scores)
+}
+
+/// How likely the statement is to be true, going by the text.
+pub fn Decider.check(d: Decider, text: str, statement: str) -> f32 needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    chance_true(d.judge(text, statement)?)
+}
+
+/// The model's three raw scores for a text and a statement.
+pub fn Decider.judge(d: Decider, text: str, statement: str) -> Vec<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    d.model.infer(d.tokenizer.encode_pair(text, statement))?.into_vec()
+}
+
+/// Weighs "follows" against "contradicts", and leaves out "neither".
+pub fn chance_true(scores: [f32]) -> f32 { softmax([scores[FOLLOWS], scores[CONTRADICTS]])[0] }
+
+/// Turns scores into chances that add up to 1.
+pub fn softmax(scores: [f32]) -> Vec<f32> {
+    let top = std.f32.NEG_INFINITY
+    for s in scores { top = std.num.max(top, s) }
+    let parts = [std.f32.exp(s - top) for s in scores]
+    let total: f32 = 0.0
+    for p in parts { total += p }
+    [p / total for p in parts]
+}

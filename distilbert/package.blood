@@ -1,0 +1,8 @@
+/// Runs DistilBERT classifiers with `bloodtorch`: the tokenizer and the model.
+Package {
+    name: "distilbert"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "blas", source: .Blood }
+    ]
+}

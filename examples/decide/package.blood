@@ -1,0 +1,11 @@
+/// Answers questions you make up about a text, by running a pre-trained DistilBERT with `bloodtorch`.
+Package {
+    name: "decide"
+    entry: "decide.main"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "distilbert" }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+    ]
+}
