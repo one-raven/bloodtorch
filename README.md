@@ -32,4 +32,5 @@ blood build news.main -o ./news-classifier
 - [The news classifier](docs/news-classifier.md): how text becomes numbers, and why training is fast
 - [Running DistilBERT](docs/sentiment.md): tokenizers, attention, and checking a real language model against PyTorch
 - [The decision model](docs/decide.md): one model for any question, and how far to trust it
+- [Choosing a stronger decision model](docs/decide-models.md): four newer models on the same tests
 - [Classifier models](docs/classifier-models.md): the main kinds, including Jev and Clef, and when to use each

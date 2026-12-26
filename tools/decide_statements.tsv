@@ -1,0 +1,48 @@
+yes	My card was charged twice for the same order and nobody is answering my emails.	The customer was charged more than once.
+no	My card was charged twice for the same order and nobody is answering my emails.	Support has replied to the customer.
+yes	My card was charged twice for the same order and nobody is answering my emails.	The customer has tried to get in touch.
+no	My card was charged twice for the same order and nobody is answering my emails.	The customer is happy with the service.
+yes	The blue jacket fits perfectly but the zip broke on the second day.	The jacket has a fault.
+no	The blue jacket fits perfectly but the zip broke on the second day.	The jacket is the wrong size.
+no	The blue jacket fits perfectly but the zip broke on the second day.	The jacket is red.
+yes	The blue jacket fits perfectly but the zip broke on the second day.	The size is right.
+yes	We're moving to Leeds in June, so please stop deliveries to the Bristol address after May.	The customer is changing address.
+no	We're moving to Leeds in June, so please stop deliveries to the Bristol address after May.	The customer wants deliveries to Bristol in July.
+no	We're moving to Leeds in June, so please stop deliveries to the Bristol address after May.	The customer has already moved.
+yes	We're moving to Leeds in June, so please stop deliveries to the Bristol address after May.	Deliveries to Bristol should continue in April.
+yes	I can't get in. It says my password is wrong, but I only changed it this morning.	The customer is locked out of their account.
+yes	I can't get in. It says my password is wrong, but I only changed it this morning.	The password was changed recently.
+no	I can't get in. It says my password is wrong, but I only changed it this morning.	The customer wants a refund.
+no	I can't get in. It says my password is wrong, but I only changed it this morning.	The customer has logged in successfully since changing the password.
+yes	If this isn't sorted by Friday I'm taking my business elsewhere.	The customer might leave.
+yes	If this isn't sorted by Friday I'm taking my business elsewhere.	There is a deadline.
+no	If this isn't sorted by Friday I'm taking my business elsewhere.	The customer has already left.
+no	If this isn't sorted by Friday I'm taking my business elsewhere.	The customer is not in a hurry.
+yes	Anna ordered six mugs. Four arrived whole and two were in pieces.	Some of the mugs were broken.
+no	Anna ordered six mugs. Four arrived whole and two were in pieces.	All of the mugs were broken.
+no	Anna ordered six mugs. Four arrived whole and two were in pieces.	Fewer than six mugs were delivered.
+yes	Anna ordered six mugs. Four arrived whole and two were in pieces.	More mugs arrived whole than broken.
+yes	The meeting was moved from Monday to Wednesday because the projector failed.	The meeting is on Wednesday.
+no	The meeting was moved from Monday to Wednesday because the projector failed.	The meeting was cancelled.
+yes	The meeting was moved from Monday to Wednesday because the projector failed.	There was a problem with equipment.
+no	The meeting was moved from Monday to Wednesday because the projector failed.	The meeting is earlier than planned.
+no	Oh brilliant, another update that deletes all my settings. Just what I needed.	The customer is pleased with the update.
+yes	Oh brilliant, another update that deletes all my settings. Just what I needed.	The customer is being sarcastic.
+yes	Oh brilliant, another update that deletes all my settings. Just what I needed.	The customer lost their settings.
+no	Oh brilliant, another update that deletes all my settings. Just what I needed.	This is the first update the customer has had.
+yes	Neither the red kettle nor the green one is in stock, but the white one ships today.	A white kettle can be bought now.
+no	Neither the red kettle nor the green one is in stock, but the white one ships today.	The green kettle is available.
+no	Neither the red kettle nor the green one is in stock, but the white one ships today.	Every kettle is sold out.
+yes	Neither the red kettle nor the green one is in stock, but the white one ships today.	The red kettle is out of stock.
+no	I'm not saying the course was bad, only that it was far too long.	The customer thought the course was too short.
+yes	I'm not saying the course was bad, only that it was far too long.	The customer has a complaint about the length.
+yes	Our server went down at 2am and came back at 5am. No data was lost.	The server was down for three hours.
+no	Our server went down at 2am and came back at 5am. No data was lost.	The server is still down.
+no	Our server went down at 2am and came back at 5am. No data was lost.	Some files were lost.
+yes	Our server went down at 2am and came back at 5am. No data was lost.	The outage happened at night.
+yes	Tom is allergic to nuts, so he had the soup instead of the satay.	Tom avoided the satay because of an allergy.
+no	Tom is allergic to nuts, so he had the soup instead of the satay.	Tom ate the satay.
+no	Tom is allergic to nuts, so he had the soup instead of the satay.	Tom can safely eat peanuts.
+yes	Tom is allergic to nuts, so he had the soup instead of the satay.	Tom had soup.
+yes	Please delete my account and everything you hold about me.	The customer wants their data removed.
+no	Please delete my account and everything you hold about me.	The customer wants to upgrade.
