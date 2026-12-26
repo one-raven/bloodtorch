@@ -99,6 +99,8 @@ tools/fetch_glide.sh
 blood build ask.main -o ./ask-model
 ./ask-model choose "My card was charged twice" "What is this message about?" billing shipping "a bug in the app"
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
+tools/fetch_chances.sh
+python3 tools/check_chances.py   # how far to trust GLiDE's percentages
 blood bench -k ops_bench   # compare with the next line
 uv run --no-project --with torch --with numpy python tools/bench_ops.py
 python3 tools/usage.py     # five-hour Claude usage; exits 1 at 90%

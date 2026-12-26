@@ -23,6 +23,8 @@ The first [decision model](decide.md) got too much wrong. Four newer models went
 
 Times are the middle of 40 runs in PyTorch on an M4 Max, one CPU thread, one question at a time. Answering "no" every time would get 75% on the 2,000 news questions, so GLiDE is worse than that there: it says yes to 37% of the wrong topics.
 
+**That score is partly the wording's fault.** These tests ask "is this statement true? This text is about Sports". Asked "Is this text about Sports?", GLiDE says yes to 11% of the wrong topics, and gets 87% right on 120 of the stories, against 71% with the first wording. [Its guide](glide.md#how-far-to-trust-the-percentages) has the details. The other models weren't tried with the second wording.
+
 ## How far to trust this
 
 - **The messages and statements are small sets, written for this test.** No model can have trained on them, but the right answers are one author's judgement, and a few messages either way is noise. They're in `tools/decide_messages.tsv` and `tools/decide_statements.tsv`.
