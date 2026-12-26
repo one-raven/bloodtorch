@@ -1,6 +1,6 @@
 # bloodtorch
 
-A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/blood) language. It trains small classifiers and runs a pre-trained DistilBERT on a Mac's CPU, and its results are tested against PyTorch's own. It's a learning project, so expect breaking changes.
+A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/blood) language. It trains small classifiers and runs pre-trained language models on a Mac's CPU, and its results are tested against PyTorch's own. It's a learning project, so expect breaking changes.
 
 ## What it can do
 
@@ -10,8 +10,9 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/news`](examples/news) | Sorts news stories into four topics ([how it works](docs/news-classifier.md)) | 92.24% of test stories right |
 | [`examples/sentiment`](examples/sentiment) | Runs DistilBERT to tell positive text from negative ([how it works](docs/sentiment.md)) | 91.06% of test sentences right, with the same scores as PyTorch |
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
+| [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14 |
 
-A training pass is faster than PyTorch's best CPU setup for the first two, and DistilBERT runs at between two thirds of PyTorch's speed and about the same. [PLAN.md](PLAN.md) has the measurements and what's missing.
+A training pass is faster than PyTorch's best CPU setup for the first two, and the language models run at between two thirds of PyTorch's speed and about the same. [PLAN.md](PLAN.md) has the measurements and what's missing.
 
 ## Try it
 
@@ -32,5 +33,6 @@ blood build news.main -o ./news-classifier
 - [The news classifier](docs/news-classifier.md): how text becomes numbers, and why training is fast
 - [Running DistilBERT](docs/sentiment.md): tokenizers, attention, and checking a real language model against PyTorch
 - [The decision model](docs/decide.md): one model for any question, and how far to trust it
+- [Running GLiDE](docs/glide.md): a stronger decision model, and what's different inside
 - [Choosing a stronger decision model](docs/decide-models.md): four newer models on the same tests
 - [Classifier models](docs/classifier-models.md): the main kinds, including Jev and Clef, and when to use each

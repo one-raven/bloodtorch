@@ -87,8 +87,15 @@ priv fn File.read(f: File, entry: std.json.Cursor, name: str) -> bloodtorch.Tens
     } catch {
         std.json.Bad { .. } => fail Error.Malformed
     }
-    if dtype != "F32" { fail .Mismatch { name: name.clone() } }
-    if end > f.data.len() || start > end || (end - start) % 4 != 0 { fail .Malformed }
-    let values = [std.f32.from_bits(std.bytes.load_u32_le(f.data, start + k * 4)) for k in 0..(end - start) / 4]
+    if dtype != "F32" && dtype != "BF16" { fail .Mismatch { name: name.clone() } }
+    let width: u64 = if dtype == "F32" { 4 } else { 2 }
+    if end > f.data.len() || start > end || (end - start) % width != 0 { fail .Malformed }
+    let bytes = f.data[start..end]
+    let values = if width == 4 {
+        [std.f32.from_bits(std.bytes.load_u32_le(bytes, k * 4)) for k in 0..bytes.len() / 4]
+    } else {
+        // BF16 is an `f32` without its last 16 bits.
+        [std.f32.from_bits(std.bytes.load_u16_le(bytes, k * 2).to_u32() << 16u32) for k in 0..bytes.len() / 2]
+    }
     try { bloodtorch.Tensor.from_vec(move values, shape)? } catch { _ => fail Error.Malformed }
 }

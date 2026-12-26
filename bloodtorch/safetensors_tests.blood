@@ -34,3 +34,14 @@ test "bad files are refused" {
     let _ = a.add("extra", bloodtorch.Tensor.ones<f32>([1]))
     assert (try { bloodtorch.safetensors.decode_into(mut a, bytes.view_of())? }) is .Err(bloodtorch.safetensors.Error.Missing { .. })
 }
+
+test "decode widens BF16 weights" {
+    let header = "{\"w\":{\"dtype\":\"BF16\",\"shape\":[3],\"data_offsets\":[2,8]}}"
+    let file = std.bytes.Bytes.new()
+    file.push_u64_le(header.len())
+    file.push_str(header)
+    // The first number belongs to no tensor. The others are 1, -2.5 and 0.00390625.
+    for x in [0xffffu16, 0x3f80, 0xc020, 0x3b80] { file.push_u16_le(x) }
+    let p = bloodtorch.safetensors.decode(file.view_of())?
+    assert p.value(p.named("w")?).as_slice() == [1.0, -2.5, 0.00390625]
+}

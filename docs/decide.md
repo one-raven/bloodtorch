@@ -46,7 +46,7 @@ Good enough to try ideas, but not to rely on. `tools/verify_decide.py` tried it 
 
 The [news classifier](news-classifier.md), trained on 114,000 examples of exactly this job, gets 92.24%. So use this one while you have no examples, or while the options keep changing. Once you've collected some checked answers, train a classifier.
 
-Its scores match Hugging Face's to within 0.00005, so the mistakes are the model's own. A stronger model is the way to improve them, and [four have been compared](decide-models.md).
+Its scores match Hugging Face's to within 0.00005, so the mistakes are the model's own. A stronger model is the way to improve them: [GLiDE](glide.md) gets far more right, for about three times the time per choice.
 
 ## Limits
 

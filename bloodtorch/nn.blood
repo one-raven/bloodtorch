@@ -94,10 +94,89 @@ pub fn Attention.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
     // heads x words x numbers
     let split: [i64] = [words, a.heads.to_i64(), -1]
     let (qs, ks, vs) = (q.view().reshape(split)?.transpose(0, 1)?, k.view().reshape(split)?.transpose(0, 1)?, v.view().reshape(split)?.transpose(0, 1)?)
-    let scale = bloodtorch.Num.from_f64<T>(1.0 / qs.shape()[2].to_f64().sqrt())
-    let shares = qs.matmul(ks.transpose(1, 2)?)?.mul_scalar(scale).softmax(-1)?
-    let joined = shares.view().matmul(vs)?.view().transpose(0, 1)?.to_tensor().reshape([words, -1])?
-    a.out.infer(params, joined.view())?
+    a.out.infer(params, attend(qs, ks, vs, .None)?.view())?
+}
+
+/// How many words `attend` works out at a time.
+const BLOCK: u64 = 128
+
+/// Each word's average of the values, weighted by how well its query matches the keys. This is
+/// PyTorch's `scaled_dot_product_attention`, followed by joining the heads.
+///
+/// `q`, `k` and `v` are `heads x words x numbers`, and the result has a row for each word. With a
+/// `window`, words only see others at most that many places away. The work is done a block of words
+/// at a time, so memory grows with the length of the text and not with its square.
+pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+    q: bloodtorch.View<T>,
+    k: bloodtorch.View<T>,
+    v: bloodtorch.View<T>,
+    window: Option<u64>,
+) -> bloodtorch.Tensor<T> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+    let (words, others) = (q.shape()[1], k.shape()[1])
+    let scale = bloodtorch.Num.from_f64<T>(1.0 / q.shape()[2].to_f64().sqrt())
+    let out: Vec<T> = []
+    let at: u64 = 0
+    while at < words {
+        let end = std.num.min(at + BLOCK, words)
+        let (from, to) = match window {
+            .Some(reach) => (at - std.num.min(at, reach), std.num.min(end + reach, others))
+            .None => (0u64, others)
+        }
+        let scores = q.slice(1, at, end, 1)?.matmul(k.slice(1, from, to, 1)?.transpose(1, 2)?)?.mul_scalar(scale)
+        if window is .Some(reach) { hide_far(mut scores, at, from, reach) }
+        let mixed = scores.softmax(-1)?.view().matmul(v.slice(1, from, to, 1)?)?
+        std.Vec.append_move(mut out, move mixed.view().transpose(0, 1)?.to_vec())
+        at = end
+    }
+    bloodtorch.Tensor.from_vec(move out, [words, v.shape()[0] * v.shape()[2]])?
+}
+
+/// Gives no weight to words more than `reach` places apart. The rows of `scores` are for the words
+/// from `at` on, and the columns for those from `from` on.
+priv fn hide_far<T: bloodtorch.Element + bloodtorch.Num>(mut scores: bloodtorch.Tensor<T>, at: u64, from: u64, reach: u64) {
+    let (rows, columns) = (scores.shape()[1], scores.shape()[2])
+    // Low enough that `softmax` makes it 0. Infinity would do too, but `softmax` is slower with those.
+    let never = bloodtorch.Num.from_f64<T>(-1.0e30)
+    let xs = scores.as_mut_slice()
+    for i in 0..xs.len() / columns {
+        let word = at + i % rows
+        for c in 0..columns {
+            if from + c + reach < word || from + c > word + reach { xs[i * columns + c] = bloodtorch.Element.to_copy(never) }
+        }
+    }
+}
+
+/// Marks where each word is in the text, by turning the numbers of its query and key through angles
+/// that grow with its place. How well two words match then depends on how far apart they are.
+pub struct Rotary<T> {
+    priv cos: bloodtorch.Tensor<T>
+    priv sin: bloodtorch.Tensor<T>
+}
+
+/// For texts of up to `words` words, and heads of `size` numbers. Later numbers turn more slowly, down
+/// to about `base` times slower than the first.
+pub fn Rotary.new<T: bloodtorch.Element + bloodtorch.Num>(words: u64, size: u64, base: f64) -> Rotary<T> fails { bloodtorch.Error } requires size % 2 == 0 {
+    let half = size / 2
+    let angles = [(i / half).to_f64() / base.pow((i % half).to_f64() / half.to_f64()) for i in 0..words * half]
+    Rotary {
+        cos: bloodtorch.Tensor.from_vec([bloodtorch.Num.from_f64<T>(a.cos()) for a in angles], [words, half])?
+        sin: bloodtorch.Tensor.from_vec([bloodtorch.Num.from_f64<T>(a.sin()) for a in angles], [words, half])?
+    }
+}
+
+/// Turns the numbers of the text's `word`th word in place. `xs` holds them for one or more heads.
+pub fn Rotary.turn<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, word: u64, mut xs: [T]) {
+    let half = r.cos.shape()[1]
+    let cos = r.cos.as_slice()[word * half..(word + 1) * half]
+    let sin = r.sin.as_slice()[word * half..(word + 1) * half]
+    for head in 0..xs.len() / (half * 2) {
+        let at = head * half * 2
+        for i in at..at + half {
+            let (a, b) = (bloodtorch.Element.to_copy(xs[i]), bloodtorch.Element.to_copy(xs[i + half]))
+            xs[i] = bloodtorch.Num.sub(bloodtorch.Num.mul(a, cos[i - at]), bloodtorch.Num.mul(b, sin[i - at]))
+            xs[i + half] = bloodtorch.Num.add(bloodtorch.Num.mul(b, cos[i - at]), bloodtorch.Num.mul(a, sin[i - at]))
+        }
+    }
 }
 
 /// Turns each bag of ids into the mean of their vectors, which training learns.

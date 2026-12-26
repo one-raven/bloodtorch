@@ -39,7 +39,7 @@ def case(name, call, want, **inputs):
         lines.append(f"    let {key} = bloodtorch.Tensor.from_vec<{NAMES[t.dtype]}>({vec(t)}, {shape(t)})?")
     check = "close" if want.dtype.is_floating_point else "same"
     body = f"{check}({call}, {shape(want)}, {vec(want)})"
-    if "matmul" in call:
+    if "matmul" in call or "attend" in call:
         lines += ["    provide { blas.Ref } {", f"        assert {body}", "    }"]
     else:
         lines.append(f"    assert {body}")
@@ -304,6 +304,12 @@ layer("Attention", Attention(6, 2), rand(3, 6),
         out: bloodtorch.nn.Linear.named(params, "out")?
         heads: 2
     }""")
+
+q, k, v = rand(2, 6, 4), rand(2, 6, 4), rand(2, 6, 4)
+apart = (torch.arange(6)[:, None] - torch.arange(6)).abs()
+for name, window, mask in [("attend", ".None", None), ("attend with a window", ".Some(2)", apart <= 2)]:
+    want = torch.nn.functional.scaled_dot_product_attention(q, k, v, mask).transpose(0, 1).reshape(6, 8)
+    case(name, f"bloodtorch.nn.attend(q.view(), k.view(), v.view(), {window})?", want, q=q, k=k, v=v)
 
 HEAD = f'''// Written by tools/reference.py from PyTorch {torch.__version__}. Edit that file, not this one.
 namespace bloodtorch.reference_tests

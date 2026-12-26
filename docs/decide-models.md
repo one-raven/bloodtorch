@@ -1,12 +1,12 @@
 # Choosing a stronger decision model
 
-The [decision model](decide.md) we run today gets too much wrong. Four newer models went through the same tests on PyTorch, to find one worth building in Blood.
+The first [decision model](decide.md) got too much wrong. Four newer models went through the same tests on PyTorch, to find one worth building in Blood. GLiDE was picked, and [now runs in Blood](glide.md).
 
 **`GLiDE-0.4B` did best on customer messages and short yes/no statements**, the closest tests to real use, and it's the only one that copes with a "something else" option. Its costs are a custom licence and about three times the time per question. `vela3.1-pico-150m` is the one to pick if speed or an open licence matters more.
 
 ## Results
 
-| | Today's DistilBERT | UltraBERT-150M-nli | vela3.1-pico-150m | vela3.1-pico-380m | GLiDE-0.4B |
+| | The first model, a DistilBERT | UltraBERT-150M-nli | vela3.1-pico-150m | vela3.1-pico-380m | GLiDE-0.4B |
 |---|---|---|---|---|---|
 | Customer messages, five options including "something else" | 14 of 40 | 19 of 40 | 25 of 40 | 16 of 40 | **37 of 40** |
 | Customer messages, four options without it | 13 of 32 | 24 of 32 | 27 of 32 | 29 of 32 | **31 of 32** |
@@ -28,7 +28,7 @@ Times are the middle of 40 runs in PyTorch on an M4 Max, one CPU thread, one que
 - **The messages and statements are small sets, written for this test.** No model can have trained on them, but the right answers are one author's judgement, and a few messages either way is noise. They're in `tools/decide_messages.tsv` and `tools/decide_statements.tsv`.
 - **The makers don't fully list their training data.** RTE and AG News are old and popular, so any of these models may have seen parts of them.
 - **Wording was checked for the messages.** Over four phrasings of the question, each with short and longer option names, GLiDE got 35 to 39 of 40, vela-150m 14 to 27 and vela-380m 12 to 19. Without "something else", the Vela models rose to 24 to 27 and 27 to 30 of 32. That was a one-off check, not part of the script.
-- **The script gives today's model the same scores as the Blood version**, and every model gave the same scores on the CPU as on the GPU for the messages and statements.
+- **The script gives the DistilBERT the same scores as the Blood version**, and every model gave the same scores on the CPU as on the GPU for the messages and statements.
 
 ## What they'd take to build
 
@@ -45,11 +45,12 @@ GLiDE's licence allows free use, but companies with over $10M in yearly revenue 
 ```sh
 tools/fetch_news.sh
 tools/fetch_decide.sh
-tools/fetch_compare.sh   # 2.8 GB
+tools/fetch_glide.sh     # 0.8 GB
+tools/fetch_compare.sh   # 2.6 GB
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 \
-  python tools/compare_decide.py glide data/compare/GLiDE-0.4B
+  python tools/compare_decide.py glide data/glide
 ```
 
 Use `nli` for `data/decide` and `data/compare/UltraBERT-150M-nli`, and `vela` for the two Vela folders. Add `speed` at the end to time a model on one CPU thread.
 
-All four new models run Python code from their authors. It was scanned for network and file access but not reviewed line by line. These runs had no network access, and the download script pins the same versions.
+All four new models run Python code from their authors. It was scanned for network and file access but not reviewed line by line. These runs had no network access, and the download scripts pin the same versions.

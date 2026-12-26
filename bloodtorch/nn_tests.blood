@@ -1,0 +1,34 @@
+namespace bloodtorch.nn_tests
+
+priv fn near(got: [f32], want: [f32]) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() {
+        if (got[i] - want[i]).abs() > 0.00001 { return false }
+    }
+    true
+}
+
+test "attend gives the same answers in long texts, which it works out in blocks" {
+    let rng = std.rand.seeded(3)
+    let (q, k, v) = (bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]), bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]), bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]))
+    provide { blas.Ref } {
+        let all = bloodtorch.nn.attend(q.view(), k.view(), v.view(), .Some(3))?
+        assert all.shape() == [300, 8]
+        // Alone with the words within its reach, each word has to come out the same.
+        for word in [0u64, 2, 126, 127, 128, 129, 255, 256, 299] {
+            let (from, to) = (word - std.num.min(word, 3), std.num.min(word + 4, 300))
+            let near_words = bloodtorch.nn.attend(q.view().slice(1, word, word + 1, 1)?, k.view().slice(1, from, to, 1)?, v.view().slice(1, from, to, 1)?, .None)?
+            assert near(all.as_slice()[word * 8..(word + 1) * 8], near_words.as_slice())
+        }
+    }
+}
+
+test "rotary turns each pair of numbers, and later pairs more slowly" {
+    let r = bloodtorch.nn.Rotary.new<f32>(3, 4, 100.0)?
+    let xs: Vec<f32> = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    r.turn(0, mut xs)
+    assert xs == [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    r.turn(2, mut xs)
+    // Two radians for the first pair and two tenths for the second, in both heads.
+    assert near(xs, [-0.4161468, 0.9800666, 0.9092974, 0.1986693, -0.9092974, -0.1986693, -0.4161468, 0.9800666])
+}
