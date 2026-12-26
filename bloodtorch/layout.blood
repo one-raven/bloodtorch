@@ -102,6 +102,21 @@ pub fn Rows.new(shape: [u64], left: [u64], right: [u64], start: Row) -> Rows {
     }
 }
 
+/// Moves on to the `n`th row from the start, of those there are.
+pub fn Rows.skip(mut rows: Rows, n: u64) {
+    let .Some(row) = rows.next else { return }
+    let d = rows.shape.len()
+    let rest = n
+    while d > 0 {
+        d -= 1
+        rows.at[d] = rest % rows.shape[d]
+        rest /= rows.shape[d]
+        row.left += rows.at[d] * rows.left[d]
+        row.right += rows.at[d] * rows.right[d]
+    }
+    rows.next = .Some(row)
+}
+
 pub fn Rows.next(mut rows: Rows) -> Option<Row> {
     let .Some(row) = rows.next else { return .None }
     rows.next = .None

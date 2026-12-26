@@ -1,5 +1,8 @@
 namespace bloodtorch
 
+/// How many elements take one thread about 10 microseconds to add up.
+const QUICK: u64 = 250_000
+
 /// What a reduction does with the dimensions it reduces.
 @derive(Copy, Eq)
 pub enum Reduced {
@@ -35,8 +38,60 @@ pub fn View.fold<T: Element, U>(v: View<T>, dims: [i64], reduced: Reduced, f: [T
     Tensor { data: [f(items[i * len..(i + 1) * len]) for i in 0..runs], shape }
 }
 
+/// What threads can do to a row of numbers. A closure can't cross to another thread, but one of these can.
+priv enum RowOp {
+    Softmax
+    LogSoftmax
+}
+
+/// Scales `xs` to positive numbers that add up to 1, after multiplying them by `scale`, which must be above 0.
+pub fn softmax_row<T: Element + Num + Float>(mut xs: [T], scale: T) {
+    if xs.len() == 0 { return }
+    let top = Num.max(xs)
+    let total = Float.exp_below(mut xs, top, scale)
+    times_number_here(mut xs, Float.div(Num.one<T>(), total))
+}
+
+priv fn times_number_here<T: Element + Num>(mut xs: [T], by: T) -> () from {} { for i in 0..xs.len() { xs[i] = Num.mul(xs[i], by) } }
+
+priv fn log_softmax_row<T: Element + Num + Float>(mut xs: [T]) {
+    let top = Num.max(xs)
+    let parts = [Float.exp(Num.sub(x, top)) for x in xs]
+    let log_total = Num.add(top, Float.ln(Num.sum(parts)))
+    for x in mut xs { x = Num.sub(x, log_total) }
+}
+
+/// Sets `to` to `xs`, shifted and scaled to a mean of 0 and a variance of 1.
+priv fn normalize_row<T: Element + Num + Float>(xs: [T], mut to: [T], epsilon: T) requires xs.len() == to.len() {
+    let share = Num.from_f64<T>(1.0 / xs.len().to_f64())
+    let mean = Num.mul(Num.sum(xs), share)
+    for i in 0..to.len() { to[i] = Num.sub(xs[i], mean) }
+    let scale = Float.div(Num.one<T>(), Float.sqrt(Num.add(Num.mul(Num.sum_squares(to), share), epsilon)))
+    for x in mut to { x = Num.mul(x, scale) }
+}
+
+priv fn RowOp.run<T: Element + Num + Float>(op: RowOp, mut xs: [T]) {
+    match op {
+        .Softmax => softmax_row(mut xs, Num.one<T>())
+        .LogSoftmax => log_softmax_row(mut xs)
+    }
+}
+
+/// Rewrites each run of elements along `dim`, in a copy.
+priv fn View.rows<T: Element + Num + Float>(v: View<T>, dim: i64, op: RowOp) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+    let i = layout.dim(dim, v.shape.len())?
+    let len = v.shape[i]
+    let t = v.transpose(dim, -1)?.to_tensor()
+    if t.data.len() > 0 {
+        let size = threads.share(t.data.len(), len, COSTLY)
+        std.tasks.par_for_chunks_mut(mut t.data, size) { _, mut part => for r in 0..part.len() / len { op.run(mut part[r * len..(r + 1) * len]) } }
+    }
+    if i + 1 == v.shape.len() { return t }
+    t.view().transpose(dim, -1)?.to_tensor()
+}
+
 /// Rewrites each run of elements along `dim` in place, in a copy.
-pub fn View.along<T: Element>(v: View<T>, dim: i64, f: (mut [T]) -> ()) -> Tensor<T> fails { Error } {
+pub fn View.along<T: Element>(v: View<T>, dim: i64, f: (mut [T]) -> ()) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     let i = layout.dim(dim, v.shape.len())?
     let len = v.shape[i]
     let t = v.transpose(dim, -1)?.to_tensor()
@@ -88,12 +143,38 @@ priv fn check_runs<T>(v: View<T>, dims: [i64]) fails { Error } {
     }
 }
 
-pub fn View.sum<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
-    v.fold(dims, reduced) { xs => Num.sum(xs) }?
+/// Adds up `dims`. No `dims` means all of them.
+pub fn View.sum<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+    let n = v.len()
+    let size = threads.share(n, 1, QUICK)
+    if size >= n || !v.is_contiguous() { return v.fold(dims, reduced) { xs => Num.sum(xs) }? }
+    let whole = v.data[v.offset..v.offset + n]
+    let mask = layout.mask(dims, v.shape.len())?
+    // Only a sum of everything, or along the last dimension, can be cut up where it lies.
+    let last = v.shape.len() - 1
+    let len: u64 = 1
+    for i in 0..=last { if mask[i] { len *= v.shape[i] } }
+    if len == n {
+        let parts = Vec.filled((n + size - 1) / size, Num.zero<T>())
+        std.tasks.par_for_chunks_mut(mut parts, 1) { i, mut to => to[0] = Num.sum(whole[i * size..std.num.min((i + 1) * size, n)]) }
+        return Tensor { data: [Num.sum(parts)], shape: if reduced is .Keep { Vec.filled(v.shape.len(), 1) } else { [] } }
+    }
+    if len != v.shape[last] || !mask[last] { return v.fold(dims, reduced) { xs => Num.sum(xs) }? }
+    let shape = v.shape[0..last].to_vec()
+    let out = Vec.filled(n / len, Num.zero<T>())
+    let rows = std.num.max(size / len, 1)
+    std.tasks.par_for_chunks_mut(mut out, rows) { i, mut to =>
+        for r in 0..to.len() { to[r] = Num.sum(whole[(i * rows + r) * len..(i * rows + r + 1) * len]) }
+    }
+    if reduced is .Keep { shape.push(1) }
+    Tensor { data: out, shape }
 }
 
-pub fn View.mean<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
-    v.fold(dims, reduced) { xs => Float.div(Num.sum(xs), Num.from_f64<T>(xs.len().to_f64())) }?
+pub fn View.mean<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+    let total = v.sum(dims, reduced)?
+    let count = Num.from_f64<T>(v.len().to_f64() / total.len().to_f64())
+    for x in mut total.data { x = Float.div(x, count) }
+    total
 }
 
 pub fn View.prod<T: Element + Num>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
@@ -151,7 +232,7 @@ pub fn View.all(v: View<bool>, dims: [i64], reduced: Reduced) -> Tensor<bool> fa
 }
 
 /// `ln(sum(exp(x)))` without overflow.
-pub fn View.logsumexp<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } {
+pub fn View.logsumexp<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced: Reduced) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     let top = v.max(dims, .Keep)?
     let sums = v.sub(top.view())?.exp().sum(dims, .Keep)?
     let out = sums.ln().add(top)?
@@ -162,7 +243,7 @@ pub fn View.logsumexp<T: Element + Num + Float>(v: View<T>, dims: [i64], reduced
 }
 
 /// The running total along `dim`.
-pub fn View.cumsum<T: Element + Num>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
+pub fn View.cumsum<T: Element + Num>(v: View<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     v.along(dim) { mut xs =>
         let total = Num.zero<T>()
         for x in mut xs {
@@ -173,41 +254,47 @@ pub fn View.cumsum<T: Element + Num>(v: View<T>, dim: i64) -> Tensor<T> fails { 
 }
 
 /// Scales each run along `dim` to positive numbers that add up to 1.
-pub fn View.softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
-    v.along(dim) { mut xs =>
-        let top = Num.max(xs)
-        for x in mut xs { x = Float.exp(Num.sub(x, top)) }
-        let total = Num.sum(xs)
-        for x in mut xs { x = Float.div(x, total) }
-    }?
+pub fn View.softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+    v.rows(dim, .Softmax)?
 }
 
 /// Shifts and scales each run along the last dimension to a mean of 0 and a variance of 1.
 /// `epsilon` keeps a run of equal numbers from dividing by zero.
-pub fn View.normalize<T: Element + Num + Float>(v: View<T>, epsilon: f64) -> Tensor<T> fails { Error } {
-    v.along(-1) { mut xs =>
-        let share = Num.from_f64<T>(1.0 / xs.len().to_f64())
-        let mean = Num.mul(Num.sum(xs), share)
-        for x in mut xs { x = Num.sub(x, mean) }
-        let squares = [Num.mul(x, x) for x in xs]
-        let spread = Float.sqrt(Num.add(Num.mul(Num.sum(squares), share), Num.from_f64<T>(epsilon)))
-        for x in mut xs { x = Float.div(x, spread) }
-    }?
+pub fn View.normalize<T: Element + Num + Float>(v: View<T>, epsilon: f64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { v.layer_norm(epsilon, [], [])? }
+
+/// `normalize`, then `weight` times each run plus `bias`, in one pass. An empty `weight` or `bias` is left out.
+pub fn View.layer_norm<T: Element + Num + Float>(v: View<T>, epsilon: f64, weight: [T], bias: [T]) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+    let len = v.shape[layout.dim(-1, v.shape.len())?]
+    for extra in [weight.len(), bias.len()] {
+        if extra != 0 && extra != len { fail .Count { expected: len, actual: extra } }
+    }
+    let copied: Vec<T> = if v.is_contiguous() { [] } else { v.to_vec() }
+    let n = v.len()
+    let out = Vec.filled(n, Element.blank<T>())
+    if n == 0 { return Tensor { data: out, shape: v.shape.clone() } }
+    let xs: [T] = if copied.len() == 0 { v.data[v.offset..v.offset + n] } else { copied.view_of() }
+    let small = Num.from_f64<T>(epsilon)
+    let size = threads.share(n, len, COSTLY)
+    std.tasks.par_for_chunks_mut(mut out, size) { i, mut to =>
+        for r in 0..to.len() / len {
+            normalize_row(xs[i * size + r * len..i * size + (r + 1) * len], mut to[r * len..(r + 1) * len], small)
+            if weight.len() > 0 { times_row(mut to[r * len..(r + 1) * len], weight) }
+            if bias.len() > 0 { plus(mut to[r * len..(r + 1) * len], bias) }
+        }
+    }
+    Tensor { data: out, shape: v.shape.clone() }
 }
 
+priv fn times_row<T: Element + Num>(mut to: [T], by: [T]) -> () from {} requires to.len() == by.len() { for i in 0..to.len() { to[i] = Num.mul(to[i], by[i]) } }
+
 /// `softmax(dim).ln()`, without losing small probabilities.
-pub fn View.log_softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> fails { Error } {
-    v.along(dim) { mut xs =>
-        let top = Num.max(xs)
-        let parts = [Float.exp(Num.sub(x, top)) for x in xs]
-        let log_total = Num.add(top, Float.ln(Num.sum(parts)))
-        for x in mut xs { x = Num.sub(x, log_total) }
-    }?
+pub fn View.log_softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+    v.rows(dim, .LogSoftmax)?
 }
 
 /// Adds up whatever broadcasting repeated, giving back a tensor of shape `to`. This is how a
 /// gradient returns to the shape of its operand.
-pub fn View.sum_to<T: Element + Num>(v: View<T>, to: [u64]) -> Tensor<T> fails { Error } {
+pub fn View.sum_to<T: Element + Num>(v: View<T>, to: [u64]) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     let _ = v.expand_check(to)?
     let lead = v.shape.len() - to.len()
     let dims = [i.to_i64() for i in 0..v.shape.len() if i < lead || (to[i - lead] == 1 && v.shape[i] != 1)]

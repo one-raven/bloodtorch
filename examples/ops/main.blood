@@ -1,0 +1,38 @@
+// Times operators on a million numbers, to compare with tools/bench_ops.py. `blood bench` can't run
+// anything that uses threads.
+namespace ops
+
+const NAMES: [str; 8] = ["add_1m", "add_row_1m", "exp_1m", "sum_1m", "relu_1m", "gelu_1m", "transpose_1m", "softmax_1m"]
+
+priv fn run(op: u64, x: bloodtorch.Tensor<f32>, row: bloodtorch.Tensor<f32>) -> bloodtorch.Tensor<f32> needs { std.tasks.Tasks } fails { bloodtorch.Error } {
+    match op {
+        0 => x.add(x)?
+        1 => x.add(row)?
+        2 => x.exp()
+        3 => x.sum([], .Drop)?
+        4 => x.relu()
+        5 => x.gelu()
+        6 => x.view().transpose(0, 1)?.to_tensor()
+        _ => x.softmax(1)?
+    }
+}
+
+/// Prints the middle of 300 runs of each operator, in microseconds, after 20 to warm up.
+pub fn main() -> u8 fails { std.sys.IoError, bloodtorch.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(1)
+        let (x, row) = (bloodtorch.Tensor.randn<f32>(mut rng, [1000, 1000]), bloodtorch.Tensor.randn<f32>(mut rng, [1000]))
+        for op in 0..NAMES.len() {
+            for _ in 0..20 { let _ = run(op, x, row)?.len().black_box() }
+            let times: Vec<u64> = []
+            for _ in 0..300 {
+                let start = std.perf.now_ns()
+                let _ = run(op, x, row)?.len().black_box()
+                times.push(std.perf.now_ns() - start)
+            }
+            times.sort()
+            std.sys.Stdio.write_out("${NAMES[op]} ${times[150] / 1000}\n")?
+        }
+    }
+    0
+}

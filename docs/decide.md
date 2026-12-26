@@ -54,6 +54,6 @@ Its scores match Hugging Face's to within 0.00005, so the mistakes are the model
 - **`pick` always picks something**, even if nothing fits. Adding "something else" as an option isn't a reliable fix: "Where is my parcel?" went there instead of to shipping.
 - **Wording matters.** Changing only the words around the options moved accuracy between 53% and 66% on 400 training stories.
 - **The probabilities aren't calibrated.** 65% doesn't mean it's right 65% of the time.
-- **It's slower than PyTorch here.** 2,004 judgements took 21.7 seconds, about 11 ms each, against 14.8 seconds for PyTorch on one thread.
+- **Every option costs a full read.** 2,004 judgements took 13.8 seconds, about 7 ms each. PyTorch took 14.5 on one thread.
 - **English only, up to 512 tokens.** Longer text is cut to fit, but the question never is, short of being about that long itself.
 - **Its licence is unclear.** Typeform's page lists it as "Unknown", so check before using it for anything commercial. The repo doesn't include it.

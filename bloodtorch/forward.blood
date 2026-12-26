@@ -1,85 +1,85 @@
 // The same operators as `View`, called on a whole `Tensor`.
 namespace bloodtorch
 
-pub fn Tensor.neg<T: Element + Num>(t: Tensor<T>) -> Tensor<T> { t.view().neg() }
+pub fn Tensor.neg<T: Element + Num>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().neg() }
 
-pub fn Tensor.abs<T: Element + Num>(t: Tensor<T>) -> Tensor<T> { t.view().abs() }
+pub fn Tensor.abs<T: Element + Num>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().abs() }
 
-pub fn Tensor.sign<T: Element + Num>(t: Tensor<T>) -> Tensor<T> { t.view().sign() }
+pub fn Tensor.sign<T: Element + Num>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().sign() }
 
-pub fn Tensor.square<T: Element + Num>(t: Tensor<T>) -> Tensor<T> { t.view().square() }
+pub fn Tensor.square<T: Element + Num>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().square() }
 
-pub fn Tensor.relu<T: Element + Num>(t: Tensor<T>) -> Tensor<T> { t.view().relu() }
+pub fn Tensor.relu<T: Element + Num>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().relu() }
 
-pub fn Tensor.exp<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().exp() }
+pub fn Tensor.exp<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().exp() }
 
-pub fn Tensor.ln<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().ln() }
+pub fn Tensor.ln<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().ln() }
 
-pub fn Tensor.log2<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().log2() }
+pub fn Tensor.log2<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().log2() }
 
-pub fn Tensor.log10<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().log10() }
+pub fn Tensor.log10<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().log10() }
 
-pub fn Tensor.log1p<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().log1p() }
+pub fn Tensor.log1p<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().log1p() }
 
-pub fn Tensor.expm1<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().expm1() }
+pub fn Tensor.expm1<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().expm1() }
 
-pub fn Tensor.sqrt<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().sqrt() }
+pub fn Tensor.sqrt<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().sqrt() }
 
-pub fn Tensor.sin<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().sin() }
+pub fn Tensor.sin<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().sin() }
 
-pub fn Tensor.cos<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().cos() }
+pub fn Tensor.cos<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().cos() }
 
-pub fn Tensor.tan<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().tan() }
+pub fn Tensor.tan<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().tan() }
 
-pub fn Tensor.asin<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().asin() }
+pub fn Tensor.asin<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().asin() }
 
-pub fn Tensor.acos<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().acos() }
+pub fn Tensor.acos<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().acos() }
 
-pub fn Tensor.atan<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().atan() }
+pub fn Tensor.atan<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().atan() }
 
-pub fn Tensor.sinh<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().sinh() }
+pub fn Tensor.sinh<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().sinh() }
 
-pub fn Tensor.cosh<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().cosh() }
+pub fn Tensor.cosh<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().cosh() }
 
-pub fn Tensor.tanh<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().tanh() }
+pub fn Tensor.tanh<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().tanh() }
 
-pub fn Tensor.erf<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().erf() }
+pub fn Tensor.erf<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().erf() }
 
-pub fn Tensor.floor<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().floor() }
+pub fn Tensor.floor<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().floor() }
 
-pub fn Tensor.ceil<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().ceil() }
+pub fn Tensor.ceil<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().ceil() }
 
-pub fn Tensor.trunc<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().trunc() }
+pub fn Tensor.trunc<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().trunc() }
 
-pub fn Tensor.round<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().round() }
+pub fn Tensor.round<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().round() }
 
-pub fn Tensor.recip<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().recip() }
+pub fn Tensor.recip<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().recip() }
 
-pub fn Tensor.rsqrt<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().rsqrt() }
+pub fn Tensor.rsqrt<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().rsqrt() }
 
-pub fn Tensor.sigmoid<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().sigmoid() }
+pub fn Tensor.sigmoid<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().sigmoid() }
 
-pub fn Tensor.gelu<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> { t.view().gelu() }
+pub fn Tensor.gelu<T: Element + Num + Float>(t: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } { t.view().gelu() }
 
 pub fn Tensor.is_nan<T: Element + Num>(t: Tensor<T>) -> Tensor<bool> { t.view().is_nan() }
 
 pub fn Tensor.not(t: Tensor<bool>) -> Tensor<bool> { t.view().not() }
 
-pub fn Tensor.add<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().add(b.view())? }
+pub fn Tensor.add<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().add(b.view())? }
 
-pub fn Tensor.sub<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().sub(b.view())? }
+pub fn Tensor.sub<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().sub(b.view())? }
 
-pub fn Tensor.mul<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().mul(b.view())? }
+pub fn Tensor.mul<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().mul(b.view())? }
 
-pub fn Tensor.maximum<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().maximum(b.view())? }
+pub fn Tensor.maximum<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().maximum(b.view())? }
 
-pub fn Tensor.minimum<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().minimum(b.view())? }
+pub fn Tensor.minimum<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().minimum(b.view())? }
 
-pub fn Tensor.div<T: Element + Num + Float>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().div(b.view())? }
+pub fn Tensor.div<T: Element + Num + Float>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().div(b.view())? }
 
-pub fn Tensor.pow<T: Element + Num + Float>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().pow(b.view())? }
+pub fn Tensor.pow<T: Element + Num + Float>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().pow(b.view())? }
 
-pub fn Tensor.atan2<T: Element + Num + Float>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> fails { Error } { a.view().atan2(b.view())? }
+pub fn Tensor.atan2<T: Element + Num + Float>(a: Tensor<T>, b: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.view().atan2(b.view())? }
 
 pub fn Tensor.equal<T: Element + Num>(a: Tensor<T>, b: Tensor<T>) -> Tensor<bool> fails { Error } { a.view().equal(b.view())? }
 
@@ -99,17 +99,17 @@ pub fn Tensor.or(a: Tensor<bool>, b: Tensor<bool>) -> Tensor<bool> fails { Error
 
 pub fn Tensor.xor(a: Tensor<bool>, b: Tensor<bool>) -> Tensor<bool> fails { Error } { a.view().xor(b.view())? }
 
-pub fn Tensor.add_scalar<T: Element + Num>(t: Tensor<T>, n: T) -> Tensor<T> { t.view().add_scalar(n) }
+pub fn Tensor.add_scalar<T: Element + Num>(t: Tensor<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { t.view().add_scalar(n) }
 
-pub fn Tensor.mul_scalar<T: Element + Num>(t: Tensor<T>, n: T) -> Tensor<T> { t.view().mul_scalar(n) }
+pub fn Tensor.mul_scalar<T: Element + Num>(t: Tensor<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { t.view().mul_scalar(n) }
 
-pub fn Tensor.pow_scalar<T: Element + Num + Float>(t: Tensor<T>, n: T) -> Tensor<T> { t.view().pow_scalar(n) }
+pub fn Tensor.pow_scalar<T: Element + Num + Float>(t: Tensor<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { t.view().pow_scalar(n) }
 
-pub fn Tensor.clamp<T: Element + Num>(t: Tensor<T>, lo: T, hi: T) -> Tensor<T> { t.view().clamp(lo, hi) }
+pub fn Tensor.clamp<T: Element + Num>(t: Tensor<T>, lo: T, hi: T) -> Tensor<T> needs { std.tasks.Tasks } { t.view().clamp(lo, hi) }
 
-pub fn Tensor.sum<T: Element + Num>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } { t.view().sum(dims, reduced)? }
+pub fn Tensor.sum<T: Element + Num>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().sum(dims, reduced)? }
 
-pub fn Tensor.mean<T: Element + Num + Float>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } { t.view().mean(dims, reduced)? }
+pub fn Tensor.mean<T: Element + Num + Float>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().mean(dims, reduced)? }
 
 pub fn Tensor.prod<T: Element + Num>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } { t.view().prod(dims, reduced)? }
 
@@ -129,12 +129,12 @@ pub fn Tensor.any(t: Tensor<bool>, dims: [i64], reduced: Reduced) -> Tensor<bool
 
 pub fn Tensor.all(t: Tensor<bool>, dims: [i64], reduced: Reduced) -> Tensor<bool> fails { Error } { t.view().all(dims, reduced)? }
 
-pub fn Tensor.cumsum<T: Element + Num>(t: Tensor<T>, dim: i64) -> Tensor<T> fails { Error } { t.view().cumsum(dim)? }
+pub fn Tensor.cumsum<T: Element + Num>(t: Tensor<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().cumsum(dim)? }
 
-pub fn Tensor.softmax<T: Element + Num + Float>(t: Tensor<T>, dim: i64) -> Tensor<T> fails { Error } { t.view().softmax(dim)? }
+pub fn Tensor.softmax<T: Element + Num + Float>(t: Tensor<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().softmax(dim)? }
 
-pub fn Tensor.log_softmax<T: Element + Num + Float>(t: Tensor<T>, dim: i64) -> Tensor<T> fails { Error } { t.view().log_softmax(dim)? }
+pub fn Tensor.log_softmax<T: Element + Num + Float>(t: Tensor<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().log_softmax(dim)? }
 
-pub fn Tensor.logsumexp<T: Element + Num + Float>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> fails { Error } { t.view().logsumexp(dims, reduced)? }
+pub fn Tensor.logsumexp<T: Element + Num + Float>(t: Tensor<T>, dims: [i64], reduced: Reduced) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().logsumexp(dims, reduced)? }
 
-pub fn Tensor.sum_to<T: Element + Num>(t: Tensor<T>, to: [u64]) -> Tensor<T> fails { Error } { t.view().sum_to(to)? }
+pub fn Tensor.sum_to<T: Element + Num>(t: Tensor<T>, to: [u64]) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { t.view().sum_to(to)? }

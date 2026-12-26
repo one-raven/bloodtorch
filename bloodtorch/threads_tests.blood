@@ -1,0 +1,140 @@
+// Everything here is big enough to be cut into pieces for several threads, which the PyTorch
+// comparisons in reference_tests.blood aren't.
+namespace bloodtorch.threads_tests
+
+/// Numbers from -3 to 3 that differ from piece to piece.
+priv fn spread(shape: [u64]) -> bloodtorch.Tensor<f32> fails { bloodtorch.Error } {
+    let n: u64 = 1
+    for s in shape { n *= s }
+    bloodtorch.Tensor.from_vec([((i * 7919 % 100_003).to_f64() / 16_667.0 - 3.0).to_f32() for i in 0..n], shape)?
+}
+
+test "share cuts big work into at most 4 pieces, in whole rows, and leaves small work alone" {
+    assert bloodtorch.threads.share(100, 10, 1000) == 100
+    assert bloodtorch.threads.share(1_000_000, 10, 1000) == 250_000
+    assert bloodtorch.threads.share(3000, 1000, 1000) == 1000
+    assert bloodtorch.threads.share(5000, 1000, 1000) == 2000
+    assert bloodtorch.threads.share(1000, 1000, 1) == 1000
+    assert bloodtorch.threads.share(0, 0, 1000) > 0
+}
+
+test "operators on one tensor give each element its own answer" {
+    provide { std.tasks.PoolTasks } {
+        let x = spread([1003, 1000])?
+        let (exp, neg) = (x.exp(), x.neg())
+        for i in 0..x.len() {
+            assert exp.as_slice()[i] == bloodtorch.exp_f32(x.as_slice()[i])
+            assert neg.as_slice()[i] == 0.0 - x.as_slice()[i]
+        }
+    }
+}
+
+test "operators on two tensors line them up, also when one is stretched" {
+    provide { std.tasks.PoolTasks } {
+        let (rows, cols) = (1003u64, 1000u64)
+        let x = spread([rows, cols])?
+        let across = spread([cols])?
+        let down = bloodtorch.Tensor.from_vec([i.to_f32() for i in 0..rows], [rows, 1])?
+        let (same, wide, tall) = (x.mul(x)?, x.add(across)?, x.add(down)?)
+        for i in 0..x.len() {
+            let v = x.as_slice()[i]
+            assert same.as_slice()[i] == v * v
+            assert wide.as_slice()[i] == v + across.as_slice()[i % cols]
+            assert tall.as_slice()[i] == v + (i / cols).to_f32()
+        }
+    }
+}
+
+test "sums add up every number once" {
+    provide { std.tasks.PoolTasks } {
+        let (rows, cols) = (1003u64, 1000u64)
+        let n = rows * cols
+        let x = bloodtorch.Tensor.arange<f64>(0.0, 1.0, n)
+        assert x.sum([], .Drop)?.item()? == (n * (n - 1) / 2).to_f64()
+        let each = x.view().reshape([1003, 1000])?.sum([-1], .Drop)?
+        assert each.shape() == [rows]
+        for r in 0..rows { assert each.as_slice()[r] == (r * cols * cols + cols * (cols - 1) / 2).to_f64() }
+    }
+}
+
+test "layer_norm and softmax treat each row as if it were alone" {
+    provide { std.tasks.PoolTasks } {
+        let (rows, cols) = (1003u64, 300u64)
+        let x = spread([rows, cols])?
+        let (weight, bias) = (spread([cols])?, x.view().select(0, 5)?.to_tensor())
+        let (normal, soft) = (x.view().layer_norm(0.00001, weight.as_slice(), bias.as_slice())?, x.softmax(-1)?)
+        for r in 0..rows {
+            let row = x.view().slice(0, r, r + 1, 1)?
+            assert normal.as_slice()[r * cols..(r + 1) * cols] == row.layer_norm(0.00001, weight.as_slice(), bias.as_slice())?.as_slice()
+            assert soft.as_slice()[r * cols..(r + 1) * cols] == row.softmax(-1)?.as_slice()
+        }
+    }
+}
+
+test "a transposed copy, and Params.turn, move every number to its place" {
+    provide { std.tasks.PoolTasks } {
+        let (rows, cols) = (503u64, 701u64)
+        let x = spread([rows, cols])?
+        let params = bloodtorch.Params.new<f32>()
+        let weight = params.add("weight", x.clone())
+        params.turn(weight)?
+        let turned = x.view().transpose(0, 1)?.to_tensor()
+        assert turned.shape() == [cols, rows]
+        assert params.value(weight).shape() == [cols, rows]
+        for r in 0..rows {
+            for c in 0..cols {
+                assert turned.as_slice()[c * rows + r] == x.as_slice()[r * cols + c]
+                assert params.value(weight).as_slice()[c * rows + r] == x.as_slice()[r * cols + c]
+            }
+        }
+    }
+}
+
+test "attend gives each head the answer it gets alone" {
+    provide { blas.Ref, std.tasks.PoolTasks } {
+        let (heads, words, size) = (32u64, 40u64, 200u64)
+        let q = spread([heads, words, 8])?
+        let k = q.mul(q)?
+        let v = spread([heads, words, size])?
+        for window in [Option<u64>.None, Option.Some(5u64)] {
+            let all = bloodtorch.nn.attend(q.view(), k.view(), v.view(), window)?
+            for h in 0..heads {
+                let alone = bloodtorch.nn.attend(q.view().slice(0, h, h + 1, 1)?, k.view().slice(0, h, h + 1, 1)?, v.view().slice(0, h, h + 1, 1)?, window)?
+                for w in 0..words {
+                    let at = (w * heads + h) * size
+                    assert all.as_slice()[at..at + size] == alone.as_slice()[w * size..(w + 1) * size]
+                }
+            }
+        }
+    }
+}
+
+test "turn_rows turns each word by its own place" {
+    provide { std.tasks.PoolTasks } {
+        let (words, width) = (700u64, 600u64)
+        let places = bloodtorch.nn.Rotary.new<f32>(words, 40, 10_000.0)?
+        let x = spread([words, width])?
+        let want = x.clone()
+        let rows = want.as_mut_slice()
+        for w in 0..words { places.turn(w, mut rows[w * width..w * width + 400]) }
+        places.turn_rows(mut x, 400)
+        assert x.as_slice() == want.as_slice()
+    }
+}
+
+test "add_here adds the right row to each part" {
+    provide { std.tasks.PoolTasks } {
+        let (rows, cols) = (1003u64, 1000u64)
+        let x = spread([rows, cols])?
+        let same = x.clone()
+        same.add_here(x)?
+        let wide = x.clone()
+        let across = spread([cols])?
+        wide.add_here(across)?
+        for i in 0..x.len() {
+            let v = x.as_slice()[i]
+            assert same.as_slice()[i] == v + v
+            assert wide.as_slice()[i] == v + across.as_slice()[i % cols]
+        }
+    }
+}

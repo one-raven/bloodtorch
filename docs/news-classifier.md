@@ -24,6 +24,6 @@
 
 ## Speed
 
-A pass over 114,000 stories takes about 345 ms, against 1,062 ms for PyTorch's best setup on the same Mac. Most of that comes from [updating only the rows a batch uses](training.md#big-tables), about 6,400 of 524,288. The first version updated all of them and took 3.3 seconds.
+A pass over 114,000 stories takes about 350 ms, against 896 ms for PyTorch's best setup on the same Mac ([more timings](threads.md)). Most of that comes from [updating only the rows a batch uses](training.md#big-tables), about 6,400 of 524,288. The first version updated all of them and took 3.3 seconds.
 
 `tools/verify_news.py` reruns the comparison, and checks that PyTorch gets the same score from the weights Blood trained.

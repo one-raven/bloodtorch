@@ -17,14 +17,14 @@ pub fn Classifier.new(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng)
     }
 }
 
-pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, x: bloodtorch.Var) -> bloodtorch.Var needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, x: bloodtorch.Var) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let h = c.hidden.forward(mut t, x)?
     let on = t.relu(h)
     c.scores.forward(mut t, on)?
 }
 
 /// How many digits the model gets right.
-pub fn Classifier.count_correct(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset) -> u64 needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Classifier.count_correct(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset) -> u64 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let t = params.to_tape()
     let x = t.constant(data.images.view().to_tensor())
     let scores = c.forward(mut t, x)?
@@ -38,7 +38,7 @@ pub fn Classifier.count_correct(c: Classifier, params: bloodtorch.Params<f32>, d
 
 /// `mnist [DATA_DIR]` trains on MNIST, reports accuracy and writes `mnist.safetensors`.
 pub fn main() -> u8 fails { DataError, std.sys.IoError, bloodtorch.Error, blas.Error } {
-    provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
         let dir = if args.len() > 0 { args[0].clone() } else { "data" }
         let train = Dataset.open(dir, "train")?

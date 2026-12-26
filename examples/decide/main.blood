@@ -4,7 +4,7 @@ const DIR: str = "data/decide"
 const USAGE: str = "usage: decide pick TEXT OPTION OPTION... | decide check TEXT STATEMENT... | decide lines FILE"
 
 /// Prints each option and how likely it is, likeliest first.
-priv fn pick(d: Decider, text: str, options: [str]) needs { std.sys.Stdio, blas.Blas } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
+priv fn pick(d: Decider, text: str, options: [str]) needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
     let chances = d.pick(text, options)?
     let order = [i for i in 0..options.len()]
     order.sort_by { a, b => if chances[a] > chances[b] { .Less } else if chances[a] < chances[b] { .Greater } else { .Equal } }
@@ -12,7 +12,7 @@ priv fn pick(d: Decider, text: str, options: [str]) needs { std.sys.Stdio, blas.
 }
 
 /// Prints yes or no for each statement, and how likely it is to be true.
-priv fn check(d: Decider, text: str, statements: [str]) needs { std.sys.Stdio, blas.Blas } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
+priv fn check(d: Decider, text: str, statements: [str]) needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
     for s in statements {
         let chance = d.check(text, s)?
         std.sys.Stdio.write_out("${percent(chance)}  ${if chance >= 0.5 { "yes" } else { "no" }}  $s\n")?
@@ -21,7 +21,7 @@ priv fn check(d: Decider, text: str, statements: [str]) needs { std.sys.Stdio, b
 
 /// Prints the raw scores for each line of a file, which holds a text, a tab and a statement. For
 /// tools/verify_decide.py.
-priv fn score_lines(d: Decider, lines: str) needs { std.sys.Stdio, blas.Blas } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
+priv fn score_lines(d: Decider, lines: str) needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
     let start = std.perf.now_ns()
     for line in lines.lines() {
         let parts = line.split("\t")
@@ -36,7 +36,7 @@ priv fn percent(share: f32) -> str { "${std.text.fmt_f64_fixed(share.to_f64() * 
 
 /// `decide pick` chooses between options, and `decide check` says whether statements are true.
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
-    provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
         let count = args.len()
         let known = (count >= 4 && args[0] == "pick") || (count >= 3 && args[0] == "check") || (count == 2 && args[0] == "lines")

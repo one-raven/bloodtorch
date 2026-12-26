@@ -18,19 +18,19 @@ pub fn Decider.new(move model: distilbert.Model, move tokenizer: distilbert.Toke
 
 /// How likely each option is to be what the text is about. The chances add up to 1, so one option
 /// always comes out ahead, even if none fits.
-pub fn Decider.pick(d: Decider, text: str, options: [str]) -> Vec<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Decider.pick(d: Decider, text: str, options: [str]) -> Vec<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let scores: Vec<f32> = []
     for option in options { scores.push(d.judge(text, "This text is about $option.")?[FOLLOWS]) }
     softmax(scores)
 }
 
 /// How likely the statement is to be true, going by the text.
-pub fn Decider.check(d: Decider, text: str, statement: str) -> f32 needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Decider.check(d: Decider, text: str, statement: str) -> f32 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     chance_true(d.judge(text, statement)?)
 }
 
 /// The model's three raw scores for a text and a statement.
-pub fn Decider.judge(d: Decider, text: str, statement: str) -> Vec<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Decider.judge(d: Decider, text: str, statement: str) -> Vec<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     d.model.infer(d.tokenizer.encode_pair(text, statement))?.into_vec()
 }
 

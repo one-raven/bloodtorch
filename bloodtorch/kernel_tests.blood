@@ -1,57 +1,67 @@
 namespace bloodtorch.kernel_tests
 
 test "exp_f32 stays within 2 ulp of std over its whole range" {
-    let worst: u64 = 0
-    let x: f32 = -87.3
-    while x < 88.7 {
-        let (got, want) = (bloodtorch.exp_f32(x).to_bits().to_i64(), std.f32.exp(x).to_bits().to_i64())
-        let gap = if got > want { got - want } else { want - got }
-        worst = std.num.max(worst, gap.to_u64())
-        x += 0.000_37
+    provide { std.tasks.PoolTasks } {
+        let worst: u64 = 0
+        let x: f32 = -87.3
+        while x < 88.7 {
+            let (got, want) = (bloodtorch.exp_f32(x).to_bits().to_i64(), std.f32.exp(x).to_bits().to_i64())
+            let gap = if got > want { got - want } else { want - got }
+            worst = std.num.max(worst, gap.to_u64())
+            x += 0.000_37
+        }
+        assert dbg(worst) <= 2
     }
-    assert dbg(worst) <= 2
 }
 
 test "exp_f32 agrees with std at the edges" {
-    let inf = std.f32.from_bits(std.f32.INF)
-    let edges: Vec<f32> = [0.0, -0.0, 1.0e-30, -1.0e-30, 88.8, 1.0e30, inf, -87.4, -1.0e30, -inf]
-    for x in edges {
-        assert bloodtorch.exp_f32(x) == std.f32.exp(x)
+    provide { std.tasks.PoolTasks } {
+        let inf = std.f32.from_bits(std.f32.INF)
+        let edges: Vec<f32> = [0.0, -0.0, 1.0e-30, -1.0e-30, 88.8, 1.0e30, inf, -87.4, -1.0e30, -inf]
+        for x in edges {
+            assert bloodtorch.exp_f32(x) == std.f32.exp(x)
+        }
+        assert std.f32.is_nan(bloodtorch.exp_f32(inf - inf))
     }
-    assert std.f32.is_nan(bloodtorch.exp_f32(inf - inf))
 }
 
 test "sum, max and min handle every length around the vector size" {
-    for n in 1..=130 {
-        let t = bloodtorch.Tensor.arange<f32>(1.0, 1.0, n)
-        assert t.sum([], .Drop)?.item()? == (n * (n + 1) / 2).to_f32()
-        assert t.max([], .Drop)?.item()? == n.to_f32()
-        assert t.min([], .Drop)?.item()? == 1.0
-        assert t.neg().max([], .Drop)?.item()? == -1.0
+    provide { std.tasks.PoolTasks } {
+        for n in 1..=130 {
+            let t = bloodtorch.Tensor.arange<f32>(1.0, 1.0, n)
+            assert t.sum([], .Drop)?.item()? == (n * (n + 1) / 2).to_f32()
+            assert t.max([], .Drop)?.item()? == n.to_f32()
+            assert t.min([], .Drop)?.item()? == 1.0
+            assert t.neg().max([], .Drop)?.item()? == -1.0
+        }
     }
 }
 
 test "max and min find a NaN anywhere, and aren't fooled by infinity" {
-    let inf = std.f32.from_bits(std.f32.INF)
-    for i in 0..70 {
-        let xs = [k.to_f32() for k in 0..70]
-        xs[i] = inf - inf
-        let t = bloodtorch.Tensor.from_vec(xs.clone(), [70])?
-        assert std.f32.is_nan(t.max([], .Drop)?.item()?)
-        assert std.f32.is_nan(t.min([], .Drop)?.item()?)
-        xs[i] = -inf
-        let u = bloodtorch.Tensor.from_vec(move xs, [70])?
-        assert u.min([], .Drop)?.item()? == -inf
-        assert u.max([], .Drop)?.item()? == (if i == 69 { 68.0 } else { 69.0 })
+    provide { std.tasks.PoolTasks } {
+        let inf = std.f32.from_bits(std.f32.INF)
+        for i in 0..70 {
+            let xs = [k.to_f32() for k in 0..70]
+            xs[i] = inf - inf
+            let t = bloodtorch.Tensor.from_vec(xs.clone(), [70])?
+            assert std.f32.is_nan(t.max([], .Drop)?.item()?)
+            assert std.f32.is_nan(t.min([], .Drop)?.item()?)
+            xs[i] = -inf
+            let u = bloodtorch.Tensor.from_vec(move xs, [70])?
+            assert u.min([], .Drop)?.item()? == -inf
+            assert u.max([], .Drop)?.item()? == (if i == 69 { 68.0 } else { 69.0 })
+        }
     }
 }
 
 test "transposed copies match element by element" {
-    let t = bloodtorch.Tensor.arange<f32>(0.0, 1.0, 2 * 37 * 21).reshape([2, 37, 21])?
-    let turned = t.view().transpose(1, 2)?.to_tensor()
-    for a in 0..2 {
-        for i in 0..37 {
-            for j in 0..21 { assert turned.at([a, j, i])? == t.at([a, i, j])? }
+    provide { std.tasks.PoolTasks } {
+        let t = bloodtorch.Tensor.arange<f32>(0.0, 1.0, 2 * 37 * 21).reshape([2, 37, 21])?
+        let turned = t.view().transpose(1, 2)?.to_tensor()
+        for a in 0..2 {
+            for i in 0..37 {
+                for j in 0..21 { assert turned.at([a, j, i])? == t.at([a, i, j])? }
+            }
         }
     }
 }
@@ -60,7 +70,7 @@ test "matmul_transposed gives the same values and gradients as transpose then ma
     let rng = std.rand.seeded(5)
     let a = bloodtorch.Tensor.randn<f64>(mut rng, [4, 3])
     let b = bloodtorch.Tensor.randn<f64>(mut rng, [5, 3])
-    provide { blas.Ref } {
+    provide { blas.Ref, std.tasks.PoolTasks } {
         let t = bloodtorch.Tape.new<f64>()
         let (x, y) = (t.leaf(a.view().to_tensor()), t.leaf(b.view().to_tensor()))
         let product = t.matmul_transposed(x, y)?
@@ -82,7 +92,7 @@ test "matmul_transposed gives the same values and gradients as transpose then ma
 }
 
 test "a constant gets no gradient, and the values around it still do" {
-    provide { blas.Ref } {
+    provide { blas.Ref, std.tasks.PoolTasks } {
         let t = bloodtorch.Tape.new<f32>()
         let c = t.constant(bloodtorch.Tensor.full([2], 3.0))
         let x = t.leaf(bloodtorch.Tensor.full([2], 2.0))
@@ -95,9 +105,42 @@ test "a constant gets no gradient, and the values around it still do" {
 }
 
 test "gelu_f32 stays close to the exact answer" {
-    for i in 0..=240_000 {
-        let x = (i.to_f64() / 10_000.0 - 12.0).to_f32()
-        let want = bloodtorch.Float.gelu(x.to_f64())
-        assert (bloodtorch.gelu_f32(x).to_f64() - want).abs() <= 0.000_000_3 * std.num.max(1.0, want.abs())
+    provide { std.tasks.PoolTasks } {
+        for i in 0..=240_000 {
+            let x = (i.to_f64() / 10_000.0 - 12.0).to_f32()
+            let want = bloodtorch.Float.gelu(x.to_f64())
+            assert (bloodtorch.gelu_f32(x).to_f64() - want).abs() <= 0.000_000_3 * std.num.max(1.0, want.abs())
+        }
+    }
+}
+
+test "softmax_row is exact enough at every length, and handles infinity and NaN" {
+    let rng = std.rand.seeded(5)
+    for n in 1u64..70 {
+        let xs = [x * 20.0 for x in bloodtorch.Tensor.randn<f32>(mut rng, [n]).into_vec()]
+        let ys = xs.clone()
+        bloodtorch.softmax_row(mut ys, 0.5)
+        let top: f64 = -1.0e300
+        for x in xs { top = std.num.max(top, x.to_f64()) }
+        let parts = [std.f64.exp((x.to_f64() - top) * 0.5) for x in xs]
+        let total = 0.0
+        for p in parts { total += p }
+        for i in 0..n {
+            // `f32` rounds `x - top` too, by more the further apart they are.
+            let slack = 0.000_000_5 + (top - xs[i].to_f64()) * 0.000_000_1
+            assert (ys[i].to_f64() - parts[i] / total).abs() <= slack * parts[i] / total
+        }
+    }
+    // Both the 16 at a time and the leftovers.
+    let inf = std.f32.from_bits(std.f32.INF)
+    for at in [3u64, 17] {
+        let ys: Vec<f32> = Vec.filled(18, 1.0)
+        ys[at] = -inf
+        bloodtorch.softmax_row(mut ys, 1.0)
+        assert ys[at] == 0.0
+        assert (ys[0] - 1.0 / 17.0).abs() < 0.000_000_1
+        ys[at] = inf - inf
+        bloodtorch.softmax_row(mut ys, 1.0)
+        assert std.f32.is_nan(ys[at]) && std.f32.is_nan(ys[0])
     }
 }

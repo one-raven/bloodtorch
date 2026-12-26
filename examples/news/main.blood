@@ -24,13 +24,13 @@ pub fn Classifier.new(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng)
     }
 }
 
-pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, params: bloodtorch.Params<f32>, move stories: Vec<Vec<u64>>) -> bloodtorch.Var needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, params: bloodtorch.Params<f32>, move stories: Vec<Vec<u64>>) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let mean = c.words.forward(mut t, params, move stories)?
     c.scores.forward(mut t, mean)?
 }
 
 /// The share of the picked stories whose topic the model gets right.
-pub fn Classifier.accuracy(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset, picks: [u64]) -> f64 needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Classifier.accuracy(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset, picks: [u64]) -> f64 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let t = params.to_tape()
     let scores = c.forward(mut t, params, [data.stories[i].clone() for i in picks])?
     let guesses = t.value(scores).argmax([1], .Drop)?
@@ -42,7 +42,7 @@ pub fn Classifier.accuracy(c: Classifier, params: bloodtorch.Params<f32>, data: 
 }
 
 /// Trains on the CSV files in `dir`, reports accuracy and writes the weights.
-priv fn train(dir: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas } fails { DataError, std.sys.IoError, bloodtorch.Error, blas.Error } {
+priv fn train(dir: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, bloodtorch.Error, blas.Error } {
     let data = Dataset.open(std.path.join(dir, "news-train.csv"))?
     let rng = std.rand.seeded(1)
     let params = bloodtorch.Params.new<f32>()
@@ -82,7 +82,7 @@ priv fn train(dir: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas } fails { D
 }
 
 /// Prints how likely each topic is for `text`, using the weights `train` wrote.
-priv fn classify(text: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas } fails { std.sys.IoError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+priv fn classify(text: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     let params = bloodtorch.Params.new<f32>()
     let model = Classifier.new(mut params, mut std.rand.seeded(1))
     bloodtorch.safetensors.decode_into(mut params, std.sys.Fs.read(WEIGHTS)?)?
@@ -98,7 +98,7 @@ priv fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 2)
 
 /// `news train [DATA_DIR]` trains and saves a model. `news classify TEXT` uses it.
 pub fn main() -> u8 fails { DataError, std.sys.IoError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
-    provide { std.sys.Host, blas.cblas.Sys, blas.cblas.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
         if args.len() == 2 && args[0] == "classify" {
             classify(args[1])?

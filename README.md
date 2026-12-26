@@ -12,7 +12,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
 | [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14 |
 
-A training pass is faster than PyTorch's best CPU setup for the first two, and the language models run at between two thirds of PyTorch's speed and about the same. [PLAN.md](PLAN.md) has the measurements and what's missing.
+On this Mac's CPU, MNIST, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. Blood uses at most 4. [The timings](docs/threads.md) also show where PyTorch still wins, and [PLAN.md](PLAN.md) lists what's missing.
 
 ## Try it
 
@@ -34,5 +34,6 @@ blood build news.main -o ./news-classifier
 - [Running DistilBERT](docs/sentiment.md): tokenizers, attention, and checking a real language model against PyTorch
 - [The decision model](docs/decide.md): one model for any question, and how far to trust it
 - [Running GLiDE](docs/glide.md): a stronger decision model, and what's different inside
+- [Using several threads](docs/threads.md): what it's worth splitting up, and timings against PyTorch
 - [Choosing a stronger decision model](docs/decide-models.md): four newer models on the same tests
 - [Classifier models](docs/classifier-models.md): the main kinds, including Jev and Clef, and when to use each

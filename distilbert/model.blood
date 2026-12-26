@@ -57,14 +57,18 @@ priv fn Block.named(params: bloodtorch.Params<f32>, name: str) -> Block fails { 
 }
 
 /// Each step adds to what it was given, so nothing is lost on the way up.
-priv fn Block.infer(b: Block, params: bloodtorch.Params<f32>, x: bloodtorch.Tensor<f32>) -> bloodtorch.Tensor<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
-    let shared = b.attention_norm.infer(params, b.attention.infer(params, x.view())?.add(x)?.view())?
+priv fn Block.infer(b: Block, params: bloodtorch.Params<f32>, x: bloodtorch.Tensor<f32>) -> bloodtorch.Tensor<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let mixed = b.attention.infer(params, x.view())?
+    mixed.add_here(x)?
+    let shared = b.attention_norm.infer(params, mixed.view())?
     let wide = b.widen.infer(params, shared.view())?.gelu()
-    b.norm.infer(params, b.narrow.infer(params, wide.view())?.add(shared)?.view())?
+    let out = b.narrow.infer(params, wide.view())?
+    out.add_here(shared)?
+    b.norm.infer(params, out.view())?
 }
 
 /// One row with a score for each answer, before softmax. The tokens come from `Tokenizer`.
-pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let words = m.params.value(m.words).view().index_select(0, tokens)?
     let positions = m.params.value(m.positions).view().slice(0, 0, tokens.len(), 1)?
     let x = m.norm.infer(m.params, words.view().add(positions)?.view())?

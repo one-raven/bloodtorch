@@ -17,6 +17,8 @@ pub struct View<T> {
 }
 
 const TILE: u64 = 16
+/// How many elements take one thread about 10 microseconds to copy out of order.
+const COPY: u64 = 25_000
 
 // ---- making tensors
 
@@ -166,18 +168,23 @@ priv fn View.to_vec_tiled<T: Element>(v: View<T>) -> Vec<T> from {} {
     let starts = layout.Rows.new(outer, strides, strides, layout.Row { left: v.offset, right: v.offset })
     let base: u64 = 0
     while starts.next() is .Some(start) {
-        for top in 0..(rows + TILE - 1) / TILE {
-            for left in 0..(cols + TILE - 1) / TILE {
-                let (c0, c1) = (left * TILE, std.num.min((left + 1) * TILE, cols))
-                for r in top * TILE..std.num.min((top + 1) * TILE, rows) {
-                    let from = start.left + r * down + c0 * across
-                    copy_spaced(mut out[base + r * cols + c0..base + r * cols + c1], v.data[from..v.data.len()], across)
-                }
-            }
-        }
+        copy_tiled(mut out[base..base + rows * cols], v.data[start.left..v.data.len()], cols, down, across)
         base += rows * cols
     }
     out
+}
+
+/// Fills `out` with rows of `cols` elements, which are `across` apart in `xs`. Its rows start `down` apart.
+priv fn copy_tiled<T: Element>(mut out: [T], xs: [T], cols: u64, down: u64, across: u64) {
+    let rows = out.len() / cols
+    for top in 0..(rows + TILE - 1) / TILE {
+        for left in 0..(cols + TILE - 1) / TILE {
+            let (c0, c1) = (left * TILE, std.num.min((left + 1) * TILE, cols))
+            for r in top * TILE..std.num.min((top + 1) * TILE, rows) {
+                copy_spaced(mut out[r * cols + c0..r * cols + c1], xs[r * down + c0 * across..xs.len()], across)
+            }
+        }
+    }
 }
 
 /// Fills `out` with every `step`th element of `xs`.
@@ -186,7 +193,17 @@ priv fn copy_spaced<T: Element>(mut out: [T], xs: [T], step: u64) {
     for i in 0..out.len() { out[i] = Element.to_copy(xs[i * step]) }
 }
 
-pub fn View.to_tensor<T: Element>(v: View<T>) -> Tensor<T> from {} { Tensor { data: v.to_vec(), shape: v.shape.clone() } }
+/// A copy that owns its elements. Large transposed copies use several threads.
+pub fn View.to_tensor<T: Element>(v: View<T>) -> Tensor<T> from {} needs { std.tasks.Tasks } {
+    let rank = v.shape.len()
+    let n = v.len()
+    if rank != 2 || n < COPY || v.is_contiguous() || v.strides[1] == 1 { return Tensor { data: v.to_vec(), shape: v.shape.clone() } }
+    let (cols, down, across) = (v.shape[1], v.strides[0], v.strides[1])
+    let out = Vec.filled(n, Element.blank<T>())
+    let size = threads.share(n, cols * TILE, COPY)
+    std.tasks.par_for_chunks_mut(mut out, size) { i, mut to => copy_tiled(mut to, v.data[v.offset + i * size / cols * down..v.data.len()], cols, down, across) }
+    Tensor { data: out, shape: v.shape.clone() }
+}
 
 pub fn View.transpose<T>(v: View<T>, a: i64, b: i64) -> View<T> fails { Error } {
     let i = layout.dim(a, v.shape.len())?

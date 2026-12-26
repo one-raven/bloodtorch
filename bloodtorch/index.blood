@@ -60,7 +60,7 @@ pub fn View.index_select<T: Element>(v: View<T>, dim: i64, indices: [u64]) -> Te
     shape[d] = indices.len()
     let outer = layout.len(shape[0..d])
     let inner = layout.len(shape[d + 1..shape.len()])
-    if !v.is_contiguous() { return v.to_tensor().view().index_select(dim, indices)? }
+    if !v.is_contiguous() { return Tensor { data: v.to_vec(), shape: v.shape.clone() }.view().index_select(dim, indices)? }
     let data: Vec<T> = Vec.with_capacity(layout.len(shape))
     for o in 0..outer {
         for i in indices {
@@ -108,7 +108,7 @@ priv fn View.keep_where<T: Element + Num>(v: View<T>, keep: (i64, i64) -> bool) 
     let rank = v.shape.len()
     if rank < 2 { fail .Dim { dim: -2, rank } }
     let (rows, cols) = (v.shape[rank - 2], v.shape[rank - 1])
-    let t = v.to_tensor()
+    let t = Tensor { data: v.to_vec(), shape: v.shape.clone() }
     for i in 0..t.data.len() {
         if !keep((i / cols % rows).to_i64(), (i % cols).to_i64()) { t.data[i] = Num.zero<T>() }
     }

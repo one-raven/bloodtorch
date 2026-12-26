@@ -60,6 +60,29 @@ priv fn sum_f32(xs: [f32]) -> f32 {
     total
 }
 
+/// The sum of the squares, 4 vectors at a time.
+priv fn squares_f32(xs: [f32]) -> f32 {
+    if xs.len() > 1024 {
+        let mid = xs.len() / 64 * 32
+        return squares_f32(xs[0..mid]) + squares_f32(xs[mid..xs.len()])
+    }
+    let zero = std.simd.f32x8.splat(0.0)
+    let (a, b, c, d) = (zero, zero, zero, zero)
+    let whole = xs.len() / 32 * 32
+    let i: u64 = 0
+    while i < whole {
+        let (w, x, y, z) = (std.simd.f32x8.load_slice(xs, i), std.simd.f32x8.load_slice(xs, i + 8), std.simd.f32x8.load_slice(xs, i + 16), std.simd.f32x8.load_slice(xs, i + 24))
+        a = std.simd.f32x8.add(a, std.simd.f32x8.mul(w, w))
+        b = std.simd.f32x8.add(b, std.simd.f32x8.mul(x, x))
+        c = std.simd.f32x8.add(c, std.simd.f32x8.mul(y, y))
+        d = std.simd.f32x8.add(d, std.simd.f32x8.mul(z, z))
+        i += 32
+    }
+    let total = std.simd.f32x8.reduce_add(std.simd.f32x8.add(std.simd.f32x8.add(a, b), std.simd.f32x8.add(c, d)))
+    for x in xs[whole..xs.len()] { total += x * x }
+    total
+}
+
 /// Adds halves separately down to short runs, which go 4 vectors at a time.
 priv fn sum_f64(xs: [f64]) -> f64 {
     if xs.len() > 1024 {
@@ -105,6 +128,8 @@ pub trait Num {
     fn is_nan(x: Self) -> bool
     /// The total, with rounding error that grows with log(n) and not n.
     fn sum(xs: [Self]) -> Self from {}
+    /// The total of the squares, rounded as well as `sum`.
+    fn sum_squares(xs: [Self]) -> Self from {}
     /// The largest of a run that isn't empty. NaN wins.
     fn max(xs: [Self]) -> Self from {}
     /// The smallest of a run that isn't empty. NaN wins.
@@ -236,6 +261,8 @@ pub trait Float {
     fn floor(x: Self) -> Self from {}
     fn ceil(x: Self) -> Self from {}
     fn trunc(x: Self) -> Self from {}
+    /// Sets each `x` to `exp((x - top) * scale)` and returns their sum. No `x` may be above `top`.
+    fn exp_below(mut xs: [Self], top: Self, scale: Self) -> Self from {}
 }
 
 impl Num for f32 {
@@ -256,6 +283,7 @@ impl Num for f32 {
     @inline fn le(a: f32, b: f32) -> bool { a <= b }
     @inline fn is_nan(x: f32) -> bool { std.f32.is_nan(x) }
     fn sum(xs: [f32]) -> f32 { sum_f32(xs) }
+    fn sum_squares(xs: [f32]) -> f32 { squares_f32(xs) }
     fn max(xs: [f32]) -> f32 { max_f32(xs) }
     fn min(xs: [f32]) -> f32 { min_f32(xs) }
 }
@@ -286,6 +314,7 @@ impl Float for f32 {
     @inline fn floor(x: f32) -> f32 { std.f32.floor(x) }
     @inline fn ceil(x: f32) -> f32 { std.f32.ceil(x) }
     @inline fn trunc(x: f32) -> f32 { std.f32.trunc(x) }
+    fn exp_below(mut xs: [f32], top: f32, scale: f32) -> f32 { exp_below_f32(mut xs, top, scale) }
 }
 
 impl Num for f64 {
@@ -306,6 +335,10 @@ impl Num for f64 {
     @inline fn le(a: f64, b: f64) -> bool { a <= b }
     @inline fn is_nan(x: f64) -> bool { std.f64.is_nan(x) }
     fn sum(xs: [f64]) -> f64 { sum_f64(xs) }
+    fn sum_squares(xs: [f64]) -> f64 {
+        let squares = [x * x for x in xs]
+        sum_f64(squares)
+    }
     fn max(xs: [f64]) -> f64 { max_f64(xs) }
     fn min(xs: [f64]) -> f64 { min_f64(xs) }
 }
@@ -336,6 +369,10 @@ impl Float for f64 {
     @inline fn floor(x: f64) -> f64 { std.f64.floor(x) }
     @inline fn ceil(x: f64) -> f64 { std.f64.ceil(x) }
     @inline fn trunc(x: f64) -> f64 { std.f64.trunc(x) }
+    fn exp_below(mut xs: [f64], top: f64, scale: f64) -> f64 {
+        for i in 0..xs.len() { xs[i] = std.f64.exp((xs[i] - top) * scale) }
+        sum_f64(xs)
+    }
 }
 
 impl Num for i64 {
@@ -355,6 +392,11 @@ impl Num for i64 {
     @inline fn lt(a: i64, b: i64) -> bool { a < b }
     @inline fn le(a: i64, b: i64) -> bool { a <= b }
     @inline fn is_nan(_x: i64) -> bool { false }
+    fn sum_squares(xs: [i64]) -> i64 {
+        let total: i64 = 0
+        for x in xs { total = total.wrapping_add(x.wrapping_mul(x)) }
+        total
+    }
     fn sum(xs: [i64]) -> i64 {
         let total: i64 = 0
         for x in xs { total = total.wrapping_add(x) }
@@ -392,16 +434,60 @@ pub fn exp_f32(x: f32) -> f32 {
     if x > 88.72284 { std.f32.from_bits(std.f32.INF) } else { floored }
 }
 
-/// GELU without branches, so SIMD can run it. The chance of a number further out than `x` comes from
-/// the `erfc` formula in Numerical Recipes, which is accurate to about 1 part in 10 million.
+/// `exp_f32` for 8 numbers that are 0 or less. Answers too small for a normal `f32` become zero, and NaN stays NaN.
+@inline
+priv fn exp_f32x8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let shift = std.simd.f32x8.splat(12_582_912.0)
+    // The lowest `k` below is -127, which makes the answer zero. `max` keeps its second number if either is NaN.
+    let low = std.simd.f32x8.max(std.simd.f32x8.splat(-88.0), x)
+    let k = std.simd.f32x8.sub(std.simd.f32x8.fma(low, std.simd.f32x8.splat(1.442_695_02), shift), shift)
+    let r = std.simd.f32x8.fma(k, std.simd.f32x8.splat(-0.000_001_428_606_765_330_187), std.simd.f32x8.fma(k, std.simd.f32x8.splat(-0.693_145_751_953_125), low))
+    let r2 = std.simd.f32x8.mul(r, r)
+    let small = std.simd.f32x8.fma(r2, std.simd.f32x8.fma(r, std.simd.f32x8.splat(0.166_666_67), std.simd.f32x8.splat(0.5)), std.simd.f32x8.add(r, std.simd.f32x8.splat(1.0)))
+    let large = std.simd.f32x8.fma(r2, std.simd.f32x8.fma(r, std.simd.f32x8.splat(0.000_198_412_7), std.simd.f32x8.splat(0.001_388_888_9)), std.simd.f32x8.fma(r, std.simd.f32x8.splat(0.008_333_334), std.simd.f32x8.splat(0.041_666_668)))
+    let p = std.simd.f32x8.fma(std.simd.f32x8.mul(r2, r2), large, small)
+    // The bits of 2^k are (k + 127) * 2^23. Storing and loading them reads the same bits as `f32`.
+    let bits = std.simd.f32x8.to_i32(std.simd.f32x8.mul(std.simd.f32x8.add(k, std.simd.f32x8.splat(127.0)), std.simd.f32x8.splat(8_388_608.0)))
+    let room: [u8; 32] = [0; 32]
+    std.simd.i32x8.store(bits, mut room, 0)
+    std.simd.f32x8.mul(p, std.simd.f32x8.load(room, 0))
+}
+
+/// Adds up in 16 separate totals, so rounding error stays small for the lengths of text there are.
+priv fn exp_below_f32(mut xs: [f32], top: f32, scale: f32) -> f32 {
+    let (high, by) = (std.simd.f32x8.splat(top), std.simd.f32x8.splat(scale))
+    let (a, b) = (std.simd.f32x8.splat(0.0), std.simd.f32x8.splat(0.0))
+    let whole = xs.len() / 16 * 16
+    let i: u64 = 0
+    while i < whole {
+        let y = exp_f32x8(std.simd.f32x8.mul(std.simd.f32x8.sub(std.simd.f32x8.load_slice(xs, i), high), by))
+        let z = exp_f32x8(std.simd.f32x8.mul(std.simd.f32x8.sub(std.simd.f32x8.load_slice(xs, i + 8), high), by))
+        std.simd.f32x8.store_slice(y, mut xs, i)
+        std.simd.f32x8.store_slice(z, mut xs, i + 8)
+        a = std.simd.f32x8.add(a, y)
+        b = std.simd.f32x8.add(b, z)
+        i += 16
+    }
+    let total = std.simd.f32x8.reduce_add(std.simd.f32x8.add(a, b))
+    for j in whole..xs.len() {
+        xs[j] = exp_f32((xs[j] - top) * scale)
+        total += xs[j]
+    }
+    total
+}
+
+/// GELU without branches or division, so SIMD can run it quickly. The chance of a number further out
+/// than `x` is a polynomial fitted to make the answer's largest error small: 0.0000005, about the same as PyTorch's.
 @inline
 pub fn gelu_f32(x: f32) -> f32 {
-    let z = std.f32.abs(x) * 0.707_106_77
-    let t = 1.0 / (1.0 + 0.5 * z)
-    let a = std.f32.fma(t, std.f32.fma(t, 0.170_872_77, -0.822_152_23), 1.488_515_87)
-    let b = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, a, -1.135_203_98), 0.278_868_07), -0.186_288_06)
-    let c = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, b, 0.096_784_18), 0.374_091_96), 1.000_023_68)
-    let beyond = 0.5 * t * exp_f32(std.f32.fma(t, c, -1.265_512_23) - z * z)
-    let below = if x < 0.0 { beyond } else { 1.0 - beyond }
-    x * below
+    let z = std.f32.abs(x)
+    // -1 to 1 over the range the polynomial covers.
+    let t = z * 0.363_636_37 - 1.0
+    let a = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, 0.002_453_288_76, -0.008_188_629_52), -0.002_444_607_9), 0.038_532_156_5), -0.033_847_484_7)
+    let b = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, a, -0.059_768_844_4), 0.127_249_986), -0.028_090_454_6), -0.161_169_842)
+    let c = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, b, 0.216_133_967), -0.051_683_142_8), -0.176_775_575), 0.271_905_452)
+    let d = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, c, -0.206_836_492), 0.094_557_941), -0.025_007_480_8), 0.002_979_769_84)
+    let beyond = if z < 5.5 { d } else { 0.0 }
+    // Keeps NaN, which fails every comparison.
+    x * (if x < 0.0 { beyond } else { 1.0 - beyond })
 }

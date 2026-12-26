@@ -1,0 +1,16 @@
+// How work is split across threads. The program provides them, as `std.tasks.PoolTasks`.
+namespace bloodtorch.threads
+
+/// The most pieces to cut work into, and so the most threads one operation uses. On an M4 Max, 6 made
+/// GLiDE only 2% faster than 4: docs/threads.md has the numbers. Accelerate also uses threads of its own.
+const MOST: u64 = 4
+
+/// How many elements each thread should take of `n`, in whole runs of `run`.
+///
+/// `worth` is how many elements take one thread about 10 microseconds. Less than that isn't worth
+/// handing over. The answer only depends on the sizes, so results are the same on any number of threads.
+pub fn share(n: u64, run: u64, worth: u64) -> u64 {
+    let parts = std.num.min(std.num.max(n / worth, 1), MOST)
+    let runs = n / std.num.max(run, 1)
+    std.num.max((runs + parts - 1) / parts, 1) * std.num.max(run, 1)
+}

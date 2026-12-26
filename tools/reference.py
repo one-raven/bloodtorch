@@ -39,10 +39,7 @@ def case(name, call, want, **inputs):
         lines.append(f"    let {key} = bloodtorch.Tensor.from_vec<{NAMES[t.dtype]}>({vec(t)}, {shape(t)})?")
     check = "close" if want.dtype.is_floating_point else "same"
     body = f"{check}({call}, {shape(want)}, {vec(want)})"
-    if "matmul" in call or "attend" in call:
-        lines += ["    provide { blas.Ref } {", f"        assert {body}", "    }"]
-    else:
-        lines.append(f"    assert {body}")
+    lines += ["    provide { blas.Ref, std.tasks.PoolTasks } {", f"        assert {body}", "    }"]
     tests.append("\n".join(lines + ["}"]))
 
 
@@ -159,7 +156,7 @@ def grad(name, build, fn, **inputs):
     lines = [f'test "gradient of {name} matches PyTorch" {{', "    let t = bloodtorch.Tape.new<f32>()"]
     for k, v in inputs.items():
         lines.append(f"    let {k} = t.leaf(bloodtorch.Tensor.from_vec<f32>({vec(v.detach())}, {shape(v)})?)")
-    lines += ["    provide { blas.Ref } {", f"        let y = {build}",
+    lines += ["    provide { blas.Ref, std.tasks.PoolTasks } {", f"        let y = {build}",
               f"        let w = t.leaf(bloodtorch.Tensor.from_vec<f32>({vec(w)}, {shape(w)})?)",
               "        let weighted = t.mul(y, w)?", "        let total = t.sum(weighted, [])?", "        let grads = t.backward(total)?"]
     for k, v in inputs.items():
@@ -199,7 +196,7 @@ def optimizer(name, make, build):
     let x = params.add("x", bloodtorch.Tensor.from_vec({vec(p)}, [2, 3])?)
     let idle = params.add("idle", bloodtorch.Tensor.ones<f32>([2]))
     let o = {make}
-    provide {{ blas.Ref }} {{
+    provide {{ blas.Ref, std.tasks.PoolTasks }} {{
         for _ in 0..5 {{
             let t = params.to_tape()
             let target = t.leaf(bloodtorch.Tensor.from_vec({vec(target)}, [2, 3])?)
@@ -245,7 +242,7 @@ def row_optimizer(name, make, build):
     let layer = bloodtorch.nn.EmbeddingBag {{ table: params.add_table("x", bloodtorch.Tensor.from_vec({vec(table)}, [5, 3])?) }}
     let o = {make}
     let steps: Vec<Vec<Vec<u64>>> = {steps}
-    provide {{ blas.Ref }} {{
+    provide {{ blas.Ref, std.tasks.PoolTasks }} {{
         for bags in steps {{
             let t = params.to_tape()
             let target = t.constant(bloodtorch.Tensor.from_vec({vec(target)}, [2, 3])?)
@@ -279,7 +276,7 @@ def layer(name, module, x, build):
         v.copy_(rand(*v.shape, lo=-1, hi=1))
         lines.append(f'    let _ = params.add("{key}", bloodtorch.Tensor.from_vec<f32>({vec(v)}, {shape(v)})?)')
     want = module(x).detach()
-    lines += [f"    let x = bloodtorch.Tensor.from_vec<f32>({vec(x)}, {shape(x)})?", f"    let layer = {build}", "    provide { blas.Ref } {",
+    lines += [f"    let x = bloodtorch.Tensor.from_vec<f32>({vec(x)}, {shape(x)})?", f"    let layer = {build}", "    provide { blas.Ref, std.tasks.PoolTasks } {",
               f"        assert close(layer.infer(params, x.view())?, {shape(want)}, {vec(want)})", "    }", "}"]
     tests.append("\n".join(lines))
 

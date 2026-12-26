@@ -1,0 +1,6 @@
+/// Times single operators from `bloodtorch`, to compare with PyTorch's.
+Package {
+    name: "ops"
+    entry: "ops.main"
+    deps: [Dep { name: "bloodtorch" }]
+}

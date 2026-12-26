@@ -42,7 +42,7 @@ pub fn Params.element_count<T>(p: Params<T>) -> u64 {
 pub fn Params.value<T>(p: Params<T>, of: Param) -> view Tensor<T> from { p } { p.values[of.id] }
 
 /// A new tape that starts with a copy of every parameter, except that tables are left empty.
-pub fn Params.to_tape<T: Element + Num + Float>(p: Params<T>) -> Tape<T> {
+pub fn Params.to_tape<T: Element + Num + Float>(p: Params<T>) -> Tape<T> needs { std.tasks.Tasks } {
     let t = Tape.new<T>()
     for i in 0..p.values.len() {
         let _ = if p.tables[i] { t.constant(Tensor.zeros<T>([0, p.values[i].shape()[1]])) } else { t.leaf(p.values[i].view().to_tensor()) }
@@ -73,6 +73,12 @@ pub fn Params.named<T>(p: Params<T>, name: str) -> Param fails { Error } {
 
 /// The `i`th parameter added.
 pub fn Params.at<T>(p: Params<T>, i: u64) -> Param requires i < p.values.len() { Param { id: i } }
+
+/// Swaps a matrix's rows and columns, and frees the old copy.
+pub fn Params.turn<T: Element>(mut p: Params<T>, of: Param) needs { std.tasks.Tasks } fails { Error } {
+    let turned = p.values[of.id].view().transpose(0, 1)?.to_tensor()
+    p.values[of.id] = move turned
+}
 
 /// Replaces a parameter's values. The shape has to stay the same.
 pub fn Params.set<T: Element>(mut p: Params<T>, of: Param, move value: Tensor<T>) fails { Error } {

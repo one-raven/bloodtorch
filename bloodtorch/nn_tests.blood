@@ -11,7 +11,7 @@ priv fn near(got: [f32], want: [f32]) -> bool {
 test "attend gives the same answers in long texts, which it works out in blocks" {
     let rng = std.rand.seeded(3)
     let (q, k, v) = (bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]), bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]), bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]))
-    provide { blas.Ref } {
+    provide { blas.Ref, std.tasks.PoolTasks } {
         let all = bloodtorch.nn.attend(q.view(), k.view(), v.view(), .Some(3))?
         assert all.shape() == [300, 8]
         // Alone with the words within its reach, each word has to come out the same.

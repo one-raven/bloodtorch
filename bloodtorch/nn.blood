@@ -29,7 +29,7 @@ pub fn Linear.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precis
     l: Linear,
     mut t: bloodtorch.Tape<T>,
     x: bloodtorch.Var,
-) -> bloodtorch.Var needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let product = t.matmul_transposed(x, l.weight.var())?
     t.add(product, l.bias.var())?
 }
@@ -44,8 +44,10 @@ pub fn Linear.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precisio
     l: Linear,
     params: bloodtorch.Params<T>,
     x: bloodtorch.View<T>,
-) -> bloodtorch.Tensor<T> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
-    x.matmul(params.value(l.weight).view().transpose(0, 1)?)?.add(params.value(l.bias))?
+) -> bloodtorch.Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let out = x.matmul(params.value(l.weight).view().transpose(0, 1)?)?
+    out.add_here(params.value(l.bias))?
+    out
 }
 
 /// Rescales each vector to a mean of 0 and a variance of 1, then by a learned weight and bias.
@@ -66,8 +68,8 @@ pub fn LayerNorm.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
     l: LayerNorm,
     params: bloodtorch.Params<T>,
     x: bloodtorch.View<T>,
-) -> bloodtorch.Tensor<T> fails { bloodtorch.Error } {
-    x.normalize(l.epsilon)?.mul(params.value(l.weight))?.add(params.value(l.bias))?
+) -> bloodtorch.Tensor<T> needs { std.tasks.Tasks } fails { bloodtorch.Error } {
+    x.layer_norm(l.epsilon, params.value(l.weight).as_slice(), params.value(l.bias).as_slice())?
 }
 
 /// Lets each word of a text gather information from the others.
@@ -88,7 +90,7 @@ pub fn Attention.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
     a: Attention,
     params: bloodtorch.Params<T>,
     x: bloodtorch.View<T>,
-) -> bloodtorch.Tensor<T> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+) -> bloodtorch.Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let (q, k, v) = (a.query.infer(params, x)?, a.key.infer(params, x)?, a.value.infer(params, x)?)
     let words = x.shape()[0].to_i64()
     // heads x words x numbers
@@ -111,10 +113,12 @@ pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodt
     k: bloodtorch.View<T>,
     v: bloodtorch.View<T>,
     window: Option<u64>,
-) -> bloodtorch.Tensor<T> needs { blas.Blas } fails { bloodtorch.Error, blas.Error } {
+) -> bloodtorch.Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let (words, others) = (q.shape()[1], k.shape()[1])
+    let (size, width) = (v.shape()[2], v.shape()[0] * v.shape()[2])
     let scale = bloodtorch.Num.from_f64<T>(1.0 / q.shape()[2].to_f64().sqrt())
-    let out: Vec<T> = []
+    let out = Vec.filled(words * width, bloodtorch.Element.blank<T>())
+    if width == 0 || others == 0 { return bloodtorch.Tensor.from_vec(move out, [words, width])? }
     let at: u64 = 0
     while at < words {
         let end = std.num.min(at + BLOCK, words)
@@ -122,28 +126,56 @@ pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodt
             .Some(reach) => (at - std.num.min(at, reach), std.num.min(end + reach, others))
             .None => (0u64, others)
         }
-        let scores = q.slice(1, at, end, 1)?.matmul(k.slice(1, from, to, 1)?.transpose(1, 2)?)?.mul_scalar(scale)
-        if window is .Some(reach) { hide_far(mut scores, at, from, reach) }
-        let mixed = scores.softmax(-1)?.view().matmul(v.slice(1, from, to, 1)?)?
-        std.Vec.append_move(mut out, move mixed.view().transpose(0, 1)?.to_vec())
+        let (rows, columns) = (end - at, to - from)
+        let scores = q.slice(1, at, end, 1)?.matmul(k.slice(1, from, to, 1)?.transpose(1, 2)?)?
+        let xs = scores.as_mut_slice()
+        let share = bloodtorch.threads.share(xs.len(), columns, SCORES)
+        std.tasks.par_for_chunks_mut(mut xs, share) { i, mut part =>
+            weigh_rows(mut part, i * share / columns, at, rows, from, to, window, scale)
+        }
+        let mixed = scores.view().matmul(v.slice(1, from, to, 1)?)?
+        // From a block for each head to a row for each word.
+        let ys = mixed.as_slice()
+        let part_len = bloodtorch.threads.share(rows * width, width, COPIES)
+        std.tasks.par_for_chunks_mut(mut out[at * width..end * width], part_len) { i, mut part =>
+            for r in 0..part.len() / size {
+                let (word, head) = (i * part_len / width + r / (width / size), r % (width / size))
+                copy_run(mut part[r * size..(r + 1) * size], ys[(head * rows + word) * size..(head * rows + word + 1) * size])
+            }
+        }
         at = end
     }
-    bloodtorch.Tensor.from_vec(move out, [words, v.shape()[0] * v.shape()[2]])?
+    bloodtorch.Tensor.from_vec(move out, [words, width])?
 }
 
-/// Gives no weight to words more than `reach` places apart. The rows of `scores` are for the words
-/// from `at` on, and the columns for those from `from` on.
-priv fn hide_far<T: bloodtorch.Element + bloodtorch.Num>(mut scores: bloodtorch.Tensor<T>, at: u64, from: u64, reach: u64) {
-    let (rows, columns) = (scores.shape()[1], scores.shape()[2])
-    // Low enough that `softmax` makes it 0. Infinity would do too, but `softmax` is slower with those.
-    let never = bloodtorch.Num.from_f64<T>(-1.0e30)
-    let xs = scores.as_mut_slice()
-    for i in 0..xs.len() / columns {
-        let word = at + i % rows
-        for c in 0..columns {
-            if from + c + reach < word || from + c > word + reach { xs[i * columns + c] = bloodtorch.Element.to_copy(never) }
+/// How many scores one thread turns into weights in about 10 microseconds, and how many numbers it copies.
+const SCORES: u64 = 15_000
+const COPIES: u64 = 100_000
+
+/// Runs `weigh` on whole rows of scores, starting at row `first` of a block. The block has `rows` words
+/// for each head, starting at word `at`, scored against the words from `from` up to `to`.
+priv fn weigh_rows<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut part: [T], first: u64, at: u64, rows: u64, from: u64, to: u64, window: Option<u64>, scale: T) {
+    let columns = to - from
+    for r in 0..part.len() / columns {
+        let word = at + (first + r) % rows
+        let (near, far) = match window {
+            .Some(reach) => (word - std.num.min(word, reach), std.num.min(word + reach + 1, to))
+            .None => (0u64, to)
         }
+        let (left, right) = (std.num.max(near, from) - from, far - from)
+        weigh(mut part[r * columns..(r + 1) * columns], left, right, scale)
     }
+}
+
+/// Turns one word's scores into weights that add up to 1. Only the words from `near` up to `far` get any.
+priv fn weigh<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut row: [T], near: u64, far: u64, scale: T) {
+    for i in 0..near { row[i] = bloodtorch.Num.zero<T>() }
+    for i in far..row.len() { row[i] = bloodtorch.Num.zero<T>() }
+    bloodtorch.softmax_row(mut row[near..far], scale)
+}
+
+priv fn copy_run<T: bloodtorch.Element>(mut to: [T], from: [T]) -> () from {} requires to.len() == from.len() {
+    for i in 0..to.len() { to[i] = bloodtorch.Element.to_copy(from[i]) }
 }
 
 /// Marks where each word is in the text, by turning the numbers of its query and key through angles
@@ -176,6 +208,17 @@ pub fn Rotary.turn<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, word: u
             xs[i] = bloodtorch.Num.sub(bloodtorch.Num.mul(a, cos[i - at]), bloodtorch.Num.mul(b, sin[i - at]))
             xs[i + half] = bloodtorch.Num.add(bloodtorch.Num.mul(b, cos[i - at]), bloodtorch.Num.mul(a, sin[i - at]))
         }
+    }
+}
+
+/// Turns the first `turned` numbers of each row in place, where the rows are words from the start of the text.
+pub fn Rotary.turn_rows<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, mut xs: bloodtorch.Tensor<T>, turned: u64) needs { std.tasks.Tasks } requires xs.rank() == 2 && turned <= xs.shape()[1] {
+    let width = xs.shape()[1]
+    let all = xs.as_mut_slice()
+    if all.len() == 0 { return }
+    let size = bloodtorch.threads.share(all.len(), width, COPIES)
+    std.tasks.par_for_chunks_mut(mut all, size) { i, mut part =>
+        for row in 0..part.len() / width { r.turn(i * size / width + row, mut part[row * width..row * width + turned]) }
     }
 }
 
