@@ -61,7 +61,7 @@ Not included: GPU backends, `torch.compile`, distributed, quantization, ONNX, Py
 ## Commands
 
 ```sh
-blood test                 # 222 tests, 168 of them generated from PyTorch's answers
+blood test                 # 224 tests, 168 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
@@ -84,6 +84,8 @@ blood build ask.main -o ./ask-model
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
 tools/fetch_chances.sh
 python3 tools/check_chances.py   # how far to trust GLiDE's percentages
+uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/try_shared_read.py   # several questions in one read; add `blood` to check Blood's
+python3 tools/bench_shared_read.py
 blood build ops.main -o ./ops-times && ./ops-times   # compare with the next line
 uv run --no-project --with torch --with numpy python tools/bench_ops.py
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 --with numpy --with xxhash python tools/bench_models.py   # about 2 minutes

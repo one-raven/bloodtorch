@@ -117,7 +117,8 @@ test "turn_rows turns each word by its own place" {
         let want = x.clone()
         let rows = want.as_mut_slice()
         for w in 0..words { places.turn(w, mut rows[w * width..w * width + 400]) }
-        places.turn_rows(mut x, 400)
+        let order: Vec<u64> = [w for w in 0..words]
+        places.turn_rows(mut x, 400, order)
         assert x.as_slice() == want.as_slice()
     }
 }

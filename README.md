@@ -10,7 +10,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/news`](examples/news) | Sorts news stories into four topics ([how it works](docs/news-classifier.md)) | 92.24% of test stories right |
 | [`examples/sentiment`](examples/sentiment) | Runs DistilBERT to tell positive text from negative ([how it works](docs/sentiment.md)) | 91.06% of test sentences right, with the same scores as PyTorch |
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
-| [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14 |
+| [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Up to 5 questions can share one read of a text |
 
 On this Mac's CPU, MNIST, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. Blood uses at most 4. [The timings](docs/threads.md) also show where PyTorch still wins, and [PLAN.md](PLAN.md) lists what's missing.
 

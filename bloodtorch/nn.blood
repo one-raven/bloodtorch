@@ -114,6 +114,48 @@ pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodt
     v: bloodtorch.View<T>,
     window: Option<u64>,
 ) -> bloodtorch.Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    attend_parts(q, k, v, window, Parts { start: k.shape()[1], ends: [] })?
+}
+
+/// How a text splits: a start, then parts that see the start and themselves but not each other. The
+/// start sees everything. Each part's places in the text carry on from the start, as if the others weren't there.
+pub struct Parts {
+    /// How many words the start has.
+    pub start: u64
+    /// Where each part ends. The first begins at `start`, and the others where the one before ends.
+    pub ends: Vec<u64>
+}
+
+/// Which part a word is in, as where that part begins and ends. `.None` means the start.
+priv fn Parts.around(p: Parts, word: u64) -> Option<(u64, u64)> {
+    let begin = p.start
+    if word < begin { return .None }
+    for end in p.ends {
+        if word < end { return .Some((begin, end)) }
+        begin = end
+    }
+    .None
+}
+
+/// The place in the text of each word.
+pub fn Parts.places(p: Parts) -> Vec<u64> {
+    let out = [i for i in 0..p.start]
+    let begin = p.start
+    for end in p.ends {
+        for i in begin..end { out.push(p.start + i - begin) }
+        begin = end
+    }
+    out
+}
+
+/// `attend` for a text that splits into `parts`.
+pub fn attend_parts<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+    q: bloodtorch.View<T>,
+    k: bloodtorch.View<T>,
+    v: bloodtorch.View<T>,
+    window: Option<u64>,
+    parts: Parts,
+) -> bloodtorch.Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let (words, others) = (q.shape()[1], k.shape()[1])
     let (size, width) = (v.shape()[2], v.shape()[0] * v.shape()[2])
     let scale = bloodtorch.Num.from_f64<T>(1.0 / q.shape()[2].to_f64().sqrt())
@@ -123,7 +165,8 @@ pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodt
     while at < words {
         let end = std.num.min(at + BLOCK, words)
         let (from, to) = match window {
-            .Some(reach) => (at - std.num.min(at, reach), std.num.min(end + reach, others))
+            // The last words of the start can see into every part, and each part sees back into the start.
+            .Some(reach) => if end + reach > parts.start { (std.num.min(at, parts.start) - std.num.min(std.num.min(at, parts.start), reach), others) } else { (at - std.num.min(at, reach), end + reach) }
             .None => (0u64, others)
         }
         let (rows, columns) = (end - at, to - from)
@@ -131,7 +174,7 @@ pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodt
         let xs = scores.as_mut_slice()
         let share = bloodtorch.threads.share(xs.len(), columns, SCORES)
         std.tasks.par_for_chunks_mut(mut xs, share) { i, mut part =>
-            weigh_rows(mut part, i * share / columns, at, rows, from, to, window, scale)
+            weigh_rows(mut part, i * share / columns, at, rows, from, to, window, parts, scale)
         }
         let mixed = scores.view().matmul(v.slice(1, from, to, 1)?)?
         // From a block for each head to a row for each word.
@@ -152,26 +195,63 @@ pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodt
 const SCORES: u64 = 15_000
 const COPIES: u64 = 100_000
 
-/// Runs `weigh` on whole rows of scores, starting at row `first` of a block. The block has `rows` words
+/// Turns whole rows of scores into weights, starting at row `first` of a block. The block has `rows` words
 /// for each head, starting at word `at`, scored against the words from `from` up to `to`.
-priv fn weigh_rows<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut part: [T], first: u64, at: u64, rows: u64, from: u64, to: u64, window: Option<u64>, scale: T) {
+priv fn weigh_rows<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], first: u64, at: u64, rows: u64, from: u64, to: u64, window: Option<u64>, parts: Parts, scale: T) {
     let columns = to - from
-    for r in 0..part.len() / columns {
+    let reach = window ?? FAR
+    for r in 0..xs.len() / columns {
         let word = at + (first + r) % rows
-        let (near, far) = match window {
-            .Some(reach) => (word - std.num.min(word, reach), std.num.min(word + reach + 1, to))
-            .None => (0u64, to)
+        let back = word - std.num.min(word, reach)
+        let row = Seen { from, begin: from, end: from }
+        let (a, b) = (r * columns, (r + 1) * columns)
+        if parts.around(word) is .Some((begin, end)) {
+            let place = parts.start + word - begin
+            let near = place - std.num.min(place, reach)
+            row.show(mut xs[a..b], near, parts.start)
+            let (near, far) = (std.num.max(begin, back), std.num.min(end, word + reach + 1))
+            row.show(mut xs[a..b], near, far)
+        } else {
+            let far = std.num.min(parts.start, word + reach + 1)
+            row.show(mut xs[a..b], back, far)
+            // How many words into each part it can see.
+            let into = word + reach + 1 - std.num.min(word + reach + 1, parts.start)
+            let begin = parts.start
+            for end in parts.ends {
+                let far = std.num.min(end, begin + into)
+                row.show(mut xs[a..b], begin, far)
+                begin = end
+            }
         }
-        let (left, right) = (std.num.max(near, from) - from, far - from)
-        weigh(mut part[r * columns..(r + 1) * columns], left, right, scale)
+        let (near, far) = (a + row.begin - from, a + row.end - from)
+        fill(mut xs[far..b], 0.0)
+        bloodtorch.softmax_row(mut xs[near..far], scale)
     }
 }
 
-/// Turns one word's scores into weights that add up to 1. Only the words from `near` up to `far` get any.
-priv fn weigh<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut row: [T], near: u64, far: u64, scale: T) {
-    for i in 0..near { row[i] = bloodtorch.Num.zero<T>() }
-    for i in far..row.len() { row[i] = bloodtorch.Num.zero<T>() }
-    bloodtorch.softmax_row(mut row[near..far], scale)
+/// Further than any text is long, and small enough to add to.
+const FAR: u64 = 1_000_000_000_000
+
+/// Which words a row of scores can see so far: the first of them, and where the last ends. The row starts at word `from`.
+priv struct Seen { from: u64, begin: u64, end: u64 }
+
+/// Lets the row see the words from `near` up to `far`, which come after the ones it already sees. Words
+/// before the first get no weight. Those in between score minus infinity, which softmax gives none either.
+priv fn Seen.show<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut s: Seen, mut row: [T], near: u64, far: u64) {
+    if far <= near { return }
+    let (a, b) = (s.end - s.from, near - s.from)
+    if s.begin == s.end {
+        fill(mut row[a..b], 0.0)
+        s.begin = near
+    } else {
+        fill(mut row[a..b], -std.f64.from_bits(std.f64.INF))
+    }
+    s.end = far
+}
+
+priv fn fill<T: bloodtorch.Element + bloodtorch.Num>(mut xs: [T], x: f64) {
+    let to = bloodtorch.Num.from_f64<T>(x)
+    for i in 0..xs.len() { xs[i] = bloodtorch.Element.to_copy(to) }
 }
 
 priv fn copy_run<T: bloodtorch.Element>(mut to: [T], from: [T]) -> () from {} requires to.len() == from.len() {
@@ -211,14 +291,14 @@ pub fn Rotary.turn<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, word: u
     }
 }
 
-/// Turns the first `turned` numbers of each row in place, where the rows are words from the start of the text.
-pub fn Rotary.turn_rows<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, mut xs: bloodtorch.Tensor<T>, turned: u64) needs { std.tasks.Tasks } requires xs.rank() == 2 && turned <= xs.shape()[1] {
+/// Turns the first `turned` numbers of each row in place. `places` says where in the text each row's word is.
+pub fn Rotary.turn_rows<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, mut xs: bloodtorch.Tensor<T>, turned: u64, places: [u64]) needs { std.tasks.Tasks } requires xs.rank() == 2 && places.len() == xs.shape()[0] && turned <= xs.shape()[1] {
     let width = xs.shape()[1]
     let all = xs.as_mut_slice()
     if all.len() == 0 { return }
     let size = bloodtorch.threads.share(all.len(), width, COPIES)
     std.tasks.par_for_chunks_mut(mut all, size) { i, mut part =>
-        for row in 0..part.len() / width { r.turn(i * size / width + row, mut part[row * width..row * width + turned]) }
+        for row in 0..part.len() / width { r.turn(places[i * size / width + row], mut part[row * width..row * width + turned]) }
     }
 }
 

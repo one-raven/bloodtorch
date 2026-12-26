@@ -32,3 +32,37 @@ test "rotary turns each pair of numbers, and later pairs more slowly" {
     // Two radians for the first pair and two tenths for the second, in both heads.
     assert near(xs, [-0.4161468, 0.9800666, 0.9092974, 0.1986693, -0.9092974, -0.1986693, -0.4161468, 0.9800666])
 }
+
+test "attend_parts gives each part the answer it gets alone, and lets the start see them all" {
+    let rng = std.rand.seeded(4)
+    // Long enough for several blocks of words, with a block that holds the end of the start and two parts.
+    let (start, ends, words) = (150u64, [160u64, 163, 300], 300u64)
+    let (q, k, v) = (bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]), bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]), bloodtorch.Tensor.randn<f32>(mut rng, [2, 300, 4]))
+    provide { blas.Ref, std.tasks.PoolTasks } {
+        for window in [Option<u64>.None, Option.Some(5u64)] {
+            let parts = bloodtorch.nn.Parts { start, ends: ends.to_vec() }
+            let places = parts.places()
+            let all = bloodtorch.nn.attend_parts(q.view(), k.view(), v.view(), window, parts)?
+            assert all.shape() == [words, 8]
+            for word in [0u64, 100, 127, 128, 144, 145, 149, 150, 151, 159, 160, 162, 163, 170, 255, 256, 299] {
+                let part = parts_of(ends, start, word)
+                // The words it should see, one by one.
+                let seen: Vec<u64> = []
+                for other in 0..words {
+                    let theirs = parts_of(ends, start, other)
+                    let apart = if places[word] > places[other] { places[word] - places[other] } else { places[other] - places[word] }
+                    if (part == 0 || theirs == 0 || part == theirs) && apart <= (window ?? 1000) { seen.push(other) }
+                }
+                let alone = bloodtorch.nn.attend(q.view().slice(1, word, word + 1, 1)?, k.view().index_select(1, seen)?.view(), v.view().index_select(1, seen)?.view(), .None)?
+                assert near(all.as_slice()[word * 8..(word + 1) * 8], alone.as_slice())
+            }
+        }
+    }
+}
+
+/// 0 for the start, or the part's number from 1.
+priv fn parts_of(ends: [u64], start: u64, word: u64) -> u64 {
+    if word < start { return 0 }
+    for i in 0..ends.len() { if word < ends[i] { return i + 1 } }
+    0
+}
