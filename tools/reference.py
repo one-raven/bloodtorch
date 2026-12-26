@@ -308,6 +308,32 @@ for name, window, mask in [("attend", ".None", None), ("attend with a window", "
     want = torch.nn.functional.scaled_dot_product_attention(q, k, v, mask).transpose(0, 1).reshape(6, 8)
     case(name, f"bloodtorch.nn.attend(q.view(), k.view(), v.view(), {window})?", want, q=q, k=k, v=v)
 
+grad("gelu", "t.gelu(x)", lambda x: torch.nn.functional.gelu(x), x=rand(2, 5, lo=-6, hi=6))
+grad("index_select", "t.index_select(x, [2, 0, 2])?", lambda x: x[[2, 0, 2]], x=rand(4, 3))
+grad("layer_norm", "t.layer_norm(x, weight, bias, 0.01)?", lambda x, weight, bias: torch.nn.functional.layer_norm(x, (5,), weight, bias, eps=0.01), x=rand(3, 5), weight=rand(5), bias=rand(5))
+
+
+def attend_texts(q, k, v, heads=2, lengths=(3, 1, 2)):
+    out = []
+    for q, k, v in zip(*(x.split(lengths) for x in (q, k, v))):
+        q, k, v = (x.reshape(len(x), heads, -1).transpose(0, 1) for x in (q, k, v))
+        out.append(torch.nn.functional.scaled_dot_product_attention(q, k, v).transpose(0, 1).reshape(q.shape[1], -1))
+    return torch.cat(out)
+
+
+q, k, v = rand(6, 4), rand(6, 4), rand(6, 4)
+grad("attention over three texts", "t.attend(q, k, v, 2, [3, 1, 2])?", attend_texts, q=q, k=k, v=v)
+tests.append(f'''test "attention over three texts matches PyTorch" {{
+    let t = bloodtorch.Tape.new<f32>()
+    let q = t.leaf(bloodtorch.Tensor.from_vec<f32>({vec(q)}, [6, 4])?)
+    let k = t.leaf(bloodtorch.Tensor.from_vec<f32>({vec(k)}, [6, 4])?)
+    let v = t.leaf(bloodtorch.Tensor.from_vec<f32>({vec(v)}, [6, 4])?)
+    provide {{ blas.Ref, std.tasks.PoolTasks }} {{
+        let out = t.attend(q, k, v, 2, [3, 1, 2])?
+        assert close(t.value(out), [6, 4], {vec(attend_texts(q, k, v))})
+    }}
+}}''')
+
 HEAD = f'''// Written by tools/reference.py from PyTorch {torch.__version__}. Edit that file, not this one.
 namespace bloodtorch.reference_tests
 

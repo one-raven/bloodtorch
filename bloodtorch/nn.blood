@@ -72,6 +72,15 @@ pub fn LayerNorm.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
     x.layer_norm(l.epsilon, params.value(l.weight).as_slice(), params.value(l.bias).as_slice())?
 }
 
+/// Runs the layer on a tape made by `Params.to_tape`.
+pub fn LayerNorm.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
+    l: LayerNorm,
+    mut t: bloodtorch.Tape<T>,
+    x: bloodtorch.Var,
+) -> bloodtorch.Var needs { std.tasks.Tasks } fails { bloodtorch.Error } {
+    t.layer_norm(x, l.weight.var(), l.bias.var(), l.epsilon)?
+}
+
 /// Lets each word of a text gather information from the others.
 ///
 /// Each word makes a query, a key and a value. A word's result is the average of every word's
@@ -97,6 +106,21 @@ pub fn Attention.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
     let split: [i64] = [words, a.heads.to_i64(), -1]
     let (qs, ks, vs) = (q.view().reshape(split)?.transpose(0, 1)?, k.view().reshape(split)?.transpose(0, 1)?, v.view().reshape(split)?.transpose(0, 1)?)
     a.out.infer(params, attend(qs, ks, vs, .None)?.view())?
+}
+
+/// Runs the layer on a tape made by `Params.to_tape`. `x` holds one or more texts, end to end, with
+/// `lengths` words each.
+pub fn Attention.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+    a: Attention,
+    mut t: bloodtorch.Tape<T>,
+    x: bloodtorch.Var,
+    lengths: [u64],
+) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let q = a.query.forward(mut t, x)?
+    let k = a.key.forward(mut t, x)?
+    let v = a.value.forward(mut t, x)?
+    let mixed = t.attend(q, k, v, a.heads, lengths)?
+    a.out.forward(mut t, mixed)?
 }
 
 /// How many words `attend` works out at a time.
@@ -324,12 +348,18 @@ pub fn EmbeddingBag.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.
     params: bloodtorch.Params<T>,
     move bags: Vec<Vec<u64>>,
 ) -> bloodtorch.Var fails { bloodtorch.Error } {
+    let rows = distinct(mut bags)
+    let used = t.pick_rows(params, e.table, move rows)?
+    t.embedding_bag(used, move bags)?
+}
+
+/// The different ids in `bags`, in the order they first come up. Each id in `bags` becomes its place in that list.
+priv fn distinct(mut bags: Vec<Vec<u64>>) -> Vec<u64> {
     let rows: Vec<u64> = []
     let places: Map<u64, u64> = Map.new()
     for b in 0..bags.len() {
         for i in 0..bags[b].len() {
             let row = bags[b][i]
-            // From here on, a bag names a place in `rows`.
             if places.get_cloned(row) is .Some(place) {
                 bags[b][i] = place
             } else {
@@ -339,8 +369,24 @@ pub fn EmbeddingBag.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.
             }
         }
     }
+    rows
+}
+
+/// Turns each id into its own vector, which training learns. `table` has to be a table: see `Params.make_table`.
+@derive(Copy)
+pub struct Embedding { pub table: bloodtorch.Param }
+
+/// Runs the layer on a tape made by `Params.to_tape`. Gives one row per id. A tape can only run it once.
+pub fn Embedding.forward<T: bloodtorch.Element>(
+    e: Embedding,
+    mut t: bloodtorch.Tape<T>,
+    params: bloodtorch.Params<T>,
+    ids: [u64],
+) -> bloodtorch.Var fails { bloodtorch.Error } {
+    let bags: Vec<Vec<u64>> = [ids.to_vec()]
+    let rows = distinct(mut bags)
     let used = t.pick_rows(params, e.table, move rows)?
-    t.embedding_bag(used, move bags)?
+    t.index_select(used, bags[0].clone())?
 }
 
 /// Uniform between `-bound` and `bound`.

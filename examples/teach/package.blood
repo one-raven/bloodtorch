@@ -1,0 +1,12 @@
+/// Teaches a pre-trained DistilBERT to sort text into labels of your own, with `bloodtorch`.
+Package {
+    name: "teach"
+    entry: "teach.main"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "distilbert" }
+        Dep { name: "blas", source: .Blood }
+        Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
+        Dep { name: "csv", source: .Blood }
+    ]
+}

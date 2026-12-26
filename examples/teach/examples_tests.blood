@@ -1,0 +1,22 @@
+namespace teach.examples_tests
+
+test "a file's texts, labels and answers line up" {
+    let e = teach.Examples.parse("f", std.bytes.of_str("text,label\n\"Hi, you\", b \nTwo,a\nThree,b\n"))?
+    assert e.texts == ["Hi, you", "Two", "Three"]
+    assert e.names() == ["a", "b"]
+    assert e.answers(e.names())? == [1, 0, 1]
+}
+
+test "a bad row or an unknown label is an error that names its row" {
+    let missing = try { let _ = teach.Examples.parse("f", std.bytes.of_str("text,label\nok,a\nno label\n"))?; teach.DataError.TooFew { path: "" } } catch { e => e }
+    assert missing == teach.DataError.BadRow { path: "f", row: 3 }
+    let e = teach.Examples.parse("f", std.bytes.of_str("text,label\nok,a\nalso,c\n"))?
+    let unknown = try { let _ = e.answers(["a", "b"])?; teach.DataError.TooFew { path: "" } } catch { e => e }
+    assert unknown == teach.DataError.NewLabel { row: 3, label: "c" }
+}
+
+test "few examples get more passes, and many get three" {
+    assert teach.default_passes(1) == 200
+    assert teach.default_passes(3) == 67
+    assert teach.default_passes(282) == 3
+}

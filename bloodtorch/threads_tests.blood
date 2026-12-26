@@ -139,3 +139,60 @@ test "add_here adds the right row to each part" {
         }
     }
 }
+
+test "Adam steps a big parameter as it would its pieces" {
+    provide { blas.Ref, std.tasks.PoolTasks } {
+        let (piece, pieces) = (24_000u64, 6u64)
+        let start = spread([piece * pieces])?
+        let (big, small) = (bloodtorch.Params.new<f32>(), bloodtorch.Params.new<f32>())
+        let whole = big.add("whole", start.view().to_tensor())
+        let parts = [small.add("part $i", start.view().slice(0, i * piece, (i + 1) * piece, 1)?.to_tensor()) for i in 0..pieces]
+        let options = bloodtorch.optim.Adam.Options { rate: 0.1 }
+        let (a, b) = (bloodtorch.optim.Adam.new(big, options), bloodtorch.optim.Adam.new(small, options))
+        for _ in 0..3 {
+            let t = big.to_tape()
+            let square = t.mul(whole.var(), whole.var())?
+            let loss = t.sum(square, [])?
+            a.step(mut big, t.backward(loss)?)
+            let t = small.to_tape()
+            let total = t.constant(bloodtorch.Tensor.zeros<f32>([1]))
+            for p in parts {
+                let square = t.mul(p.var(), p.var())?
+                let sum = t.sum(square, [])?
+                total = t.add(total, sum)?
+            }
+            b.step(mut small, t.backward(total)?)
+        }
+        for i in 0..start.len() {
+            let (got, want) = (big.value(whole).as_slice()[i], small.value(parts[i / piece]).as_slice()[i % piece])
+            assert (got - want).abs() <= 0.000001
+            assert got != start.as_slice()[i] || got == 0.0
+        }
+    }
+}
+
+test "the gradient of layer_norm treats each row as if it were alone" {
+    provide { blas.Ref, std.tasks.PoolTasks } {
+        let (rows, cols) = (301u64, 1000u64)
+        let (x, pull) = (spread([rows, cols])?, spread([cols, rows])?.reshape([301, 1000])?)
+        let (weight, bias) = (spread([cols])?, spread([cols])?)
+        let all = norm_grad(x, pull, weight, bias)?
+        for r in [0u64, 75, 76, 150, 151, 226, 227, 300] {
+            let alone = norm_grad(x.view().slice(0, r, r + 1, 1)?.to_tensor(), pull.view().slice(0, r, r + 1, 1)?.to_tensor(), weight, bias)?
+            for c in 0..cols { assert (all.as_slice()[r * cols + c] - alone.as_slice()[c]).abs() <= 0.00001 }
+        }
+    }
+}
+
+/// The gradient of `sum(layer_norm(x) * pull)` for `x`.
+priv fn norm_grad(x: bloodtorch.Tensor<f32>, pull: bloodtorch.Tensor<f32>, weight: bloodtorch.Tensor<f32>, bias: bloodtorch.Tensor<f32>) -> bloodtorch.Tensor<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let t = bloodtorch.Tape.new<f32>()
+    let from = t.leaf(x.view().to_tensor())
+    let (w, b, p) = (t.leaf(weight.view().to_tensor()), t.leaf(bias.view().to_tensor()), t.constant(pull.view().to_tensor()))
+    let out = t.layer_norm(from, w, b, 0.00001)?
+    let pulled = t.mul(out, p)?
+    let total = t.sum(pulled, [])?
+    let grads = t.backward(total)?
+    let .Some(g) = grads.get_view(from) else { fail .Empty }
+    g.view().to_tensor()
+}

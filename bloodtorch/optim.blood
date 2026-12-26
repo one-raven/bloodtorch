@@ -74,7 +74,7 @@ pub fn Adam.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Param
 
 /// Moves every parameter that has a gradient one step downhill.
 /// In a table, that means only the rows the tape picked, like PyTorch's `SparseAdam`.
-pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut o: Adam<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
+pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut o: Adam<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) needs { std.tasks.Tasks } {
     o.steps += 1
     let n = o.steps.to_f64()
     let scales = Scales {
@@ -90,7 +90,12 @@ pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut 
     for i in 0..params.values.len() {
         let .Some(g) = grads.get_view(params.at(i).var()) else { continue }
         let xs = params.as_mut_slice(params.at(i))
-        adam_run(mut xs, g.as_slice(), mut o.mean[i], mut o.square[i], scales)
+        let size = bloodtorch.threads.share(xs.len(), 1, STEPS)
+        if size >= xs.len() {
+            adam_run(mut xs, g.as_slice(), mut o.mean[i], mut o.square[i], scales)
+        } else {
+            adam_split(mut xs, g.as_slice(), mut o.mean[i], mut o.square[i], scales, size)
+        }
     }
     for p in grads.picks {
         let .Some(g) = grads.get_view(p.values) else { continue }
@@ -102,6 +107,12 @@ pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut 
         }
     }
 }
+
+/// Changes the rate from the next step on.
+pub fn Adam.set_rate<T>(mut o: Adam<T>, rate: f64) { o.options.rate = rate }
+
+/// How many weights one thread steps in about 10 microseconds.
+const STEPS: u64 = 25_000
 
 /// One step's constants.
 @derive(Copy)
@@ -124,6 +135,34 @@ priv fn adam_run<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut 
         xs[k] = x
         mean[k] = m
         square[k] = v
+    }
+}
+
+/// `adam_run` on several threads, `size` weights at a time. A thread can only be handed a piece of one
+/// array to change, so each array gets a turn.
+priv fn adam_split<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>, size: u64) needs { std.tasks.Tasks }
+    requires g.len() == xs.len() && mean.len() == xs.len() && square.len() == xs.len()
+{
+    std.tasks.par_for_chunks_mut(mut mean, size) { i, mut to => blend(mut to, g[i * size..i * size + to.len()], s.keep1, s.take1) }
+    std.tasks.par_for_chunks_mut(mut square, size) { i, mut to => blend_squares(mut to, g[i * size..i * size + to.len()], s.keep2, s.take2) }
+    std.tasks.par_for_chunks_mut(mut xs, size) { i, mut to =>
+        let (a, b) = (i * size, i * size + to.len())
+        adam_move(mut to, mean[a..b], square[a..b], s)
+    }
+}
+
+priv fn blend<T: bloodtorch.Element + bloodtorch.Num>(mut to: [T], g: [T], keep: T, take: T) -> () from {} requires g.len() == to.len() {
+    for k in 0..to.len() { to[k] = plus_scaled(bloodtorch.Num.mul(to[k], keep), g[k], take) }
+}
+
+priv fn blend_squares<T: bloodtorch.Element + bloodtorch.Num>(mut to: [T], g: [T], keep: T, take: T) -> () from {} requires g.len() == to.len() {
+    for k in 0..to.len() { to[k] = plus_scaled(bloodtorch.Num.mul(to[k], keep), bloodtorch.Num.mul(g[k], g[k]), take) }
+}
+
+priv fn adam_move<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], mean: [T], square: [T], s: Scales<T>) requires mean.len() == xs.len() && square.len() == xs.len() {
+    for k in 0..xs.len() {
+        let spread = bloodtorch.Num.add(bloodtorch.Num.mul(bloodtorch.Float.sqrt(square[k]), s.unbias), s.epsilon)
+        xs[k] = plus_scaled(xs[k], bloodtorch.Float.div(mean[k], spread), s.rate)
     }
 }
 

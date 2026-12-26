@@ -287,6 +287,42 @@ pub fn View.layer_norm<T: Element + Num + Float>(v: View<T>, epsilon: f64, weigh
 
 priv fn times_row<T: Element + Num>(mut to: [T], by: [T]) -> () from {} requires to.len() == by.len() { for i in 0..to.len() { to[i] = Num.mul(to[i], by[i]) } }
 
+/// The gradients of `layer_norm` for its input, weight and bias, given `g`, the gradient of its result.
+priv fn layer_norm_back<T: Element + Num + Float>(x: Tensor<T>, epsilon: f64, weight: Tensor<T>, g: Tensor<T>) -> (Tensor<T>, Tensor<T>, Tensor<T>) needs { std.tasks.Tasks } fails { Error } {
+    let len = weight.len()
+    let normal = x.view().normalize(epsilon)?
+    let pull = g.mul(normal)?
+    let (by_weight, by_bias) = (pull.sum_to([len])?, g.sum_to([len])?)
+    let weighted = pull.mul(weight)?
+    let out = g.mul(weight)?
+    let small = Num.from_f64<T>(epsilon)
+    let ys = out.as_mut_slice()
+    let size = threads.share(ys.len(), len, COSTLY)
+    std.tasks.par_for_chunks_mut(mut ys, size) { i, mut to =>
+        let spare = Vec.filled(len, Element.blank<T>())
+        for r in 0..to.len() / len {
+            let (a, b) = (i * size + r * len, i * size + (r + 1) * len)
+            unnormalize_row(mut to[r * len..(r + 1) * len], x.as_slice()[a..b], normal.as_slice()[a..b], weighted.as_slice()[a..b], mut spare, small)
+        }
+    }
+    (out, by_weight, by_bias)
+}
+
+/// Turns the gradient of a normalized run into the gradient of `xs`, the run it came from. `weighted` is
+/// that gradient times `normal`, and `spare` is somewhere to work.
+priv fn unnormalize_row<T: Element + Num + Float>(mut g: [T], xs: [T], normal: [T], weighted: [T], mut spare: [T], epsilon: T)
+    requires xs.len() == g.len() && normal.len() == g.len() && spare.len() == g.len()
+{
+    let share = Num.from_f64<T>(1.0 / g.len().to_f64())
+    let mean = Num.mul(Num.sum(xs), share)
+    for i in 0..spare.len() { spare[i] = Num.sub(xs[i], mean) }
+    let scale = Float.div(Num.one<T>(), Float.sqrt(Num.add(Num.mul(Num.sum_squares(spare), share), epsilon)))
+    // Moving one element also moves the run's mean and its spread.
+    let by_mean = Num.mul(Num.sum(g), share)
+    let by_spread = Num.mul(Num.sum(weighted), share)
+    for i in 0..g.len() { g[i] = Num.mul(Num.sub(Num.sub(g[i], by_mean), Num.mul(normal[i], by_spread)), scale) }
+}
+
 /// `softmax(dim).ln()`, without losing small probabilities.
 pub fn View.log_softmax<T: Element + Num + Float>(v: View<T>, dim: i64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     v.rows(dim, .LogSoftmax)?

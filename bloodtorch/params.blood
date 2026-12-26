@@ -30,6 +30,22 @@ pub fn Params.add_table<T: Element>(mut p: Params<T>, name: str, move value: Ten
     param
 }
 
+/// Makes a matrix that's already here a table, as if `add_table` had added it.
+pub fn Params.make_table<T>(mut p: Params<T>, of: Param) requires p.value(of).rank() == 2 { p.tables[of.id] = true }
+
+/// Drops every parameter whose name starts with `prefix`. Any `Param` from before no longer counts.
+pub fn Params.drop<T>(mut p: Params<T>, prefix: str) {
+    let i = p.names.len()
+    while i > 0 {
+        i -= 1
+        if p.names[i].starts_with(prefix) {
+            let _ = p.names.try_remove(i)
+            let _ = p.values.try_remove(i)
+            let _ = p.tables.try_remove(i)
+        }
+    }
+}
+
 pub fn Params.len<T>(p: Params<T>) -> u64 { p.values.len() }
 
 /// How many numbers the model trains.

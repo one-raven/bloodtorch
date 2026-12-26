@@ -25,8 +25,24 @@ priv struct Block {
     norm: bloodtorch.nn.LayerNorm
 }
 
+/// A model to teach new labels: `params` is a DistilBERT whose own answers don't matter, and the scores for
+/// `labels` answers start out random.
+pub fn Model.untrained(move params: bloodtorch.Params<f32>, mut rng: std.rand.Rng, labels: u64) -> Model fails { bloodtorch.Error } {
+    // What it used to do with its last layer: guess missing words, or an earlier set of labels.
+    for old in ["vocab_", "pre_classifier.", "classifier."] { params.drop(old) }
+    let width = params.value(params.named("distilbert.embeddings.word_embeddings.weight")?).shape()[1]
+    for (name, outputs) in [("pre_classifier", width), ("classifier", labels)] {
+        let weight = bloodtorch.Tensor.randn<f32>(mut rng, [outputs, width]).view().map { x => x * 0.02 }
+        let _ = params.add("$name.weight", move weight)
+        let _ = params.add("$name.bias", bloodtorch.Tensor.zeros<f32>([outputs]))
+    }
+    Model.new(move params)?
+}
+
 /// Finds each layer's weights by the names Hugging Face gives them.
 pub fn Model.new(move params: bloodtorch.Params<f32>) -> Model fails { bloodtorch.Error } {
+    // A text uses few of the 30,522 words, so training only touches those.
+    params.make_table(params.named("distilbert.embeddings.word_embeddings.weight")?)
     let blocks: Vec<Block> = []
     for i in 0..LAYERS { blocks.push(Block.named(params, "distilbert.transformer.layer.$i")?) }
     Model {
@@ -78,3 +94,54 @@ pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { bl
     let hidden = m.hidden.infer(m.params, first)?.relu()
     m.scores.infer(m.params, hidden.view())?
 }
+
+/// Runs the layer on a tape. `x` holds one or more texts, end to end.
+priv fn Block.forward(b: Block, mut t: bloodtorch.Tape<f32>, x: bloodtorch.Var, lengths: [u64]) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let mixed = b.attention.forward(mut t, x, lengths)?
+    let sum = t.add(mixed, x)?
+    let shared = b.attention_norm.forward(mut t, sum)?
+    let wide = b.widen.forward(mut t, shared)?
+    let bent = t.gelu(wide)
+    let narrow = b.narrow.forward(mut t, bent)?
+    let sum = t.add(narrow, shared)?
+    b.norm.forward(mut t, sum)?
+}
+
+/// Runs the model on a tape, for training. Gives a row of scores for each text.
+///
+/// The texts are laid end to end instead of padded to one length, so short ones cost no more than they should.
+pub fn Model.forward(m: Model, mut t: bloodtorch.Tape<f32>, texts: [Vec<u64>]) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let (tokens, places, starts, lengths): (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>) = ([], [], [], [])
+    for text in texts {
+        starts.push(tokens.len())
+        lengths.push(text.len())
+        for i in 0..text.len() {
+            tokens.push(text[i])
+            places.push(i)
+        }
+    }
+    let words = bloodtorch.nn.Embedding { table: m.words }.forward(mut t, m.params, tokens)?
+    let positions = t.index_select(m.positions.var(), move places)?
+    let sum = t.add(words, positions)?
+    let x = m.norm.forward(mut t, sum)?
+    for b in m.blocks { x = b.forward(mut t, x, lengths)? }
+    let first = t.index_select(x, move starts)?
+    let hidden = m.hidden.forward(mut t, first)?
+    let bent = t.relu(hidden)
+    m.scores.forward(mut t, bent)?
+}
+
+/// Adam for this model's weights.
+pub fn Model.adam(m: Model, options: bloodtorch.optim.Adam.Options) -> bloodtorch.optim.Adam<f32> { bloodtorch.optim.Adam.new(m.params, options) }
+
+/// Learns from one batch: `labels` holds the right answer for each text. Returns the loss from before the step.
+pub fn Model.learn(mut m: Model, mut adam: bloodtorch.optim.Adam<f32>, texts: [Vec<u64>], labels: [i64]) -> f64 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let t = m.params.to_tape()
+    let scores = m.forward(mut t, texts)?
+    let loss = t.cross_entropy(scores, labels)?
+    adam.step(mut m.params, t.backward(loss)?)
+    t.value(loss).item()?.to_f64()
+}
+
+/// The weights as a safetensors file, by the names Hugging Face gives them.
+pub fn Model.encode(m: Model) -> std.bytes.Bytes { bloodtorch.safetensors.encode(m.params) }

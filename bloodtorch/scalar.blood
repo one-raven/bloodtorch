@@ -258,6 +258,8 @@ pub trait Float {
     fn erf(x: Self) -> Self from {}
     /// `x` times the chance that a normally distributed number is below `x`.
     fn gelu(x: Self) -> Self from {}
+    /// How fast `gelu` rises at `x`.
+    fn gelu_slope(x: Self) -> Self from {}
     fn floor(x: Self) -> Self from {}
     fn ceil(x: Self) -> Self from {}
     fn trunc(x: Self) -> Self from {}
@@ -311,6 +313,7 @@ impl Float for f32 {
     @inline fn tanh(x: f32) -> f32 { std.f32.tanh(x) }
     @inline fn erf(x: f32) -> f32 { std.f32.erf(x) }
     @inline fn gelu(x: f32) -> f32 { gelu_f32(x) }
+    @inline fn gelu_slope(x: f32) -> f32 { below_f32(x) + x * 0.398_942_28 * exp_f32(x * x * -0.5) }
     @inline fn floor(x: f32) -> f32 { std.f32.floor(x) }
     @inline fn ceil(x: f32) -> f32 { std.f32.ceil(x) }
     @inline fn trunc(x: f32) -> f32 { std.f32.trunc(x) }
@@ -366,6 +369,7 @@ impl Float for f64 {
     @inline fn tanh(x: f64) -> f64 { std.f64.tanh(x) }
     @inline fn erf(x: f64) -> f64 { std.f64.erf(x) }
     @inline fn gelu(x: f64) -> f64 { x * 0.5 * (1.0 + std.f64.erf(x * 0.707_106_781_186_547_5)) }
+    @inline fn gelu_slope(x: f64) -> f64 { 0.5 * (1.0 + std.f64.erf(x * 0.707_106_781_186_547_5)) + x * 0.398_942_280_401_432_7 * std.f64.exp(x * x * -0.5) }
     @inline fn floor(x: f64) -> f64 { std.f64.floor(x) }
     @inline fn ceil(x: f64) -> f64 { std.f64.ceil(x) }
     @inline fn trunc(x: f64) -> f64 { std.f64.trunc(x) }
@@ -476,10 +480,14 @@ priv fn exp_below_f32(mut xs: [f32], top: f32, scale: f32) -> f32 {
     total
 }
 
-/// GELU without branches or division, so SIMD can run it quickly. The chance of a number further out
-/// than `x` is a polynomial fitted to make the answer's largest error small: 0.0000005, about the same as PyTorch's.
+/// GELU without branches or division, so SIMD can run it quickly.
 @inline
-pub fn gelu_f32(x: f32) -> f32 {
+pub fn gelu_f32(x: f32) -> f32 { x * below_f32(x) }
+
+/// The chance that a normally distributed number is below `x`. The chance of one further out is a
+/// polynomial, fitted to make GELU's largest error small: 0.0000005, about the same as PyTorch's.
+@inline
+priv fn below_f32(x: f32) -> f32 {
     let z = std.f32.abs(x)
     // -1 to 1 over the range the polynomial covers.
     let t = z * 0.363_636_37 - 1.0
@@ -489,5 +497,5 @@ pub fn gelu_f32(x: f32) -> f32 {
     let d = std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, std.f32.fma(t, c, -0.206_836_492), 0.094_557_941), -0.025_007_480_8), 0.002_979_769_84)
     let beyond = if z < 5.5 { d } else { 0.0 }
     // Keeps NaN, which fails every comparison.
-    x * (if x < 0.0 { beyond } else { 1.0 - beyond })
+    if x < 0.0 { beyond } else { 1.0 - beyond }
 }

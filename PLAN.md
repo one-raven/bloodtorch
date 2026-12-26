@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch on the CPU.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -37,14 +37,15 @@ Done:
 - 112 differently named public functions, of about 150 planned
 - Reverse-mode autograd: `Tape`
 - `nn.Linear`, `nn.EmbeddingBag`, cross-entropy and MSE losses, SGD with momentum, Adam
-- `nn.Attention`, `nn.LayerNorm`, `nn.Rotary`, attention over a window, and `gelu`, for running models but not yet for training them
+- `nn.Attention`, `nn.LayerNorm`, `nn.Embedding` and `gelu`, for running and training models
+- `nn.Rotary` and attention over a window, for running models but not yet for training them
 - Weights in the safetensors format, and reading BF16 ones. PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
 
 Not done:
 
 - The other operators: convolution, pooling, sorting, integer division, einsum and more
-- Other layers: one vector per word (`Embedding`), dropout, convolution
-- Threads for the operators that need them less: `index_select`, `EmbeddingBag`, optimizers and most reductions
+- Other layers: dropout, convolution
+- Threads for the operators that need them less: `index_select`, `EmbeddingBag`, SGD and most reductions
 
 ### Speed
 
@@ -61,7 +62,7 @@ Not included: GPU backends, `torch.compile`, distributed, quantization, ONNX, Py
 ## Commands
 
 ```sh
-blood test                 # 224 tests, 168 of them generated from PyTorch's answers
+blood test                 # 236 tests, 173 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
@@ -74,6 +75,11 @@ tools/fetch_sentiment.sh
 blood build sentiment.main -o ./sentiment-classifier
 ./sentiment-classifier classify "A warm, funny and surprisingly moving film"
 uv run --no-project --with torch --with transformers python tools/verify_sentiment.py
+tools/fetch_teach.sh
+blood build teach.main -o ./teach-model
+./teach-model train data/teach/banking-train.csv data/teach/banking   # about 2.5 minutes
+./teach-model check data/teach/banking-test.csv data/teach/banking
+uv run --no-project --with torch --with transformers==5.17.0 --with safetensors --with numpy python tools/verify_teach.py   # about a minute
 tools/fetch_decide.sh
 blood build decide.main -o ./decide-model
 ./decide-model pick "My card was charged twice" billing shipping "a bug in the app"

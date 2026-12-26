@@ -66,3 +66,29 @@ priv fn parts_of(ends: [u64], start: u64, word: u64) -> u64 {
     for i in 0..ends.len() { if word < ends[i] { return i + 1 } }
     0
 }
+
+test "Embedding gives each id its row, and only the rows used learn" {
+    let params = bloodtorch.Params.new<f32>()
+    let table = params.add("words", bloodtorch.Tensor.from_vec([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [3, 2])?)
+    params.make_table(table)
+    let sgd = bloodtorch.optim.Sgd.new(params, bloodtorch.optim.Sgd.Options { rate: 0.5 })
+    provide { blas.Ref, std.tasks.PoolTasks } {
+        let t = params.to_tape()
+        let out = bloodtorch.nn.Embedding { table }.forward(mut t, params, [2, 0, 2])?
+        assert t.value(out).shape() == [3, 2]
+        assert near(t.value(out).as_slice(), [5.0, 6.0, 1.0, 2.0, 5.0, 6.0])
+        let total = t.sum(out, [])?
+        sgd.step(mut params, t.backward(total)?)
+        // Row 2 came up twice, so it moves twice as far.
+        assert near(params.value(table).as_slice(), [0.5, 1.5, 3.0, 4.0, 4.0, 5.0])
+    }
+}
+
+test "drop removes the parameters whose names start with a prefix, and keeps the rest in order" {
+    let params = bloodtorch.Params.new<f32>()
+    for name in ["old.a", "one", "old.b", "bold.c"] { let _ = params.add(name, bloodtorch.Tensor.full<f32>([1], name.len().to_f32())) }
+    params.drop("old.")
+    assert params.len() == 2
+    assert params.value(params.named("one")?).as_slice() == [3.0]
+    assert params.value(params.named("bold.c")?).as_slice() == [6.0]
+}

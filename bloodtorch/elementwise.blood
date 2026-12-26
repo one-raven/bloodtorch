@@ -136,6 +136,7 @@ priv enum Smooth<T> {
     Trunc
     Round
     Gelu
+    GeluSlope
     Recip
     Rsqrt
     Sigmoid
@@ -206,6 +207,7 @@ impl<T: Element + Num + Float> Single<T> for Smooth<T> {
             .Trunc => each(xs, mut to) { x => Float.trunc(x) }
             .Round => each(xs, mut to) { x => Float.round(x) }
             .Gelu => each(xs, mut to) { x => Float.gelu(x) }
+            .GeluSlope => each(xs, mut to) { x => Float.gelu_slope(x) }
             .Recip => each(xs, mut to) { x => Float.div(Num.one<T>(), x) }
             .Rsqrt => each(xs, mut to) { x => Float.div(Num.one<T>(), Float.sqrt(x)) }
             .Sigmoid => each(xs, mut to) { x => Float.div(Num.one<T>(), Num.add(Num.one<T>(), Float.exp(Num.neg(x)))) }
@@ -379,6 +381,9 @@ pub fn View.sigmoid<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { s
 
 /// `x` times the chance that a normally distributed number is below `x`: a smooth `relu`.
 pub fn View.gelu<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Gelu, COSTLY) }
+
+/// How fast `gelu` rises at each element, for working out gradients.
+pub fn View.gelu_slope<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.GeluSlope, COSTLY) }
 
 pub fn View.is_nan<T: Element + Num>(v: View<T>) -> Tensor<bool> { v.map { x => Num.is_nan(x) } }
 

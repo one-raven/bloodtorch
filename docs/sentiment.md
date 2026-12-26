@@ -15,7 +15,7 @@ blood build sentiment.main -o ./sentiment-classifier
 3. **Run six blocks.** In each one, **attention** lets every token gather information from the others, so "bad" can notice the "not" before it. Then a small network works on each token separately.
 4. **Score.** The first token is a marker that isn't part of the text. By the end it has gathered what the whole text says, and two more layers turn it into a negative and a positive score.
 
-The library parts are `nn.Attention`, `nn.LayerNorm`, `gelu` and `safetensors.decode`. They only run a model: they don't record gradients, so this model can't be trained further here yet.
+The library parts are `nn.Attention`, `nn.LayerNorm`, `gelu` and `safetensors.decode`. This example only runs the model. [Teaching DistilBERT your own labels](teach.md) trains it.
 
 ## Does it match PyTorch?
 

@@ -17,6 +17,8 @@ In milliseconds, on an M4 Max, against PyTorch 2.16.0. Lower is better, and PyTo
 | PyTorch, 12 | 1,571 | 1,327 | 370 | 1,412 |
 | Time saved, against PyTorch's best | 11% | 6% | 25% | 61% |
 
+These are for running language models, and for training the other two. [Teaching DistilBERT](teach.md#speed) has its own timings.
+
 GLiDE took 1,960 ms before this work, and DistilBERT 1,135. MNIST and news took about as long as they do now: most of their arrays are too small to be worth splitting.
 
 Both sides hand matrix products to Apple's Accelerate library, which uses about two cores whatever these settings say. The thread counts leave that out for both.

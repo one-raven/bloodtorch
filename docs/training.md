@@ -40,6 +40,8 @@ The tape then holds only the rows the batch used, and the optimizer updates only
 - Rows learn slightly less per pass than with ordinary Adam, because Adam's momentum doesn't carry on moving a row between the batches that use it.
 - A tape can pick from each table only once. A second pick stops the program.
 
+`nn.Embedding` works the same way, but gives each word its own row instead of averaging them. [Teaching DistilBERT](teach.md) uses it.
+
 ## Checking against PyTorch
 
 `tools/reference.py` runs each operation in real PyTorch and writes `bloodtorch/reference_tests.blood` with PyTorch's answers. To cover a new operation, add a case at the end of the script and run it again.

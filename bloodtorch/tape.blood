@@ -49,6 +49,11 @@ priv enum Op<T> {
     LogSoftmax { x: Var, dim: i64 }
     Gather { x: Var, dim: i64, index: Tensor<i64> }
     EmbeddingBag { table: Var, bags: Vec<Vec<u64>> }
+    IndexSelect { x: Var, rows: Vec<u64> }
+    Gelu { x: Var }
+    LayerNorm { x: Var, weight: Var, bias: Var, epsilon: f64 }
+    /// `weights` holds how much each word drew from each other one, for each text.
+    Attend { q: Var, k: Var, v: Var, heads: u64, weights: Vec<Tensor<T>> }
 }
 
 /// Whether any operand needs a gradient, so the result does too.
@@ -75,6 +80,10 @@ priv fn Tape.tracks<T>(t: Tape<T>, op: Op<T>) -> bool {
         .LogSoftmax { x, .. } => t.nodes[x.id].tracked
         .Gather { x, .. } => t.nodes[x.id].tracked
         .EmbeddingBag { table, .. } => t.nodes[table.id].tracked
+        .IndexSelect { x, .. } => t.nodes[x.id].tracked
+        .Gelu { x } => t.nodes[x.id].tracked
+        .LayerNorm { x, weight, bias, .. } => t.nodes[x.id].tracked || t.nodes[weight.id].tracked || t.nodes[bias.id].tracked
+        .Attend { q, k, v, .. } => t.nodes[q.id].tracked || t.nodes[k.id].tracked || t.nodes[v.id].tracked
     }
 }
 
@@ -217,6 +226,58 @@ pub fn Tape.embedding_bag<T: Element + Num + Float>(mut t: Tape<T>, table: Var, 
     t.push(move out, .EmbeddingBag { table, bags })
 }
 
+/// The given rows of `x`, in order. A row can come up more than once.
+pub fn Tape.index_select<T: Element>(mut t: Tape<T>, x: Var, move rows: Vec<u64>) -> Var fails { Error } {
+    let out = t.value(x).view().index_select(0, rows)?
+    t.push(move out, .IndexSelect { x, rows })
+}
+
+pub fn Tape.gelu<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+    let out = t.value(x).gelu()
+    t.push(move out, .Gelu { x })
+}
+
+/// `View.layer_norm`, with a `weight` and `bias` as long as each run.
+pub fn Tape.layer_norm<T: Element + Num + Float>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, epsilon: f64) -> Var needs { std.tasks.Tasks } fails { Error } {
+    let out = t.value(x).view().layer_norm(epsilon, t.value(weight).as_slice(), t.value(bias).as_slice())?
+    t.push(move out, .LayerNorm { x, weight, bias, epsilon })
+}
+
+/// `nn.attend` for several texts at once, laid end to end. `lengths` says how many words each has, and
+/// words only see their own text. `q`, `k`, `v` and the result have a row for each word.
+pub fn Tape.attend<T: Element + Num + Float + Precision>(mut t: Tape<T>, q: Var, k: Var, v: Var, heads: u64, lengths: [u64]) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+    let shape = t.value(v).shape().to_vec()
+    let scale = Num.from_f64<T>(1.0 / (shape[1] / heads).to_f64().sqrt())
+    let weights: Vec<Tensor<T>> = []
+    let joined: Vec<T> = Vec.with_capacity(t.value(v).len())
+    let from: u64 = 0
+    for n in lengths {
+        let scores = split(t.value(q), from, n, heads)?.matmul(split(t.value(k), from, n, heads)?.transpose(1, 2)?)?
+        let weight = scores.mul_scalar(scale).softmax(-1)?
+        join(mut joined, weight.view().matmul(split(t.value(v), from, n, heads)?)?)
+        weights.push(move weight)
+        from += n
+    }
+    let out = Tensor.from_vec(move joined, shape)?
+    t.push(move out, .Attend { q, k, v, heads, weights })
+}
+
+/// One text's rows of `x`, as `heads x words x numbers`.
+priv fn split<T: Element>(x: Tensor<T>, from: u64, words: u64, heads: u64) -> View<T> fails { Error } {
+    x.view().slice(0, from, from + words, 1)?.reshape([words.to_i64(), heads.to_i64(), -1])?.transpose(0, 1)?
+}
+
+/// Undoes `split`, adding a row for each word to `out`.
+priv fn join<T: Element>(mut out: Vec<T>, x: Tensor<T>) {
+    let (heads, words, size) = (x.shape()[0], x.shape()[1], x.shape()[2])
+    for word in 0..words {
+        for head in 0..heads {
+            let at = (head * words + word) * size
+            Element.append(mut out, x.as_slice()[at..at + size])
+        }
+    }
+}
+
 /// The mean cross-entropy between rows of scores and the class each row should have.
 pub fn Tape.cross_entropy<T: Element + Num + Float>(mut t: Tape<T>, scores: Var, classes: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
     let index = Tensor.from_vec(classes.to_vec(), [classes.len(), 1])?
@@ -301,6 +362,40 @@ priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g
         }
         .Gather { x, dim, index } => grads.accumulate(t, x, scatter_add(t.value(x).shape(), dim, index.view(), g)?)?
         .EmbeddingBag { table, bags } => grads.accumulate(t, table, spread_bags(t.value(table).shape(), bags, g))?
+        .IndexSelect { x, rows } => {
+            let back = Tensor.zeros<T>(t.value(x).shape())
+            let size = if rows.len() == 0 { 0 } else { g.len() / rows.len() }
+            for i in 0..rows.len() { plus(mut back.data[rows[i] * size..(rows[i] + 1) * size], g.as_slice()[i * size..(i + 1) * size]) }
+            grads.accumulate(t, x, move back)?
+        }
+        .Gelu { x } => grads.accumulate(t, x, g.mul(t.value(x).view().gelu_slope())?)?
+        .LayerNorm { x, weight, bias, epsilon } => {
+            let (by_x, by_weight, by_bias) = layer_norm_back(t.value(x), epsilon, t.value(weight), g)?
+            grads.accumulate(t, x, move by_x)?
+            grads.accumulate(t, weight, move by_weight)?
+            grads.accumulate(t, bias, move by_bias)?
+        }
+        .Attend { q, k, v, heads, weights } => {
+            let shape = g.shape()
+            let scale = Num.from_f64<T>(1.0 / (shape[1] / heads).to_f64().sqrt())
+            let (by_q, by_k, by_v): (Vec<T>, Vec<T>, Vec<T>) = (Vec.with_capacity(g.len()), Vec.with_capacity(g.len()), Vec.with_capacity(g.len()))
+            let from: u64 = 0
+            for weight in weights {
+                let n = weight.shape()[1]
+                let down = split(g, from, n, heads)?
+                join(mut by_v, weight.view().transpose(1, 2)?.matmul(down)?)
+                // Raising one score lowers the weight of every other word in its row.
+                let pull = down.matmul(split(t.value(v), from, n, heads)?.transpose(1, 2)?)?.mul(weight)?
+                let level = weight.mul(pull.sum([-1], .Keep)?)?
+                let by_score = pull.sub(level)?.mul_scalar(scale)
+                join(mut by_q, by_score.view().matmul(split(t.value(k), from, n, heads)?)?)
+                join(mut by_k, by_score.view().transpose(1, 2)?.matmul(split(t.value(q), from, n, heads)?)?)
+                from += n
+            }
+            grads.accumulate(t, q, Tensor.from_vec(move by_q, shape)?)?
+            grads.accumulate(t, k, Tensor.from_vec(move by_k, shape)?)?
+            grads.accumulate(t, v, Tensor.from_vec(move by_v, shape)?)?
+        }
     }
 }
 
