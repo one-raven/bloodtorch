@@ -170,4 +170,4 @@ pub fn Model.learn(mut m: Model, mut adam: bloodtorch.optim.Adam<f32>, texts: [V
 }
 
 /// The weights as a safetensors file, by the names Hugging Face gives them.
-pub fn Model.encode(m: Model) -> std.bytes.Bytes { bloodtorch.safetensors.encode(m.params) }
+pub fn Model.encode(m: Model, half: bool) -> std.bytes.Bytes { if half { bloodtorch.safetensors.encode_half(m.params) } else { bloodtorch.safetensors.encode(m.params) } }

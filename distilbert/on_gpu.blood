@@ -86,7 +86,7 @@ pub fn OnGpu.learn(mut m: OnGpu, mut g: metal.Gpu, options: bloodtorch.optim.Ada
 }
 
 /// The weights as a safetensors file, with what it learned.
-pub fn OnGpu.encode(mut m: OnGpu, mut g: metal.Gpu) -> std.bytes.Bytes needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+pub fn OnGpu.encode(mut m: OnGpu, mut g: metal.Gpu, half: bool) -> std.bytes.Bytes needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
     m.weights.read_into(mut g, mut m.model.params)?
-    m.model.encode()
+    m.model.encode(half)
 }

@@ -12,20 +12,26 @@ pub enum Error {
 }
 
 /// Every parameter as one file's bytes.
-pub fn encode(params: bloodtorch.Params<f32>) -> std.bytes.Bytes {
+pub fn encode(params: bloodtorch.Params<f32>) -> std.bytes.Bytes { write(params, false) }
+
+/// `encode` in half the space. BF16 keeps about 2 or 3 digits of each number: enough to run a model, but not to compare one exactly.
+pub fn encode_half(params: bloodtorch.Params<f32>) -> std.bytes.Bytes { write(params, true) }
+
+priv fn write(params: bloodtorch.Params<f32>, half: bool) -> std.bytes.Bytes {
+    let (dtype, width): (str, u64) = if half { ("BF16", 2) } else { ("F32", 4) }
     let header = std.bytes.Bytes.new()
     header.push_byte('{')
     let at: u64 = 0
     for i in 0..params.values.len() {
         if i > 0 { header.push_byte(',') }
         std.json.push_str(mut header, params.names[i])
-        header.push_str(":{\"dtype\":\"F32\",\"shape\":[")
+        header.push_str(":{\"dtype\":\"$dtype\",\"shape\":[")
         let shape = params.values[i].shape()
         for d in 0..shape.len() {
             if d > 0 { header.push_byte(',') }
             header.push_u64(shape[d])
         }
-        let end = at + params.values[i].len() * 4
+        let end = at + params.values[i].len() * width
         header.push_str("],\"data_offsets\":[$at,$end]}")
         at = end
     }
@@ -36,9 +42,24 @@ pub fn encode(params: bloodtorch.Params<f32>) -> std.bytes.Bytes {
     out.push_u64_le(header.len())
     out.push_bytes(header.view_of())
     for v in params.values {
-        for x in v.as_slice() { out.push_u32_le(x.to_bits()) }
+        if half {
+            for x in v.as_slice() { out.push_u16_le(to_bf16(x)) }
+        } else {
+            for x in v.as_slice() { out.push_u32_le(x.to_bits()) }
+        }
     }
     out
+}
+
+/// The first 16 bits of an `f32`, rounded to the nearest, or to the even one when two are as near.
+pub fn to_bf16(x: f32) -> u16 {
+    // Rounding could carry a NaN over into zero.
+    if x != x { return 0x7fc0 }
+    let bits = x.to_bits()
+    let kept = bits >> 16u32
+    let rest = bits & 0xffffu32
+    let up = rest > 0x8000u32 || (rest == 0x8000u32 && kept & 1u32 == 1u32)
+    (kept + if up { 1u32 } else { 0u32 }).to_u16()
 }
 
 /// Fills in every parameter from a file with the same names and shapes.

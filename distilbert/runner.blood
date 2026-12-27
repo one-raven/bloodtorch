@@ -79,17 +79,17 @@ pub fn Runner.learn(mut r: Runner, options: bloodtorch.optim.Adam.Options, texts
     }
 }
 
-/// The weights as a safetensors file, with whatever it learned.
-pub fn Runner.encode(mut r: Runner) -> std.bytes.Bytes needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+/// The weights as a safetensors file, with whatever it learned. `half` rounds them to half the size.
+pub fn Runner.encode(mut r: Runner, half: bool) -> std.bytes.Bytes needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
     match move std.mem.replace(mut r.place, .Away) {
         .Cpu { model, adam } => {
-            let out = model.encode()
+            let out = model.encode(half)
             r.place = .Cpu { model, adam }
             out
         }
         .Gpu { gpu, model } => {
             let (g, m) = (move gpu, move model)
-            let out = m.encode(mut g)?
+            let out = m.encode(mut g, half)?
             r.place = .Gpu { gpu: g, model: m }
             out
         }

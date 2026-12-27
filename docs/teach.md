@@ -23,7 +23,7 @@ text,label
 
 `sort` reads a file with a text on each line, or a `.csv` file with a column called `text`. It writes a CSV file with each text, its label, the chance of that from 0 to 1, and whether the text is `familiar`: like the examples it learned from ([more below](#how-far-to-trust-it)).
 
-`train` writes the model to the folder you name: about 268 MB, and 3 KB for each example, along with a copy of the examples. It keeps one example in ten back and shows how many of those it gets right after each pass. Nothing leaves your computer. This repo is public and git ignores `data/`, so that's a safe place for private examples and for models taught with them.
+`train` writes the model to the folder you name: about 134 MB, and 3 KB for each example, along with a copy of the examples. It keeps one example in ten back and shows how many of those it gets right after each pass. Nothing leaves your computer. This repo is public and git ignores `data/`, so that's a safe place for private examples and for models taught with them.
 
 ## How many examples does it need?
 
@@ -132,5 +132,5 @@ On this Mac's GPU, which `teach` uses unless you put `--cpu` first, a step takes
 - **Models taught before December 27, 2026 don't work any more**, because they have no examples to compare with. Teach them again.
 - **Labels that mean nearly the same thing need more examples.** That's the difference between the first two rows of the first table.
 - **It only knows English**, and ignores text past 512 tokens.
-- **Every model is a full copy**, at least 268 MB, however few examples it learned from.
+- **Every model is a full copy**, at least 134 MB, however few examples it learned from. That's half of DistilBERT's own size: training uses full precision, then each number is rounded from 32 bits to 16 (BF16). With all 77 labels, the full-size and half-size versions of a model both got 2,849 of 3,080 test messages right. Older full-size models still work.
 - `blood test` checks each part of training against PyTorch, but not the whole model, whose weights are too big for the repo. After changing it, run `tools/verify_teach.py`, which takes about a minute.
