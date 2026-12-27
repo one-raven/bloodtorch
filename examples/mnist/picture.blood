@@ -1,0 +1,190 @@
+namespace mnist
+
+/// The side of an MNIST image, and of the box inside it that its digits were scaled to fill.
+const SIDE: u64 = 28
+const BOX: u64 = 20
+/// Anything fainter than this share of the darkest ink is paper.
+const FAINT: f32 = 0.35
+/// Patches of ink this many times smaller than the biggest are dirt, not part of the digit.
+const SPECK: u64 = 20
+/// Pictures are shrunk to this many pixels on their longest side first.
+const WORKING: u64 = 400
+
+/// A picture's brightness, from 0 to 1, a row at a time.
+pub struct Gray { pub width: u64, pub height: u64, pub light: Vec<f32> }
+
+/// Reads a PNG, JPEG, WebP, GIF or BMP file's bytes. See-through parts count as white.
+pub fn Gray.decode(bytes: [u8]) -> Gray fails { image.Error } {
+    let picture = image.flatten_rgba(image.decode(bytes, image.Caps.default())?, 0xffffff)?
+    let rgba = picture.pixels.view_of()
+    let (width, height) = (picture.w.to_u64(), picture.h.to_u64())
+    let light = [(rgba[i * 4].to_f32() * 0.299 + rgba[i * 4 + 1].to_f32() * 0.587 + rgba[i * 4 + 2].to_f32() * 0.114) / 255.0 for i in 0..width * height]
+    Gray { width, height, light }
+}
+
+/// A copy whose longest side is at most `most`. Each new pixel is the average of the ones it covers, which smooths out noise.
+pub fn Gray.shrink(g: Gray, most: u64) -> Gray requires most > 0 && g.width > 0 && g.height > 0 && g.light.len() == g.width * g.height {
+    let longest = std.num.max(std.num.max(g.width, g.height), most)
+    let (width, height) = (std.num.max(g.width * most / longest, 1), std.num.max(g.height * most / longest, 1))
+    Gray { width, height, light: average(g.light, g.width, Area { left: 0, top: 0, wide: g.width, tall: g.height }, width, height) }
+}
+
+/// Part of a picture.
+@derive(Copy)
+priv struct Area { left: u64, top: u64, wide: u64, tall: u64 }
+
+/// Scales part of a picture, whose rows have `width` numbers, to `w` by `h`.
+priv fn average(xs: [f32], width: u64, a: Area, w: u64, h: u64) -> Vec<f32> requires w > 0 && h > 0 && a.wide > 0 && a.tall > 0 {
+    let out: Vec<f32> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        for x in 0..w {
+            let (x0, y0) = (x * a.wide / w, y * a.tall / h)
+            let (x1, y1) = (std.num.max((x + 1) * a.wide / w, x0 + 1), std.num.max((y + 1) * a.tall / h, y0 + 1))
+            let sum: f32 = 0.0
+            for j in y0..y1 { for i in x0..x1 { sum += xs[(a.top + j) * width + a.left + i] } }
+            out.push(sum / ((x1 - x0) * (y1 - y0)).to_f32())
+        }
+    }
+    out
+}
+
+/// The largest number within `reach` places of each, along rows or down columns.
+priv fn spread(xs: [f32], width: u64, height: u64, reach: u64, down: bool) -> Vec<f32> requires xs.len() == width * height {
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for y in 0..height {
+        for x in 0..width {
+            let (at, end) = if down { (y, height) } else { (x, width) }
+            let best = xs[y * width + x]
+            for k in at - std.num.min(at, reach)..std.num.min(at + reach + 1, end) { best = std.num.max(best, if down { xs[k * width + x] } else { xs[y * width + k] }) }
+            out.push(best)
+        }
+    }
+    out
+}
+
+/// How much ink is in each place, from 0 to 1. Ink can be darker or lighter than the paper, which is whatever is around the edge.
+pub fn Gray.ink(g: Gray) -> Vec<f32> requires g.width > 0 && g.height > 0 && g.light.len() == g.width * g.height {
+    let edge: Vec<f32> = []
+    for x in 0..g.width {
+        edge.push(g.light[x])
+        edge.push(g.light[(g.height - 1) * g.width + x])
+    }
+    for y in 0..g.height {
+        edge.push(g.light[y * g.width])
+        edge.push(g.light[(y + 1) * g.width - 1])
+    }
+    edge.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let paper = edge[edge.len() / 2]
+    let (darkest, lightest) = (paper, paper)
+    for l in g.light {
+        darkest = std.num.min(darkest, l)
+        lightest = std.num.max(lightest, l)
+    }
+    let turned = if paper - darkest >= lightest - paper { [l for l in g.light] } else { [1.0 - l for l in g.light] }
+
+    // The light can vary across a photo, so each place is compared with the paper near it. Spreading the lightest parts covers
+    // the ink, and spreading the darkest parts back puts the edges where they were.
+    let reach = std.num.max(std.num.max(g.width, g.height) / 8, 1)
+    let covered = spread(spread(turned, g.width, g.height, reach, false), g.width, g.height, reach, true)
+    let flipped = [-l for l in covered]
+    let back = spread(spread(flipped, g.width, g.height, reach, false), g.width, g.height, reach, true)
+    let depth = [-back[i] - turned[i] for i in 0..turned.len()]
+    let most: f32 = 0.0
+    for d in depth { most = std.num.max(most, d) }
+    // Barely any contrast is an empty page.
+    if most < 0.1 { return Vec.filled(depth.len(), 0.0) }
+    let out = strength(depth, most)
+    drop_specks(mut out, g.width, g.height)
+    // A speck can be darker than the pen, so the scale is set again without them.
+    let left: f32 = 0.0
+    for i in 0..out.len() { if out[i] > 0.0 { left = std.num.max(left, depth[i]) } }
+    let again = strength(depth, left)
+    [if out[i] > 0.0 { again[i] } else { 0.0 } for i in 0..out.len()]
+}
+
+/// How strong ink of each depth is, from 0 to 1, if the darkest is `most` deep.
+priv fn strength(depth: [f32], most: f32) -> Vec<f32> { [std.num.max((d / most - FAINT) / (1.0 - FAINT), 0.0) for d in depth] }
+
+/// Wipes every patch of touching ink that's much smaller than the biggest one.
+priv fn drop_specks(mut ink: [f32], width: u64, height: u64) requires ink.len() == width * height {
+    let patch: Vec<u64> = Vec.filled(ink.len(), 0)
+    let sizes: Vec<u64> = [0]
+    for start in 0..ink.len() {
+        if ink[start] == 0.0 || patch[start] > 0 { continue }
+        let name = sizes.len()
+        let size: u64 = 0
+        let queue: Vec<u64> = [start]
+        patch[start] = name
+        while size < queue.len() {
+            let at = queue[size]
+            size += 1
+            let (x, y) = (at % width, at / width)
+            for j in y - std.num.min(y, 1)..std.num.min(y + 2, height) {
+                for i in x - std.num.min(x, 1)..std.num.min(x + 2, width) {
+                    let next = j * width + i
+                    if ink[next] > 0.0 && patch[next] == 0 {
+                        patch[next] = name
+                        queue.push(next)
+                    }
+                }
+            }
+        }
+        sizes.push(size)
+    }
+    let biggest: u64 = 0
+    for size in sizes { biggest = std.num.max(biggest, size) }
+    for i in 0..ink.len() { if sizes[patch[i]] * SPECK < biggest { ink[i] = 0.0 } }
+}
+
+/// The digit as MNIST would have it: scaled to fit a 20 x 20 box, with the middle of its ink in the middle of 28 x 28.
+/// `.None` if there's no ink.
+pub fn Gray.digit(picture: Gray) -> Option<Vec<f32>> requires picture.width > 0 && picture.height > 0 && picture.light.len() == picture.width * picture.height {
+    let g = picture.shrink(WORKING)
+    let ink = g.ink()
+    let (left, right, top, bottom) = (g.width, 0u64, g.height, 0u64)
+    for y in 0..g.height {
+        for x in 0..g.width {
+            if ink[y * g.width + x] > 0.0 {
+                left = std.num.min(left, x)
+                right = std.num.max(right, x + 1)
+                top = std.num.min(top, y)
+                bottom = std.num.max(bottom, y + 1)
+            }
+        }
+    }
+    if right <= left { return .None }
+    let (wide, tall) = (right - left, bottom - top)
+    let longest = std.num.max(wide, tall)
+    let (w, h) = (std.num.max((wide * BOX + longest / 2) / longest, 1), std.num.max((tall * BOX + longest / 2) / longest, 1))
+    let small = average(ink, g.width, Area { left, top, wide, tall }, w, h)
+    let (total, across, down) = (0.0f32, 0.0f32, 0.0f32)
+    for y in 0..h {
+        for x in 0..w {
+            let value = small[y * w + x]
+            total += value
+            across += value * (x.to_f32() + 0.5)
+            down += value * (y.to_f32() + 0.5)
+        }
+    }
+    let start_x = start_of(across / total, w)
+    let start_y = start_of(down / total, h)
+    let out: Vec<f32> = Vec.filled(SIDE * SIDE, 0.0)
+    for y in 0..h { for x in 0..w { out[(start_y + y) * SIDE + start_x + x] = small[y * w + x] } }
+    .Some(out)
+}
+
+/// Where to start `size` pixels so that their `middle` lands on the image's, without going over the edge.
+priv fn start_of(middle: f32, size: u64) -> u64 requires size <= SIDE {
+    let at = (SIDE / 2).to_f32() - middle + 0.5
+    std.num.min(if at < 0.0 { 0 } else { at.to_u64() }, SIDE - size)
+}
+
+/// The digit in characters, for a terminal.
+pub fn drawing(digit: [f32]) -> str requires digit.len() == SIDE * SIDE {
+    let lines: Vec<str> = []
+    for y in 0..SIDE {
+        let cells = [if digit[y * SIDE + x] > 0.66 { "##" } else if digit[y * SIDE + x] > 0.33 { "++" } else if digit[y * SIDE + x] > 0.05 { ".." } else { "  " } for x in 0..SIDE]
+        lines.push(std.text.join(cells, ""))
+    }
+    std.text.join(lines, "\n")
+}

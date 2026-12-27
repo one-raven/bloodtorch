@@ -1,0 +1,66 @@
+namespace mnist.picture_tests
+
+/// A 100 x 80 page of brightness `paper`, with a bar of `ink` 10 wide and 40 tall, 15 from the left and 30 from the top.
+priv fn page(paper: f32, ink: f32) -> mnist.Gray {
+    let light: Vec<f32> = Vec.filled(8000, paper)
+    for y in 30..70 { for x in 15..25 { light[y * 100 + x] = ink } }
+    mnist.Gray { width: 100, height: 80, light }
+}
+
+priv fn close(a: [f32], b: [f32], by: f32) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if (a[i] - b[i]).abs() > by { return false } }
+    true
+}
+
+/// The bar, as MNIST would have it: 20 tall, so 5 wide, with its middle at 14, 14.
+priv fn bar() -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(784, 0.0)
+    for y in 4..24 { for x in 12..17 { out[y * 28 + x] = 1.0 } }
+    out
+}
+
+test "a digit is scaled and centred, whether the ink is dark or light" {
+    for g in [page(1.0, 0.0), page(0.1, 0.9), page(0.8, 0.5)] {
+        let .Some(got) = g.digit() else { assert false; return }
+        assert close(got, bar(), 0.02)
+    }
+}
+
+test "an empty page has no digit" {
+    assert page(0.7, 0.7).digit().is_none()
+    assert page(0.7, 0.65).digit().is_none()
+}
+
+test "uneven light and specks of dirt aren't ink" {
+    let g = page(0.0, 0.0)
+    // The page gets brighter from left to right, and the ink takes away the same share of the light everywhere.
+    for y in 0..80 { for x in 0..100 { g.light[y * 100 + x] = 0.5 + x.to_f32() * 0.005 } }
+    for y in 30..70 { for x in 15..25 { g.light[y * 100 + x] *= 0.2 } }
+    for y in 5..8 { for x in 90..93 { g.light[y * 100 + x] = 0.1 } }
+    let .Some(got) = g.digit() else { assert false; return }
+    // The bar's left side is in dimmer light, so it comes out a little fainter.
+    assert close(got, bar(), 0.15)
+}
+
+test "a big page is averaged down, and a small one is left alone" {
+    let g = mnist.Gray { width: 4, height: 2, light: [0.0, 1.0, 0.5, 0.5, 1.0, 1.0, 0.0, 1.0] }
+    let small = g.shrink(2)
+    assert small.width == 2 && small.height == 1 && small.light == [0.75, 0.5]
+    assert g.shrink(4).light == g.light && g.shrink(9).width == 4
+}
+
+test "pictures become brightness, and see-through parts are white" {
+    let picture = image.Image { w: 4, h: 1, pixels: [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0] }
+    let g = mnist.Gray.decode(image.png_encode(picture)?)?
+    assert g.width == 4 && g.height == 1
+    assert close(g.light, [0.299, 0.587, 0.114, 1.0], 0.02)
+}
+
+test "a stroke that doesn't touch the rest is kept" {
+    let g = page(1.0, 0.0)
+    for y in 35..55 { for x in 40..45 { g.light[y * 100 + x] = 0.0 } }
+    let inked: u64 = 0
+    for i in g.ink() { if i > 0.0 { inked += 1 } }
+    assert inked == 10 * 40 + 5 * 20
+}

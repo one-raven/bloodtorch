@@ -7,6 +7,7 @@ tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train
 ./mnist-train data              # the plain model
 ./mnist-train --filters data    # the one with filters
+./mnist-train read photo.jpg    # which digit is in your own picture
 ```
 
 | | Weights | Right, of 10,000 test images | Time for each of 5 passes |
@@ -29,6 +30,33 @@ The library parts are `nn.Conv2d` and `Tape.max_pool2d`. They take images as `im
 ### Why convolution is a matrix product
 
 Every place in the image needs the same sum with different pixels. So `bloodtorch/images.blood` writes out all the patches side by side as one big matrix, multiplies it by the filters once, and leaves the hard work to Apple's matrix code. To work backwards, it adds each patch's gradient back where the patch came from.
+
+## Reading your own pictures
+
+Write a digit on paper and take a photo, or draw one in any drawing app, then:
+
+```sh
+./mnist-train read photo.jpg
+```
+
+It prints the three likeliest digits, and draws what the model was given, so you can see what went wrong if it did. Give it several pictures to get a line for each. It uses the model with filters, so train that one first.
+
+The model has only seen MNIST's tidy images, so [`picture.blood`](../examples/mnist/picture.blood) makes a picture look like one:
+
+1. **Shrink it** to 400 pixels by averaging, which smooths out noise.
+2. **Find the ink** by comparing each place with the paper near it, not with the whole page. Otherwise a shadow counts as ink. The ink can be darker or lighter than the paper.
+3. **Wipe specks** much smaller than the biggest patch of ink.
+4. **Scale the digit** to 20 pixels and put the middle of its ink in the middle of 28 x 28, which is how MNIST was made.
+
+`tools/check_pictures.py` tests it with 300 MNIST test digits, enlarged and placed anywhere on a bigger page:
+
+| | Right |
+|---|---|
+| Dark on white | 292 of 300 (97%) |
+| Light on a dark board | 293 of 300 (98%) |
+| A rough imitation of a photo: uneven light, faint pen, blur, noise and JPEG | 292 of 300 (97%) |
+
+Before steps 1 to 3 were added, the imitation photos got 93. It hasn't been tried on real photos of real handwriting, which could well do worse.
 
 ## Choosing the settings
 
@@ -64,5 +92,6 @@ These made the most difference to Blood's time:
 ## Limits
 
 - **It only knows digits like MNIST's**: 28 x 28, centred, light on dark. It always picks one, even for a letter.
+- **`read` expects one digit on a plain background.** Lines on the paper, a table's edge or a second digit all count as ink. It opens PNG, JPEG, WebP, GIF and BMP files, but not HEIC, which iPhones use unless you choose "Most Compatible" in the camera's settings.
 - **Filters are square**, and pooling takes no padding.
 - **It doesn't use the GPU.**

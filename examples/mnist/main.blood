@@ -74,10 +74,39 @@ pub fn Classifier.count_correct(c: Classifier, params: bloodtorch.Params<f32>, d
     right
 }
 
+/// Says which digit is in each picture, and draws what the model was given.
+priv fn read(paths: [str]) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, image.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    let params = bloodtorch.Params.new<f32>()
+    let model = Classifier.filters(mut params, mut std.rand.seeded(1))
+    bloodtorch.safetensors.decode_into(mut params, std.sys.Fs.read("filters.safetensors")?)?
+    for path in paths {
+        let picture = Gray.decode(std.sys.Fs.read(path)?)?
+        let .Some(digit) = picture.digit() else {
+            std.sys.Stdio.write_out("$path: nothing drawn on it\n")?
+            continue
+        }
+        let t = params.to_tape()
+        let x = t.constant(bloodtorch.Tensor.from_vec([center(p) for p in digit], [1, 784])?)
+        let scores = model.forward(mut t, x)?
+        let chances = t.value(scores).softmax(1)?
+        let xs = chances.as_slice()
+        let order: Vec<u64> = [i for i in 0..10]
+        order.sort_by { a, b => if xs[a] > xs[b] { .Less } else if xs[a] < xs[b] { .Greater } else { .Equal } }
+        if paths.len() == 1 { std.sys.Stdio.write_out("${drawing(digit)}\n")? }
+        let said = ["${order[i]} (${std.text.fmt_f64_fixed(xs[order[i]].to_f64() * 100.0, 1)}%)" for i in 0..3]
+        std.sys.Stdio.write_out("$path: ${std.text.join(said, ", ")}\n")?
+    }
+}
+
+/// `mnist read IMAGE...` says which digit is in each picture, with the model that `mnist --filters` trained.
 /// `mnist [--filters] [DATA_DIR]` trains on MNIST, reports accuracy and writes `mnist.safetensors`, or `filters.safetensors`.
-pub fn main() -> u8 fails { DataError, std.sys.IoError, bloodtorch.Error, blas.Error } {
+pub fn main() -> u8 fails { DataError, std.sys.IoError, image.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
+        if args.len() > 1 && args[0] == "read" {
+            read(args[1..args.len()])?
+            return 0
+        }
         let filters = args.len() > 0 && args[0] == "--filters"
         if filters { args = args[1..args.len()].to_vec() }
         let dir = if args.len() > 0 { args[0].clone() } else { "data" }

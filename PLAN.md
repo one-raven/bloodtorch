@@ -64,10 +64,12 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 296 tests, 191 of them generated from PyTorch's answers
+blood test                 # 302 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution
+./mnist-train read photo.jpg   # which digit is in a picture
+uv run --no-project --with pillow python tools/check_pictures.py
 uv run --no-project --with torch --with safetensors --with numpy python tools/verify_filters.py
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
 uv run --no-project --with torch --with safetensors --with numpy python tools/verify_mnist.py
