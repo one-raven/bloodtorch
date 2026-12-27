@@ -1,4 +1,4 @@
-"""Loads the weights Blood trained into PyTorch, scores them, and times PyTorch training the same model.
+"""Loads the weights Blood trained into PyTorch, scores them, checks their percentages, and times PyTorch training the same model.
 
     uv run --no-project --with torch --with safetensors --with numpy --with xxhash python tools/verify_news.py
 """
@@ -38,6 +38,12 @@ def right(model):
 (train_x, train_y), (test_x, test_y) = read("train"), read("test")
 model = Classifier()
 model.load_state_dict(load_file("news.safetensors"))
+with torch.no_grad():
+    chance, guess = model(test_x).softmax(1).max(1)
+print(f"It says {chance.mean():.1%} on average, and {(guess == test_y).float().mean():.1%} are right")
+for low, high in ((0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 0.99), (0.99, 1.01)):
+    some = (chance >= low) & (chance < high)
+    print(f"  {low:.0%} to {min(high, 1):.0%}: {(guess == test_y)[some].sum()} of {some.sum()} right")
 print("Blood's weights in PyTorch:", right(model), f"of {len(test_y)} right")
 
 # Sparse updates only the vectors a batch uses, as Blood does.

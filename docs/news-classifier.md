@@ -12,8 +12,22 @@
 ## Limits
 
 - It always picks one of the four topics. "My cat is asleep on the sofa" still gets one.
-- Its percentages can be overconfident, and nobody has checked how well they match reality.
+- Its percentages only compare the four topics with each other, so they mean nothing for a text about something else.
 - It learned from [AG News](https://github.com/mhjabreel/CharCnn_Keras/tree/master/data/ag_news_csv), an older English collection that's free for non-commercial use. The repo doesn't include it.
+
+## How far to trust the percentages
+
+For news stories, quite far. On the 7,600 test stories it said 92.7% on average and was right 92.2% of the time:
+
+| It said | Actually right |
+|---|---|
+| Under 50% | 47% |
+| 50 to 70% | 61% |
+| 70 to 90% | 85% |
+| 90 to 99% | 95% |
+| 99% or more | 99% |
+
+[`teach` corrects its percentages](teach.md#how-far-to-trust-it) after training. Here that would hardly help: the best correction, picked using the test answers, only lowers the loss from 0.246 to 0.244.
 
 ## Choosing the settings
 
