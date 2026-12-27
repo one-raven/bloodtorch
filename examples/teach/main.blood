@@ -8,6 +8,10 @@ const PASSES: u64 = 3
 const STEPS: u64 = 200
 /// Twice the usual 0.00005, which did slightly better on held-back bank messages.
 const RATE: f64 = 0.0001
+/// How many parts `review` splits the examples into. Each part is labelled by a model taught on the others.
+const PARTS: u64 = 5
+/// How many doubtful labels `review` prints. The file has them all.
+const SHOWN: u64 = 10
 
 /// A taught model with what it needs to answer: the names of its labels.
 priv struct Sorter { model: distilbert.Runner, names: Vec<str>, tokenizer: distilbert.Tokenizer, known: Known }
@@ -56,23 +60,13 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
     let epochs = passes ?? default_passes(batches)
     std.sys.Stdio.write_out("${names.len()} labels, ${order.len()} training examples, $kept held back\n")?
     std.sys.Fs.make_dir_all(dir)?
-    let step: u64 = 0
     for epoch in 1..=epochs {
         let began = std.perf.now_ns()
         rng.shuffle(mut order)
-        let total: f64 = 0.0
-        for b in 0..batches {
-            let picks = order[b * BATCH..std.num.min((b + 1) * BATCH, order.len())]
-            // Smaller and smaller steps settle it down.
-            let rate = RATE * (1.0 - step.to_f64() / (batches * epochs).to_f64())
-            let batch = [texts[i].clone() for i in picks]
-            let wanted = [answers[i] for i in picks]
-            total += model.learn(bloodtorch.optim.Adam.Options { rate }, batch, wanted)?
-            step += 1
-        }
+        let loss = one_pass(mut model, texts, answers, order, epoch - 1, epochs)?
         let seconds = (std.perf.now_ns() - began) / 1_000_000_000
         let right = count_right(mut model, texts, answers, held_back)?
-        std.sys.Stdio.write_out("epoch $epoch: loss ${std.text.fmt_f64_fixed(total / batches.to_f64(), 3)}, $right of $kept held-back examples right, $seconds s\n")?
+        std.sys.Stdio.write_out("epoch $epoch: loss ${std.text.fmt_f64_fixed(loss, 3)}, $right of $kept held-back examples right, $seconds s\n")?
     }
     std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode()?.into_vec())?
     std.sys.Fs.write(std.path.join(dir, "labels.txt"), std.bytes.of_str(std.text.join(names, "\n")))?
@@ -80,6 +74,59 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
     let learned = model.read(old)?
     let unseen = model.read(new)?
     Known.new(examples.pick(order), move learned.gists, move unseen.gists)?.save(dir)?
+}
+
+/// Learns from the examples at `order`, a batch at a time, and gives the average loss. `done` of `epochs` passes came before.
+priv fn one_pass(mut m: distilbert.Runner, texts: [Vec<u64>], answers: [i64], order: [u64], done: u64, epochs: u64) -> f64 needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } requires order.len() > 0 && done < epochs {
+    let batches = (order.len() + BATCH - 1) / BATCH
+    let total: f64 = 0.0
+    for b in 0..batches {
+        let picks = order[b * BATCH..std.num.min((b + 1) * BATCH, order.len())]
+        // Smaller and smaller steps settle it down.
+        let rate = RATE * (1.0 - (done * batches + b).to_f64() / (batches * epochs).to_f64())
+        let batch = [texts[i].clone() for i in picks]
+        let wanted = [answers[i] for i in picks]
+        total += m.learn(bloodtorch.optim.Adam.Options { rate }, batch, wanted)?
+    }
+    total / batches.to_f64()
+}
+
+/// Looks for labels that may be wrong. Every example is labelled by a model that never saw it, and the ones where
+/// that model disagrees go in a CSV file, surest first. Changes nothing in the examples.
+priv fn review(path: str, to: str, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    if std.sys.Fs.exists(to)? && !is_doubts(std.sys.Fs.read(to)?) { fail .NotOurs { path: to.clone() } }
+    let examples = Examples.open(path)?
+    let names = examples.names()
+    if examples.texts.len() < 10 || names.len() < 2 { fail .TooFew { path: path.clone() } }
+    let answers = examples.answers(names)?
+    let tokenizer = read_tokenizer()?
+    let texts = [tokenizer.encode(text) for text in examples.texts]
+    let rng = std.rand.seeded(1)
+    let shuffled = [i for i in 0..texts.len()]
+    rng.shuffle(mut shuffled)
+    let guesses: Vec<Sorted> = Vec.filled(texts.len(), Sorted { label: 0, chance: 0.0 })
+    for part in 0..PARTS {
+        let (order, held_back) = split(shuffled, part, PARTS)
+        let model = start(mut rng, names.len(), cpu)?
+        let epochs = default_passes((order.len() + BATCH - 1) / BATCH)
+        for done in 0..epochs {
+            rng.shuffle(mut order)
+            one_pass(mut model, texts, answers, order, done, epochs)?
+        }
+        let unseen = [texts[i].clone() for i in held_back]
+        let chances = model.infer(unseen)?.softmax(1)?
+        let found = likeliest(chances.as_slice(), names.len())
+        for i in 0..held_back.len() { guesses[held_back[i]] = found[i] }
+        std.sys.Stdio.write_out("part ${part + 1} of $PARTS done\n")?
+    }
+    let doubts = doubtful(answers, guesses)
+    std.sys.Fs.write(to, encode_doubts(examples, names, doubts, guesses).into_vec())?
+    let agreed = texts.len() - doubts.len()
+    std.sys.Stdio.write_out("The models agreed with $agreed of ${texts.len()} labels (${percent(agreed.to_f64() / texts.len().to_f64())}).\n")?
+    for i in doubts[0..std.num.min(doubts.len(), SHOWN)] {
+        std.sys.Stdio.write_out("\nrow ${i + 2}: ${examples.texts[i]}\n  you said ${examples.labels[i]}, the model says ${names[guesses[i].label]} (${percent(guesses[i].chance.to_f64())})\n")?
+    }
+    std.sys.Stdio.write_out("\nAll ${doubts.len()} to look at are in $to, surest first. Many will be right already: change only the ones you agree are wrong.\n")?
 }
 
 priv fn count_right(mut m: distilbert.Runner, texts: [Vec<u64>], answers: [i64], picks: [u64]) -> u64 needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } {
@@ -168,7 +215,7 @@ priv fn trace(path: str, dir: str, steps: u64, cpu: bool) needs { std.sys.Fs, st
 priv fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 2)}%" }
 
 /// `teach train CSV DIR [PASSES]` teaches a model, `teach check CSV DIR` tests it, `teach classify DIR TEXT` labels one
-/// text, and `teach sort DIR TEXTS OUT.csv` labels a file of them.
+/// text, `teach sort DIR TEXTS OUT.csv` labels a file of them, and `teach review CSV OUT.csv` finds labels to check.
 /// `--cpu` comes first, and leaves the GPU alone.
 pub fn main() -> u8 fails { DataError, tables.Error, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     provide { std.sys.Host, metal.Sys, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
@@ -188,10 +235,12 @@ pub fn main() -> u8 fails { DataError, tables.Error, std.sys.IoError, std.Malfor
             classify(args[1], args[2], cpu)?
         } else if args.len() == 4 && args[0] == "sort" {
             sort(args[1], args[2], args[3], cpu)?
+        } else if args.len() == 3 && args[0] == "review" {
+            review(args[1], args[2], cpu)?
         } else if args.len() == 3 && args[0] == "trace" {
             trace(args[1], args[2], 20, cpu)?
         } else {
-            std.sys.Stdio.eprintln("usage: teach train CSV DIR [PASSES] | teach check CSV DIR | teach classify DIR TEXT | teach sort DIR TEXTS OUT.csv. Put --cpu first to leave the GPU alone.")
+            std.sys.Stdio.eprintln("usage: teach train CSV DIR [PASSES] | teach check CSV DIR | teach classify DIR TEXT | teach sort DIR TEXTS OUT.csv | teach review CSV OUT.csv. Put --cpu first to leave the GPU alone.")
             return 2
         }
     }

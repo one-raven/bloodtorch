@@ -1,0 +1,37 @@
+namespace teach
+
+/// The first row of the file that `review` writes.
+const DOUBTS: str = "row,text,label,suggested,chance"
+
+/// Part `part` of `parts` of `order`, last, and everything else, first. Every place is in exactly one part.
+pub fn split(order: [u64], part: u64, parts: u64) -> (Vec<u64>, Vec<u64>) requires part < parts {
+    ([order[i] for i in 0..order.len() if i % parts != part], [order[i] for i in 0..order.len() if i % parts == part])
+}
+
+/// The examples whose label isn't the one guessed, with the surest guess first.
+pub fn doubtful(answers: [i64], guesses: [Sorted]) -> Vec<u64> requires answers.len() == guesses.len() {
+    let out = [i for i in 0..answers.len() if guesses[i].label.to_i64() != answers[i]]
+    out.sort_by { a, b => if guesses[a].chance > guesses[b].chance { .Less } else if guesses[a].chance < guesses[b].chance { .Greater } else { .Equal } }
+    out
+}
+
+/// Rows count the header as row 1, as a spreadsheet does.
+pub fn encode_doubts(e: Examples, names: [str], doubts: [u64], guesses: [Sorted]) -> std.bytes.Bytes requires e.texts.len() == guesses.len() {
+    let out = std.bytes.Bytes.new()
+    let options = csv.Options.rfc4180()
+    out.push_str("$DOUBTS\n")
+    for i in doubts {
+        out.push_str("${i + 2},")
+        csv.write_field(mut out, std.bytes.of_str(e.texts[i]).view_of(), options)
+        out.push_str(",")
+        csv.write_field(mut out, std.bytes.of_str(e.labels[i]).view_of(), options)
+        out.push_str(",")
+        csv.write_field(mut out, std.bytes.of_str(names[guesses[i].label]).view_of(), options)
+        out.push_str(",")
+        out.push_str("${std.text.fmt_f64_fixed(guesses[i].chance.to_f64(), 4)}\n")
+    }
+    out
+}
+
+/// Whether a file came from `review`, so it's safe to write over.
+pub fn is_doubts(bytes: [u8]) -> bool { bytes.starts_with(std.bytes.of_str("$DOUBTS\n").view_of()) }

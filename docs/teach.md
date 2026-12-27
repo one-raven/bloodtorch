@@ -10,6 +10,7 @@ blood build teach.main -o ./teach-model
 ./teach-model check data/teach/banking-test.csv data/teach/banking
 ./teach-model classify data/teach/banking "I think someone stole my card"
 ./teach-model sort data/teach/banking data/messages.txt data/sorted.csv    # a whole file: 3,080 messages take 0.8 seconds
+./teach-model review data/my-examples.csv data/to-check.csv    # examples that may be labelled wrong
 ```
 
 To use your own examples, [label them with some help from GLiDE](label.md), or put them in a CSV file with a header row, then a text and its label on each row:
@@ -68,6 +69,28 @@ With 100 examples only 10 are held back, so the cutoff partly depends on luck. I
 `classify` prints the closest example too. If a label looks wrong, that often shows why.
 
 Other signals were tried in PyTorch: the percentage, the raw scores, and the distance to each label's average. The closest example was best or close to it, and it's the easiest to explain.
+
+## Finding wrong labels in your examples
+
+A model learns your mistakes along with everything else. `review` looks for them:
+
+```
+row 8728: My transfer is pending too long.
+  you said balance_not_updated_after_bank_transfer, the model says pending_transfer (97.74%)
+```
+
+It splits the examples into five parts and labels each part with a model taught on the other four, so no example is judged by a model that has seen its label. Where the model disagrees with you, the example goes in the CSV file you name, with the surest disagreements first. The row numbers match a spreadsheet's. It never changes your examples.
+
+`tools/check_review.py` tests this by giving one bank message in ten a wrong label on purpose, in 12 sets of 100 to 400:
+
+| | |
+|---|---|
+| Wrong labels it listed | 269 of 270 |
+| Everything it listed | 559 |
+
+So about half of what it lists is fine as it is. The list is for you to read, not to apply: some are the model's own mistakes, and others could go either way. The wrong labels here were picked at random, and a mix-up between two similar labels would be harder to spot.
+
+The first line it prints, how many labels the models agreed with, is also a rough guide to how good a model taught with these examples would be. It takes about 20 seconds for 100 to 400 examples, and a minute and a half for 10,003.
 
 ## How it works
 

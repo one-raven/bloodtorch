@@ -1,0 +1,27 @@
+namespace teach.doubts_tests
+
+test "every example is held back once, and never learned from at the same time" {
+    let order: Vec<u64> = [4, 0, 6, 2, 5, 1, 3]
+    let seen: Vec<u64> = []
+    for part in 0..3 {
+        let (learn, held) = teach.split(order, part, 3)
+        assert learn.len() + held.len() == 7 && held.len() >= 2
+        for i in held {
+            assert !learn.contains(i)
+            seen.push(i)
+        }
+    }
+    seen.sort()
+    assert seen == [0, 1, 2, 3, 4, 5, 6]
+}
+
+test "only disagreements are doubtful, and the surest comes first" {
+    let guesses = [teach.Sorted { label: 1, chance: 0.6 }, teach.Sorted { label: 0, chance: 0.99 }, teach.Sorted { label: 0, chance: 0.9 }]
+    let doubts = teach.doubtful([0, 0, 1], guesses)
+    assert doubts == [2, 0]
+    let e = teach.Examples { texts: ["Hi, you", "two", "three"], labels: ["a", "a", "b"] }
+    let bytes = teach.encode_doubts(e, ["a", "b"], doubts, guesses)
+    let rows = tables.records("f", bytes.view_of())?
+    assert rows == [["row", "text", "label", "suggested", "chance"], ["4", "three", "b", "a", "0.9000"], ["2", "Hi, you", "a", "b", "0.6000"]]
+    assert teach.is_doubts(bytes.view_of()) && !teach.is_doubts(std.bytes.of_str("text,label\n").view_of())
+}
