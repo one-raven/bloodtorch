@@ -42,7 +42,7 @@ With all 77 labels, a taught model just passed GLiDE at about 30 examples of eac
 
 So try GLiDE first. Teach a model when you have 30 to 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
 
-You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model).
+You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model), or combine its labels with yours.
 
 ## How many examples does it need?
 

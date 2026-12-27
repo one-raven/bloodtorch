@@ -1,0 +1,13 @@
+namespace teach.combined_tests
+
+test "your label wins, and the rest are added" {
+    let own = teach.Examples { texts: ["Hi, \"you\"", "late"], labels: ["a, b", "shipping"] }
+    let other = teach.Examples { texts: ["new", " late ", "Hi, \"you\"", "two\nlines"], labels: ["billing", "billing", "c", "bug"] }
+    let bytes = teach.encode_combined(own, other)
+    let back = teach.Examples.parse("f", bytes.view_of())?
+    assert back.texts == ["Hi, \"you\"", "late", "new", "two\nlines"]
+    assert back.labels == ["a, b", "shipping", "billing", "bug"]
+    assert [r[2].clone() for r in tables.records("f", bytes.view_of())?] == ["from", "first", "first", "second", "second"]
+    assert teach.is_combined(bytes.view_of())
+    assert !teach.is_combined(own.encode().view_of())
+}

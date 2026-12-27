@@ -1,0 +1,30 @@
+namespace teach
+
+/// The first row of the file that `combine` writes.
+const COMBINED: str = "text,label,from"
+
+/// Every example in `own`, then those in `other` with a text that `own` doesn't have. `from` says which file each came from.
+pub fn encode_combined(own: Examples, other: Examples) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("$COMBINED\n")
+    let mine: Map<str, bool> = Map.new()
+    for i in 0..own.texts.len() {
+        mine.insert(own.texts[i].trim(), true)
+        write_from(mut out, own.texts[i], own.labels[i], "first")
+    }
+    for i in 0..other.texts.len() {
+        if !mine.contains(other.texts[i].trim()) { write_from(mut out, other.texts[i], other.labels[i], "second") }
+    }
+    out
+}
+
+priv fn write_from(mut out: std.bytes.Bytes, text: str, label: str, from: str) {
+    let options = csv.Options.rfc4180()
+    csv.write_field(mut out, std.bytes.of_str(text).view_of(), options)
+    out.push_str(",")
+    csv.write_field(mut out, std.bytes.of_str(label).view_of(), options)
+    out.push_str(",$from\n")
+}
+
+/// Whether a file came from `combine`, so it's safe to write over.
+pub fn is_combined(bytes: [u8]) -> bool { bytes.starts_with(std.bytes.of_str("$COMBINED\n").view_of()) }

@@ -143,6 +143,16 @@ priv fn compare(one: str, two: str, to: str) needs { std.sys.Fs, std.sys.Stdio }
     std.sys.Stdio.write_out("They agree on $same of ${a.texts.len()} (${percent(same.to_f64() / std.num.max(a.texts.len(), 1).to_f64())}). The other ${places.len()} are in $to.\n")?
 }
 
+/// Adds the labels in `two` to those in `one`, whose labels win where both have the same text.
+priv fn combine(one: str, two: str, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { DataError, std.sys.IoError } {
+    if std.sys.Fs.exists(to)? && !is_combined(std.sys.Fs.read(to)?) { fail .NotOurs { path: to.clone() } }
+    let (own, other) = (Examples.open(one)?, Examples.open(two)?)
+    let bytes = encode_combined(own, other)
+    let all = Examples.parse(to, bytes.view_of())?.texts.len()
+    std.sys.Fs.write(to, bytes.into_vec())?
+    std.sys.Stdio.write_out("$all examples in $to: ${own.texts.len()} from $one, and ${all - own.texts.len()} more from $two.\n")?
+}
+
 priv fn count_right(mut m: distilbert.Runner, texts: [Vec<u64>], answers: [i64], picks: [u64]) -> u64 needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } {
     let some = [texts[i].clone() for i in picks]
     let best = m.infer(some)?.argmax([1], .Drop)?
@@ -236,8 +246,8 @@ priv fn trace(path: str, dir: str, steps: u64, cpu: bool) needs { std.sys.Fs, st
 priv fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 2)}%" }
 
 /// `teach train CSV DIR [PASSES]` teaches a model, `teach check CSV DIR` tests it, `teach classify DIR TEXT` labels one
-/// text, `teach sort DIR TEXTS OUT.csv` labels a file of them, `teach review CSV OUT.csv` finds labels to check, and
-/// `teach compare CSV CSV OUT.csv` finds where two labelled files differ.
+/// text, `teach sort DIR TEXTS OUT.csv` labels a file of them, `teach review CSV OUT.csv` finds labels to check,
+/// `teach compare CSV CSV OUT.csv` finds where two labelled files differ, and `teach combine CSV CSV OUT.csv` joins them.
 /// `--cpu` comes first, and leaves the GPU alone.
 pub fn main() -> u8 fails { DataError, tables.Error, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     provide { std.sys.Host, metal.Sys, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
@@ -261,10 +271,12 @@ pub fn main() -> u8 fails { DataError, tables.Error, std.sys.IoError, std.Malfor
             review(args[1], args[2], cpu)?
         } else if args.len() == 4 && args[0] == "compare" {
             compare(args[1], args[2], args[3])?
+        } else if args.len() == 4 && args[0] == "combine" {
+            combine(args[1], args[2], args[3])?
         } else if args.len() == 3 && args[0] == "trace" {
             trace(args[1], args[2], 20, cpu)?
         } else {
-            std.sys.Stdio.eprintln("usage: teach train CSV DIR [PASSES] | teach check CSV DIR | teach classify DIR TEXT | teach sort DIR TEXTS OUT.csv | teach review CSV OUT.csv | teach compare CSV CSV OUT.csv. Put --cpu first to leave the GPU alone.")
+            std.sys.Stdio.eprintln("usage: teach train CSV DIR [PASSES] | teach check CSV DIR | teach classify DIR TEXT | teach sort DIR TEXTS OUT.csv | teach review CSV OUT.csv | teach compare CSV CSV OUT.csv | teach combine CSV CSV OUT.csv. Put --cpu first to leave the GPU alone.")
             return 2
         }
     }
