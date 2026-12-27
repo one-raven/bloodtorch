@@ -1,4 +1,5 @@
-"""`verify_mnist.py` for the model that `mnist --filters` trains: scores Blood's weights in PyTorch, and times PyTorch.
+"""`verify_mnist.py` for the model that `mnist --filters` trains: scores Blood's weights in PyTorch, and times PyTorch on the CPU
+and GPU.
 
     uv run --no-project --with torch --with safetensors --with numpy python tools/verify_filters.py
 """
@@ -52,3 +53,22 @@ for threads, layout in itertools.product((1, 4, 6, 12), (torch.contiguous_format
             adam.step()
         times.append((time.perf_counter() - began) * 1000 * 937 / 200)
     print(f"PyTorch, {threads} threads, {str(layout)[6:]}: {min(times):.0f} ms a pass")
+
+# On the GPU, with the images already there, which is much faster for PyTorch than sending each batch.
+gpu_x, gpu_y = train_x.to("mps"), train_y.to("mps")
+for layout in (torch.contiguous_format, torch.channels_last):
+    model = Filters().to("mps", memory_format=layout)
+    adam = torch.optim.Adam(model.parameters(), fused=True)
+    times = []
+    for _ in range(4):
+        order = torch.randperm(60000).to("mps")
+        torch.mps.synchronize()
+        began = time.perf_counter()
+        for picks in order[: 937 * 64].reshape(-1, 64):
+            loss = torch.nn.functional.cross_entropy(model(gpu_x[picks].reshape(-1, 1, 28, 28).contiguous(memory_format=layout)), gpu_y[picks])
+            adam.zero_grad()
+            loss.backward()
+            adam.step()
+        torch.mps.synchronize()
+        times.append((time.perf_counter() - began) * 1000)
+    print(f"PyTorch, GPU, {str(layout)[6:]}: {min(times):.0f} ms a pass")

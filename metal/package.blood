@@ -7,7 +7,7 @@ Package {
             "MTLCreateSystemDefaultDevice", "memcpy", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop"
             "NSString", "MPSMatrixDescriptor", "MPSMatrix", "MPSMatrixMultiplication"
             "alloc", "release", "initWithBytes:length:encoding:"
-            "newLibraryWithSource:options:error:", "newFunctionWithName:", "newComputePipelineStateWithFunction:error:", "threadExecutionWidth"
+            "newLibraryWithSource:options:error:", "newFunctionWithName:", "newComputePipelineStateWithFunction:error:", "threadExecutionWidth", "maxTotalThreadsPerThreadgroup"
             "newCommandQueue", "newBufferWithLength:options:", "newBufferWithBytes:length:options:", "contents"
             "commandBuffer", "computeCommandEncoder", "setComputePipelineState:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:"
             "dispatchThreads:threadsPerThreadgroup:", "endEncoding", "commit", "waitUntilCompleted", "status"

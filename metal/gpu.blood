@@ -26,10 +26,10 @@ pub struct Array {
 
 /// One of the programs in `SOURCE`.
 @derive(Copy, Eq)
-priv enum Kernel { Add, Take, Gelu, Relu, Gate, Normalize, Split, SplitTurned, Join, Weigh, GeluBack, ReluBack, SumRows, NormalizeBack, WeighBack, Untake, CrossEntropy, Adam, AdamRows, Clear, Copy }
+priv enum Kernel { Add, Take, Gelu, Relu, Gate, Normalize, Split, SplitTurned, Join, Weigh, GeluBack, ReluBack, SumRows, NormalizeBack, WeighBack, Untake, CrossEntropy, Adam, AdamRows, Clear, Copy, Unfold, Fold, Pool, PoolBack, TurnEach, ShortProduct, TallProduct }
 
 /// In the order of `Kernel`.
-const NAMES: [str; 21] = ["add", "take", "gelu", "relu", "gate", "normalize_rows", "split_heads", "split_turned", "join_heads", "weigh", "gelu_back", "relu_back", "sum_rows", "normalize_back", "weigh_back", "untake", "cross_entropy", "adam", "adam_rows", "clear", "copy"]
+const NAMES: [str; 28] = ["add", "take", "gelu", "relu", "gate", "normalize_rows", "split_heads", "split_turned", "join_heads", "weigh", "gelu_back", "relu_back", "sum_rows", "normalize_back", "weigh_back", "untake", "cross_entropy", "adam", "adam_rows", "clear", "copy", "unfold", "fold", "pool", "pool_back", "turn_each", "short_product", "tall_product"]
 
 /// How many threads one instruction runs on.
 const LANES: u64 = 32
@@ -61,6 +61,8 @@ pub struct Gpu {
     priv device: Obj
     priv queue: Obj
     priv kernels: Vec<Obj>
+    /// The most threads that can work as a group, for each kernel.
+    priv limits: Vec<u64>
     priv commands: Option<Obj>
     priv encoder: Option<Obj>
     /// Work already sent, which may still be running.
@@ -72,25 +74,26 @@ pub struct Gpu {
     priv kept: Vec<Obj>
     /// How many operations are waiting to be sent.
     priv waiting: u64
+    /// How many to line up before sending them. The GPU starts on them while the CPU lines up more, so with a small number it
+    /// hardly waits. A larger one suits a program that lines up a lot before it reads anything back.
+    pub batch: u64
 }
-
-/// How many operations to line up before sending them. The GPU starts on them while the CPU lines up more, so with a small number it hardly waits.
-const BATCH: u64 = 8
 
 pub fn Gpu.open() -> Gpu needs { Sys } fails { Error } {
     let pool = Sys.push_pool()
     errdefer Sys.pop_pool(pool)
     let .Some(device) = Sys.device() else { fail .NoGpu }
     let .Some(library) = Sys.library(device, string(SOURCE)?, .None, .None) else { fail .Unsupported }
-    let kernels: Vec<Obj> = []
+    let (kernels, limits): (Vec<Obj>, Vec<u64>) = ([], [])
     for name in NAMES {
         let .Some(function) = Sys.function(library, string(name)?) else { fail .Unsupported }
         let .Some(kernel) = Sys.pipeline(device, function, .None) else { fail .Unsupported }
         if Sys.lanes(kernel) != LANES { fail .Unsupported }
         kernels.push(kernel)
+        limits.push(Sys.most_threads(kernel))
     }
     let .Some(queue) = Sys.queue(device) else { fail .NoGpu }
-    Gpu { device, queue, kernels, commands: .None, encoder: .None, sent: [], pool, scratch: Arena { chunks: [], chunk: 0, used: 0 }, uploads: [], kept: [], waiting: 0 }
+    Gpu { device, queue, kernels, limits, commands: .None, encoder: .None, sent: [], pool, scratch: Arena { chunks: [], chunk: 0, used: 0 }, uploads: [], kept: [], waiting: 0, batch: 8 }
 }
 
 /// The GPU, unless the caller wants the CPU or there's no GPU that works.
@@ -159,9 +162,12 @@ pub fn Gpu.keep_zeros(mut g: Gpu, rows: u64, cols: u64) -> Array needs { Sys } f
     let buffer = new_buffer(g.device, rows * cols * 4)?
     g.kept.push(buffer)
     let out = Array { buffer, at: 0, rows, cols }
-    run(mut g, .Clear, [], [out], line(rows * cols))?
+    g.clear(out)?
     out
 }
+
+/// Sets every number to zero.
+pub fn Gpu.clear(mut g: Gpu, x: Array) needs { Sys } fails { Error } { run(mut g, .Clear, [], [x], line(x.rows * x.cols))? }
 
 /// Copies numbers to the GPU until the next `finish`.
 pub fn Gpu.upload(mut g: Gpu, xs: [f32], cols: u64) -> Array needs { Sys } fails { Error } requires cols > 0 && xs.len() > 0 && xs.len() % cols == 0 {
@@ -236,7 +242,7 @@ priv fn Gpu.wait(mut g: Gpu) needs { Sys } fails { Error } {
 }
 
 priv fn line_up(mut g: Gpu) -> Obj needs { Sys } fails { Error } {
-    if g.waiting >= BATCH { g.send() }
+    if g.waiting >= g.batch { g.send() }
     g.waiting += 1
     if g.commands is .Some(c) { return c }
     let .Some(c) = Sys.commands(g.queue) else { fail .Failed }
@@ -244,10 +250,10 @@ priv fn line_up(mut g: Gpu) -> Obj needs { Sys } fails { Error } {
     c
 }
 
-/// Threads that each work alone.
-priv fn line(n: u64) -> (Size, Size) { (Size { x: n, y: 1, z: 1 }, Size { x: std.num.min(std.num.max(n, 1), 256), y: 1, z: 1 }) }
+/// Threads that each work alone. They run much faster in big groups than in small ones.
+priv fn line(n: u64) -> (Size, Size) { (Size { x: n, y: 1, z: 1 }, Size { x: std.num.min(std.num.max(n, 1), 1024), y: 1, z: 1 }) }
 
-priv fn table(cols: u64, rows: u64) -> (Size, Size) { (Size { x: cols, y: rows, z: 1 }, Size { x: LANES, y: 8, z: 1 }) }
+priv fn table(cols: u64, rows: u64) -> (Size, Size) { (Size { x: cols, y: rows, z: 1 }, Size { x: LANES, y: 16, z: 1 }) }
 
 /// Threads in teams of 32, one team for each row.
 priv fn teams(rows: u64) -> (Size, Size) { (Size { x: LANES, y: rows, z: 1 }, Size { x: LANES, y: 1, z: 1 }) }
@@ -256,6 +262,9 @@ priv fn teams(rows: u64) -> (Size, Size) { (Size { x: LANES, y: rows, z: 1 }, Si
 priv fn run(mut g: Gpu, kernel: Kernel, settings: [u32], arrays: [Array], threads: (Size, Size)) needs { Sys } fails { Error } {
     let (all, group) = threads
     if all.x * all.y * all.z == 0 { return }
+    // Only groups that work alone can be bigger than the limit, and they can shrink.
+    let limit = g.limits[kernel.place()]
+    if group.x * group.y > limit { group = if group.y > 1 { Size { y: std.num.max(limit / group.x, 1), ..group } } else { Size { x: limit, ..group } } }
     let c = line_up(mut g)?
     let e = if g.encoder is .Some(e) { e } else { Sys.encoder(c) ?? fail Error.Failed }
     g.encoder = .Some(e)
@@ -292,5 +301,12 @@ priv fn Kernel.place(k: Kernel) -> u64 {
         .AdamRows => 18
         .Clear => 19
         .Copy => 20
+        .Unfold => 21
+        .Fold => 22
+        .Pool => 23
+        .PoolBack => 24
+        .TurnEach => 25
+        .ShortProduct => 26
+        .TallProduct => 27
     }
 }

@@ -27,6 +27,7 @@ pub extern service Sys {
     @objc("newFunctionWithName:") priv fn function(library: Obj, name: Obj) -> Option<Obj>
     @objc("newComputePipelineStateWithFunction:error:") priv fn pipeline(device: Obj, function: Obj, error: Option<std.ffi.Ptr<u8>>) -> Option<Obj>
     @objc("threadExecutionWidth") priv fn lanes(pipeline: Obj) -> u64
+    @objc("maxTotalThreadsPerThreadgroup") priv fn most_threads(pipeline: Obj) -> u64
     @objc("newCommandQueue") priv fn queue(device: Obj) -> Option<Obj>
     @objc("newBufferWithLength:options:") priv fn buffer(device: Obj, bytes: u64, options: u64) -> Option<Obj>
     @objc("newBufferWithBytes:length:options:") priv fn buffer_of(device: Obj, @ptr xs: [f32], bytes: u64, options: u64) -> Option<Obj>

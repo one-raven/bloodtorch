@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, or 99.39% with convolution, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. GLiDE and DistilBERT also run on a Mac's GPU.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, or 99.44% with convolution, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. GLiDE, DistilBERT and the convolution model also run on a Mac's GPU.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -57,14 +57,14 @@ Matrix products use Accelerate in both. Blood's own `blas.Ref` is about 500x slo
 
 A closure is only built into a loop, where SIMD can reach it, if the function taking it is `@inline`, calls it from one place, and has no `from {}` on the closure's type.
 
-On the GPU, against PyTorch on the same one: teaching DistilBERT takes 22 ms a step against 52, GLiDE takes 10% less time and DistilBERT 5% less. [docs/gpu.md](docs/gpu.md) has the details. MNIST and the news classifier don't use the GPU yet.
+On the GPU, against PyTorch on the same one: teaching DistilBERT takes 22 ms a step against 52, GLiDE takes 10% less time and DistilBERT 5% less. [docs/gpu.md](docs/gpu.md) has the details. The digit filters train in 0.47 s a pass against 0.48. The news classifier doesn't use the GPU yet, and the plain MNIST model is too small to gain.
 
 Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantization, ONNX, Python bindings.
 
 ## Commands
 
 ```sh
-blood test                 # 308 tests, 191 of them generated from PyTorch's answers
+blood test                 # 310 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution

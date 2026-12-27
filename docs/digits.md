@@ -6,14 +6,17 @@
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train
 ./mnist-train data              # the plain model
-./mnist-train --filters data    # the one with filters
+./mnist-train --filters data    # the one with filters, on the GPU if there is one
+./mnist-train --cpu --filters data
 ./mnist-train read photo.jpg    # which digit is in your own picture
 ```
 
 | | Weights | Right, of 10,000 test images | Time for each of 5 passes |
 |---|---|---|---|
 | Plain | 101,770 | 9,774 (97.74%) | 0.1 s |
-| Filters | 50,186 | 9,939 (99.39%) | 2.9 s |
+| Filters | 50,186 | 9,944 (99.44%) | 0.5 s on the GPU, 2.8 s without |
+
+The GPU and CPU round a little differently, so they end up with slightly different weights. The CPU's get 9,939 right. That gap is luck, not skill.
 
 ## How it works
 
@@ -87,9 +90,11 @@ Before steps 1 to 3 were added, the first imitation photos got 93. It hasn't bee
 
 ## Does it match PyTorch?
 
-PyTorch gets the same 9,939 from the weights Blood wrote, and `blood test` checks the results and gradients of both operations against PyTorch's.
+PyTorch gets the same 9,944 from the weights Blood wrote. `blood test` checks the results and gradients of both operations against PyTorch's, and the GPU's against the CPU's.
 
-The time for one pass over the training images, on an M4 Max, without bending them on either side. PyTorch has two ways to lay out images in memory, and this is the faster one for it:
+**On the GPU**, a pass over the training images takes Blood 466 to 481 ms, and PyTorch 483. That's too close to call either one faster. Blood's time includes bending the images, which costs nothing extra, because the CPU does it while the GPU works on earlier batches. PyTorch's leaves bending out, and starts with every image already on the GPU. [Using the GPU](gpu.md#filters) says how it works.
+
+**On the CPU**, on an M4 Max, without bending them on either side. PyTorch has two ways to lay out images in memory, and this is the faster one for it:
 
 | Blood, up to 4 threads | PyTorch, 1 | PyTorch, 4 | PyTorch, 6 | PyTorch, 12 |
 |---|---|---|---|---|
@@ -97,7 +102,7 @@ The time for one pass over the training images, on an M4 Max, without bending th
 
 So Blood takes 8% less time with the same number of threads, and PyTorch wins by 3% if it uses 12. `tools/verify_filters.py` measures this.
 
-These made the most difference to Blood's time:
+These made the most difference to Blood's time on the CPU:
 
 - **One matrix product for the whole batch**, instead of one for each image.
 - **Copying whole images, not rows.** With padding that keeps the size, the numbers at one place in every patch are just the image, shifted.
@@ -109,4 +114,3 @@ These made the most difference to Blood's time:
 - **It only knows digits like MNIST's**: 28 x 28, centred, light on dark. It always picks one, even for a letter.
 - **`read` expects one digit on a plain background.** Lines on the paper, a table's edge or a second digit all count as ink. It opens PNG, JPEG, WebP, GIF and BMP files, but not HEIC, which iPhones use unless you choose "Most Compatible" in the camera's settings.
 - **Filters are square**, and pooling takes no padding.
-- **It doesn't use the GPU.**

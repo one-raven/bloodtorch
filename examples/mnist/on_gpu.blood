@@ -1,0 +1,84 @@
+namespace mnist
+
+/// How many steps to line up before waiting for the GPU. Each one holds on to its images until then.
+const ROUND: u64 = 128
+
+/// The model with filters, on the GPU.
+pub struct OnGpu {
+    priv gpu: metal.Gpu
+    priv layers: Layers
+    priv weights: metal.Params
+    priv adam: metal.Adam
+    /// The losses added up since `take_loss`, for each place in a batch.
+    priv losses: metal.Array
+    priv steps: u64
+}
+
+/// Copies a model to the GPU. It gives nothing without a GPU, or for the plain model, which is too small to gain from one.
+pub fn OnGpu.new(c: Classifier, params: bloodtorch.Params<f32>) -> Option<OnGpu> needs { metal.Sys } fails { metal.Error } {
+    let .Filters { first, second, scores } = c else { return .None }
+    let .Some(found) = move metal.unless(false)? else { return .None }
+    let g = move found
+    g.batch = 32
+    let weights = metal.Params.new(mut g, params)?
+    let adam = metal.Adam.new(mut g, weights, bloodtorch.optim.Adam.Options {})?
+    let losses = g.keep_zeros(BATCH, 1)?
+    .Some(OnGpu { gpu: g, layers: Layers { first, second, scores }, weights, adam, losses, steps: 0 })
+}
+
+priv struct Layers { first: bloodtorch.nn.Conv2d, second: bloodtorch.nn.Conv2d, scores: bloodtorch.nn.Linear }
+
+/// `Classifier.forward`.
+priv fn forward(m: Layers, mut t: metal.Tape, mut g: metal.Gpu, pixels: [f32]) -> metal.Var needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+    let sent = g.upload(pixels, 784)?
+    let x = t.images(sent, 28, 28)
+    for layer in [m.first, m.second] {
+        let found = t.convolve(mut g, layer, x)?
+        let small = t.max_pool(mut g, found, 2)?
+        x = metal.Images { of: t.relu(mut g, small.of)?, ..small }
+    }
+    let flat = t.flatten(mut g, x)?
+    t.linear(mut g, m.scores, flat)?
+}
+
+/// Lines up a step on one batch of images. It doesn't wait, so the CPU can get the next batch ready meanwhile.
+pub fn OnGpu.learn(mut m: OnGpu, pixels: [f32], labels: [i64], rate: f64) needs { metal.Sys } fails { metal.Error, bloodtorch.Error } requires labels.len() == BATCH {
+    let start = m.gpu.mark()
+    let t = m.weights.to_tape()
+    let scores = forward(m.layers, mut t, mut m.gpu, pixels)?
+    let losses = t.cross_entropy(mut m.gpu, scores, labels)?
+    m.gpu.add_here(m.losses, t.value(losses))?
+    m.adam.set_rate(rate)
+    let grads = t.backward(mut m.gpu, losses)?
+    m.adam.step(mut m.gpu, m.weights, grads)?
+    m.gpu.rewind(start)
+    m.steps += 1
+    if m.steps % ROUND == 0 { m.gpu.finish()? }
+}
+
+/// The losses of every image since the last call, added up.
+pub fn OnGpu.take_loss(mut m: OnGpu) -> f64 needs { metal.Sys } fails { metal.Error } {
+    let total: f64 = 0.0
+    for x in m.gpu.read(m.losses)? { total += x.to_f64() }
+    m.gpu.clear(m.losses)?
+    total
+}
+
+/// `Classifier.count_correct`.
+pub fn OnGpu.count_correct(mut m: OnGpu, data: Dataset) -> u64 needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+    let (right, from): (u64, u64) = (0, 0)
+    let xs = data.images.as_slice()
+    while from < data.labels.len() {
+        let to = std.num.min(from + READING, data.labels.len())
+        let t = m.weights.to_tape()
+        let scores = forward(m.layers, mut t, mut m.gpu, xs[from * 784..to * 784])?
+        let guesses = bloodtorch.Tensor.from_vec(m.gpu.read(t.value(scores))?, [to - from, 10])?.argmax([1], .Drop)?
+        for i in from..to { if guesses.as_slice()[i - from] == data.labels[i] { right += 1 } }
+        m.gpu.finish()?
+        from = to
+    }
+    right
+}
+
+/// Copies the weights back, to save them.
+pub fn OnGpu.read_into(mut m: OnGpu, mut params: bloodtorch.Params<f32>) needs { metal.Sys } fails { metal.Error, bloodtorch.Error } { m.weights.read_into(mut m.gpu, mut params)? }

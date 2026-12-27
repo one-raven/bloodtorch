@@ -4,14 +4,15 @@ namespace metal
 @derive(Copy, Eq)
 pub struct Var { priv id: u64 }
 
-/// `bloodtorch.Tape` for the GPU, with the operations that DistilBERT needs. It records each one as it runs, so
+/// `bloodtorch.Tape` for the GPU, with the operations that DistilBERT and the digit filters need. It records each one as it runs, so
 /// `backward` can work out gradients. Make one for each training step, and call `Gpu.finish` when done with it.
 pub struct Tape {
     priv nodes: Vec<Node>
     priv picks: Vec<Pick>
 }
 
-priv struct Node { value: Array, op: Op }
+/// `tracked` says whether it needs a gradient.
+priv struct Node { value: Array, op: Op, tracked: bool }
 
 /// The rows of a table that a tape uses.
 priv struct Pick { param: bloodtorch.Param, rows: Vec<u64>, values: Var }
@@ -19,6 +20,8 @@ priv struct Pick { param: bloodtorch.Param, rows: Vec<u64>, values: Var }
 /// How a node was made, with whatever its gradient needs beyond the values themselves.
 priv enum Op {
     Leaf
+    /// Something that doesn't get a gradient.
+    Constant
     Add { a: Var, b: Var }
     Times { x: Var, weight: Var }
     Relu { x: Var }
@@ -26,6 +29,12 @@ priv enum Op {
     Take { x: Var, rows: Vec<u64> }
     Normalize { x: Var, weight: Var, bias: Var, epsilon: f64 }
     Attend { q: Var, k: Var, v: Var, heads: u64, worked: Vec<Worked> }
+    /// The same numbers in rows of another length.
+    InRows { x: Var }
+    Unfold { x: Var, grid: Grid }
+    Pool { x: Var, grid: Grid }
+    /// Images with `pixels` rows each.
+    Flatten { x: Var, pixels: u64 }
     /// `by_scores` is already the gradient.
     CrossEntropy { scores: Var, by_scores: Array }
 }
@@ -35,8 +44,21 @@ priv enum Op {
 priv struct Worked { block: Block, q: Array, k: Array, v: Array, weights: Array }
 
 priv fn Tape.push(mut t: Tape, value: Array, move op: Op) -> Var {
-    t.nodes.push(Node { value, op })
+    let tracked = t.tracks(op)
+    t.nodes.push(Node { value, op, tracked })
     Var { id: t.nodes.len() - 1 }
+}
+
+/// Whether any operand needs a gradient, so the result does too. Only operations on images can start from constants alone.
+priv fn Tape.tracks(t: Tape, op: Op) -> bool {
+    match op {
+        .Constant => false
+        .Unfold { x, .. } => t.nodes[x.id].tracked
+        .Pool { x, .. } => t.nodes[x.id].tracked
+        .Flatten { x, .. } => t.nodes[x.id].tracked
+        .Relu { x } => t.nodes[x.id].tracked
+        _ => true
+    }
 }
 
 pub fn Tape.value(t: Tape, v: Var) -> Array { t.nodes[v.id].value }
@@ -121,6 +143,43 @@ pub fn Tape.cross_entropy(mut t: Tape, mut g: Gpu, scores: Var, classes: [i64]) 
     t.push(losses, .CrossEntropy { scores, by_scores })
 }
 
+// ---- images
+
+/// Puts images on a tape. `pixels` has all of an image's numbers in order, one image after the other, and they have one channel.
+/// They don't get a gradient.
+pub fn Tape.images(mut t: Tape, pixels: Array, height: u64, width: u64) -> Images requires pixels.rows * pixels.cols % (height * width) == 0 {
+    Images { of: t.push(in_rows(pixels, 1), .Constant), height, width }
+}
+
+/// A `Conv2d` layer.
+pub fn Tape.convolve(mut t: Tape, mut g: Gpu, l: bloodtorch.nn.Conv2d, x: Images) -> Images needs { Sys } fails { Error, bloodtorch.Error } {
+    let (from, weight) = (t.value(x.of), t.value(t.param(l.weight)))
+    let shape = bloodtorch.Patches { size: weight.cols, stride: l.stride, padding: l.padding }
+    let s = grid_of(shape, from.cols, x.height, x.width)?
+    let lifted = unfold(mut g, from, s)?
+    let patches = t.push(lifted, .Unfold { x: x.of, grid: s })
+    let filters = t.push(in_rows(weight, lifted.cols), .InRows { x: t.param(l.weight) })
+    let found = t.times(mut g, patches, filters)?
+    Images { of: t.add(mut g, found, t.param(l.bias))?, height: s.down, width: s.across }
+}
+
+/// The largest number in each square of `size` x `size`. Squares don't overlap, and any that hang over the edge are left out.
+pub fn Tape.max_pool(mut t: Tape, mut g: Gpu, x: Images, size: u64) -> Images needs { Sys } fails { Error, bloodtorch.Error } {
+    let from = t.value(x.of)
+    let s = grid_of(bloodtorch.Patches { size, stride: size }, from.cols, x.height, x.width)?
+    let out = room(mut g, from.rows / (x.height * x.width) * s.down * s.across, from.cols)?
+    run(mut g, .Pool, settings(s), [from, out], table(out.cols, out.rows))?
+    Images { of: t.push(out, .Pool { x: x.of, grid: s }), height: s.down, width: s.across }
+}
+
+/// A row for each image, with one whole channel after another, as `bloodtorch` has them.
+pub fn Tape.flatten(mut t: Tape, mut g: Gpu, x: Images) -> Var needs { Sys } fails { Error } {
+    let from = t.value(x.of)
+    let pixels = x.height * x.width
+    let turned = turn_each(mut g, from, pixels)?
+    t.push(in_rows(turned, pixels * from.cols), .Flatten { x: x.of, pixels })
+}
+
 // ---- gradients
 
 /// What `backward` found: a gradient for each value that affects the result.
@@ -151,24 +210,21 @@ priv fn accumulate(mut g: Gpu, mut each: Vec<Option<Array>>, v: Var, by: Array) 
     each[v.id] = .Some(if each[v.id] is .Some(so_far) { g.add(so_far, by)? } else { by })
 }
 
-priv fn sum_rows(mut g: Gpu, x: Array) -> Array needs { Sys } fails { Error } {
-    let out = room(mut g, 1, x.cols)?
-    run(mut g, .SumRows, [x.cols.to_u32(), x.rows.to_u32()], [x, out], teams(x.cols))?
-    out
-}
-
 /// Adds one node's share to the gradient of each of its operands.
 priv fn Tape.spread(t: Tape, mut g: Gpu, id: u64, by: Array, mut each: Vec<Option<Array>>) needs { Sys } fails { Error } {
     match t.nodes[id].op {
         .Leaf => {}
+        .Constant => {}
         .Add { a, b } => {
             accumulate(mut g, mut each, a, by)?
             let own = if t.value(b).rows == by.rows { by } else { sum_rows(mut g, by)? }
             accumulate(mut g, mut each, b, own)?
         }
         .Times { x, weight } => {
-            let by_x = g.product(Factor { of: by }, Factor { of: t.value(weight) }, 1)?
-            accumulate(mut g, mut each, x, by_x)?
+            if t.nodes[x.id].tracked {
+                let by_x = g.product(Factor { of: by }, Factor { of: t.value(weight) }, 1)?
+                accumulate(mut g, mut each, x, by_x)?
+            }
             let by_weight = g.product(Factor { of: by, turned: true }, Factor { of: t.value(x) }, 1)?
             accumulate(mut g, mut each, weight, by_weight)?
         }
@@ -215,6 +271,22 @@ priv fn Tape.spread(t: Tape, mut g: Gpu, id: u64, by: Array, mut each: Vec<Optio
             accumulate(mut g, mut each, q, by_q)?
             accumulate(mut g, mut each, k, by_k)?
             accumulate(mut g, mut each, v, by_v)?
+        }
+        .InRows { x } => accumulate(mut g, mut each, x, in_rows(by, t.value(x).cols))?
+        .Unfold { x, grid } => {
+            let own = fold(mut g, by, grid)?
+            accumulate(mut g, mut each, x, own)?
+        }
+        .Pool { x, grid } => {
+            let from = t.value(x)
+            let own = room(mut g, from.rows, from.cols)?
+            if grid.height % grid.size != 0 || grid.width % grid.size != 0 { g.clear(own)? }
+            run(mut g, .PoolBack, settings(grid), [by, from, own], table(from.cols, by.rows))?
+            accumulate(mut g, mut each, x, own)?
+        }
+        .Flatten { x, pixels } => {
+            let own = turn_each(mut g, in_rows(by, pixels), t.value(x).cols)?
+            accumulate(mut g, mut each, x, own)?
         }
         .CrossEntropy { .. } => {}
     }
@@ -281,7 +353,7 @@ pub fn Params.read_into(p: Params, mut g: Gpu, mut to: bloodtorch.Params<f32>) n
 }
 
 /// A new tape that starts with every weight. They aren't copied.
-pub fn Params.to_tape(p: Params) -> Tape { Tape { nodes: [Node { value, op: .Leaf } for value in p.values], picks: [] } }
+pub fn Params.to_tape(p: Params) -> Tape { Tape { nodes: [Node { value, op: .Leaf, tracked: true } for value in p.values], picks: [] } }
 
 /// Where a tape made by `Params.to_tape` keeps this weight.
 pub fn Tape.param(t: Tape, p: bloodtorch.Param) -> Var { Var { id: p.id } }

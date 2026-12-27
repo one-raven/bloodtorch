@@ -4,7 +4,14 @@ namespace metal
 @derive(Copy)
 pub struct Factor { pub of: Array, pub turned: bool = false }
 
-/// The matrix product, by Apple's kernel. With `count` above 1, each array holds that many matrices, one after the other.
+/// The longest rows that `short_product` multiplies, and the most numbers that `tall_product` works out. Past these, Apple's kernel wins.
+const SHORT: u64 = 16
+const SMALL: u64 = 512
+/// When two arrays are at least this tall, Apple's kernel is quicker with them cut into parts.
+const TALL: u64 = 4_096
+const PARTS: u64 = 16
+
+/// The matrix product. With `count` above 1, each array holds that many matrices, one after the other.
 pub fn Gpu.product(mut g: Gpu, a: Factor, b: Factor, count: u64) -> Array needs { Sys } fails { Error }
     requires count > 0 && a.of.rows % count == 0 && b.of.rows % count == 0
 {
@@ -12,6 +19,13 @@ pub fn Gpu.product(mut g: Gpu, a: Factor, b: Factor, count: u64) -> Array needs 
     let (rows, inner) = if a.turned { (a.of.cols, a_rows) } else { (a_rows, a.of.cols) }
     let (other, cols) = if b.turned { (b.of.cols, b_rows) } else { (b_rows, b.of.cols) }
     assert inner == other
+    // Apple's kernel is the fastest for most shapes, but takes up to three times as long as ours for these two.
+    if count == 1 && !a.turned && b.turned && inner <= SHORT { return short_product(mut g, a.of, b.of)? }
+    if count == 1 && a.turned && !b.turned && rows * cols <= SMALL && inner > 0 { return tall_product(mut g, a.of, b.of)? }
+    if count == 1 && a.turned && !b.turned && inner >= TALL && inner % PARTS == 0 {
+        let parts = g.product(a, b, PARTS)?
+        return in_rows(sum_rows(mut g, in_rows(parts, rows * cols))?, cols)
+    }
     let out = room(mut g, rows * count, cols)?
     if rows * cols == 0 { return out }
     let c = line_up(mut g)?
@@ -23,6 +37,35 @@ pub fn Gpu.product(mut g: Gpu, a: Factor, b: Factor, count: u64) -> Array needs 
     Sys.encode_product(p, c, left, right, to)
     for o in [left, right, to, p] { Sys.release(o) }
     out
+}
+
+priv fn short_product(mut g: Gpu, x: Array, weight: Array) -> Array needs { Sys } fails { Error } {
+    let out = room(mut g, x.rows, weight.rows)?
+    run(mut g, .ShortProduct, [x.cols.to_u32(), weight.rows.to_u32()], [x, weight, out], table(out.cols, out.rows))?
+    out
+}
+
+/// The transpose of `a` times `b`.
+priv fn tall_product(mut g: Gpu, a: Array, b: Array) -> Array needs { Sys } fails { Error } {
+    let parts = room(mut g, (a.rows + TOGETHER - 1) / TOGETHER, a.cols * b.cols)?
+    run(mut g, .TallProduct, [a.cols.to_u32(), b.cols.to_u32(), TOGETHER.to_u32(), a.rows.to_u32()], [a, b, parts], table(parts.cols, parts.rows))?
+    in_rows(sum_rows(mut g, parts)?, b.cols)
+}
+
+/// How many rows one thread adds up.
+const TOGETHER: u64 = 32
+
+/// Each column's total. It takes a few rounds, each leaving fewer rows, so that many threads can help.
+priv fn sum_rows(mut g: Gpu, x: Array) -> Array needs { Sys } fails { Error } {
+    let sum = x
+    while true {
+        let out = room(mut g, std.num.max((sum.rows + TOGETHER - 1) / TOGETHER, 1), x.cols)?
+        // The kernel reads its settings as three numbers, which take the space of four.
+        run(mut g, .SumRows, [x.cols.to_u32(), TOGETHER.to_u32(), sum.rows.to_u32(), 0], [sum, out], table(out.cols, out.rows))?
+        sum = out
+        if sum.rows == 1 { break }
+    }
+    sum
 }
 
 priv fn matrix(x: Array, count: u64) -> Obj needs { Sys } {

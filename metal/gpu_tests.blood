@@ -21,7 +21,7 @@ test "products match the CPU, turned or not, one or many at a time" {
     provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
         let g = metal.Gpu.open()?
         let rng = std.rand.seeded(1)
-        for (m, k, n) in [(1u64, 5u64, 3u64), (7, 33, 40), (65, 64, 31)] {
+        for (m, k, n) in [(1u64, 5u64, 3u64), (7, 33, 40), (65, 64, 31), (5, 2000, 9), (70, 16, 33), (24, 4096, 25), (24, 4097, 25)] {
             let (a, b) = (random(mut rng, m, k), random(mut rng, k, n))
             let want = a.matmul(b)?
             let (a2, b2) = (a.view().transpose(0, 1)?.to_tensor(), b.view().transpose(0, 1)?.to_tensor())
@@ -29,7 +29,8 @@ test "products match the CPU, turned or not, one or many at a time" {
                 for (y, turn_y) in [(send(mut g, b)?, false), (send(mut g, b2)?, true)] {
                     let out = g.product(metal.Factor { of: x, turned: turn_x }, metal.Factor { of: y, turned: turn_y }, 1)?
                     assert out.rows == m && out.cols == n
-                    assert gap(g.read(out)?, want.as_slice()) < 0.000_002
+                    // Adding up more numbers rounds more.
+                    assert gap(g.read(out)?, want.as_slice()) < if k < 2000 { 0.000_002 } else { 0.000_005 }
                 }
             }
         }
@@ -307,6 +308,79 @@ test "moving a model to the GPU keeps every weight and frees the originals" {
             assert got.rows * got.cols == want.len()
             assert g.read(got)? == want.as_slice()
         }
+        g.close()?
+    }
+}
+
+/// Two rounds of filters and pooling, then scores, for images of 13 x 11.
+priv struct Look { first: bloodtorch.nn.Conv2d, second: bloodtorch.nn.Conv2d, scores: bloodtorch.nn.Linear, square: u64 }
+
+test "filters and pooling match the CPU, both ways" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        // The last number is how many scores each image ends up with before the linear layer. Some sizes leave a strip that no
+        // square or patch covers.
+        for (one, two, square, left) in [
+            (bloodtorch.nn.Conv2d.Options { size: 3, padding: 1 }, bloodtorch.nn.Conv2d.Options { size: 3, padding: 1 }, 2u64, 6u64 * 3 * 2)
+            (bloodtorch.nn.Conv2d.Options { size: 2, stride: 2, padding: 1 }, bloodtorch.nn.Conv2d.Options { size: 3, stride: 2, padding: 2 }, 1, 6 * 5 * 4)
+            (bloodtorch.nn.Conv2d.Options { size: 4 }, bloodtorch.nn.Conv2d.Options { size: 1 }, 3, 6 * 3 * 2)
+        ] {
+            let rng = std.rand.seeded(7)
+            let p = bloodtorch.Params.new<f32>()
+            let m = Look {
+                first: bloodtorch.nn.Conv2d.new<f32>(mut p, mut rng, "a", 1, 5, one)
+                second: bloodtorch.nn.Conv2d.new<f32>(mut p, mut rng, "b", 5, 6, two)
+                scores: bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "c", left, 3)
+                square
+            }
+            let pixels = random(mut rng, 3, 143)
+
+            let t = p.to_tape()
+            let flat = t.constant(pixels.view().to_tensor())
+            let x = t.reshape(flat, [3, 1, 13, 11])?
+            // The last case has nothing left to pool the second time.
+            for (layer, last) in [(m.first, false), (m.second, true)] {
+                let found = layer.forward(mut t, x)?
+                x = if last && square == 3 { t.max_pool2d(found, 1, 1)? } else { t.max_pool2d(found, square, square)? }
+            }
+            let flat = t.reshape(x, [3, left.to_i64()])?
+            let scores = m.scores.forward(mut t, flat)?
+            let loss = t.cross_entropy(scores, CLASSES)?
+            let grads = t.backward(loss)?
+
+            let ours = metal.Params.new(mut g, p)?
+            let u = ours.to_tape()
+            let y = u.images(send(mut g, pixels)?, 13, 11)
+            for (layer, last) in [(m.first, false), (m.second, true)] {
+                let found = u.convolve(mut g, layer, y)?
+                y = u.max_pool(mut g, found, if last && square == 3 { 1 } else { square })?
+            }
+            let flat2 = u.flatten(mut g, y)?
+            assert u.value(flat2).cols == left
+            let scores2 = u.linear(mut g, m.scores, flat2)?
+            let losses = u.cross_entropy(mut g, scores2, CLASSES)?
+            assert gap(g.read(u.value(flat2))?, t.value(flat).as_slice()) < 0.000_002
+            assert gap(g.read(u.value(scores2))?, t.value(scores).as_slice()) < 0.000_002
+            let vars = [u.param(p.at(i)) for i in 0..p.len()]
+            let found = u.backward(mut g, losses)?
+            for i in 0..p.len() {
+                let (.Some(want), .Some(got)) = (grads.get_view(p.at(i).var()), found.get(vars[i])) else { assert false; return }
+                assert gap(g.read(got)?, want.as_slice()) < 0.000_005
+            }
+            g.finish()?
+        }
+        g.close()?
+    }
+}
+
+test "the first of several equal numbers gets the whole gradient on the GPU too" {
+    provide { metal.Sys } {
+        let g = metal.Gpu.open()?
+        let x = g.upload([0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 3.0, 3.0], 1)?
+        let s = grid_of(bloodtorch.Patches { size: 2, stride: 2 }, 1, 2, 4)?
+        let (by, out) = (g.upload([5.0, 7.0], 1)?, room(mut g, 8, 1)?)
+        run(mut g, .PoolBack, settings(s), [by, x, out], table(1, 2))?
+        assert g.read(out)? == [5.0, 0.0, 0.0, 7.0, 0.0, 0.0, 0.0, 0.0]
         g.close()?
     }
 }

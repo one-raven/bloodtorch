@@ -112,6 +112,15 @@ kernel void weigh(constant Weigh &s [[buffer(0)]], device float *x [[buffer(1)]]
     for (uint i = at.x; i < s.cols; i += LANES) x[i] /= total;
 }
 
+// `x` times the transpose of `weight`, for short rows. `size` is how long they are, and how many `weight` has.
+kernel void short_product(constant uint2 &size [[buffer(0)]], device const float *x [[buffer(1)]], device const float *weight [[buffer(2)]],
+                          device float *out [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    x += at.y * size.x; weight += at.x * size.x;
+    float total = 0;
+    for (uint i = 0; i < size.x; i++) total += x[i] * weight[i];
+    out[at.y * size.y + at.x] = total;
+}
+
 // ---- for training
 
 kernel void gelu_back(device const float *g [[buffer(1)]], device const float *x [[buffer(2)]], device float *out [[buffer(3)]], uint i [[thread_position_in_grid]]) {
@@ -122,12 +131,22 @@ kernel void relu_back(device const float *g [[buffer(1)]], device const float *x
     out[i] = x[i] > 0.0f ? g[i] : 0.0f;
 }
 
-// Each column's total.
-kernel void sum_rows(constant uint2 &size [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+// Adds up every `size.y` rows, so a long table gets shorter. There are `size.z` rows.
+kernel void sum_rows(constant uint3 &size [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
     float total = 0;
-    for (uint r = at.x; r < size.y; r += LANES) total += x[r * size.x + at.y];
-    total = simd_sum(total);
-    if (at.x == 0) out[at.y] = total;
+    for (uint r = at.y * size.y; r < min((at.y + 1) * size.y, size.z); r++) total += x[r * size.x + at.x];
+    out[at.y * size.x + at.x] = total;
+}
+
+struct Tall { uint a_cols, b_cols, together, rows; };
+
+// The transpose of `a` times `b`, for a small result. Each row of `out` is what `together` rows add to it, for `sum_rows` to add up.
+kernel void tall_product(constant Tall &s [[buffer(0)]], device const float *a [[buffer(1)]], device const float *b [[buffer(2)]],
+                         device float *out [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    uint i = at.x / s.b_cols, j = at.x % s.b_cols;
+    float total = 0;
+    for (uint r = at.y * s.together; r < min((at.y + 1) * s.together, s.rows); r++) total += a[r * s.a_cols + i] * b[r * s.b_cols + j];
+    out[at.y * s.a_cols * s.b_cols + at.x] = total;
 }
 
 // The gradient of `normalize_rows` for its input, and `pull`, whose columns add up to the weight's gradient.
@@ -201,4 +220,72 @@ kernel void adam_rows(constant Adam &s [[buffer(0)]], device float *x [[buffer(1
 kernel void clear(device float *x [[buffer(1)]], uint i [[thread_position_in_grid]]) { x[i] = 0.0f; }
 
 kernel void copy(device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint i [[thread_position_in_grid]]) { out[i] = x[i]; }
+
+// ---- images, with a row for each pixel. The settings are `Grid` in images.blood.
+
+struct Grid { uint channels, height, width, size, stride, padding, down, across; };
+
+// Each thread copies one channel of one patch.
+kernel void unfold(constant Grid &s [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    uint area = s.size * s.size, patches = s.down * s.across, patch = at.y % patches;
+    // Zeros round the image have places below zero, which wrap to huge ones.
+    uint top = patch / s.across * s.stride - s.padding, left = patch % s.across * s.stride - s.padding;
+    x += at.y / patches * s.height * s.width * s.channels + at.x;
+    out += (at.y * s.channels + at.x) * area;
+    for (uint y = top; y != top + s.size; y++) {
+        for (uint i = left; i != left + s.size; i++) *out++ = y < s.height && i < s.width ? x[(y * s.width + i) * s.channels] : 0.0f;
+    }
+}
+
+// Each number of an image is the total of its places in the patches that cover it.
+kernel void fold(constant Grid &s [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    uint area = s.size * s.size, pixels = s.height * s.width, pixel = at.y % pixels;
+    uint y = pixel / s.width + s.padding, i = pixel % s.width + s.padding;
+    // The first and last patches, down and across, that reach this far.
+    uint2 first = uint2(y < s.size ? 0 : (y - s.size) / s.stride + 1, i < s.size ? 0 : (i - s.size) / s.stride + 1);
+    uint2 last = min(uint2(y, i) / s.stride + 1, uint2(s.down, s.across));
+    x += at.y / pixels * s.down * s.across * s.channels * area + at.x * area;
+    float total = 0;
+    for (uint d = first.x; d < last.x; d++) {
+        for (uint a = first.y; a < last.y; a++) total += x[(d * s.across + a) * s.channels * area + (y - d * s.stride) * s.size + i - a * s.stride];
+    }
+    out[at.y * s.channels + at.x] = total;
+}
+
+kernel void pool(constant Grid &s [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    uint square = at.y % (s.down * s.across), image = at.y / (s.down * s.across);
+    device const float *corner = x + ((image * s.height + square / s.across * s.size) * s.width + square % s.across * s.size) * s.channels + at.x;
+    float top = corner[0];
+    for (uint y = 0; y < s.size; y++) {
+        for (uint i = 0; i < s.size; i++) top = max(top, corner[(y * s.width + i) * s.channels]);
+    }
+    out[at.y * s.channels + at.x] = top;
+}
+
+// The whole gradient goes to the first of the largest numbers in each square. Each thread fills in one square, and any strip that
+// no square covers has to be zero already.
+kernel void pool_back(constant Grid &s [[buffer(0)]], device const float *g [[buffer(1)]], device const float *x [[buffer(2)]], device float *out [[buffer(3)]],
+                      uint2 at [[thread_position_in_grid]]) {
+    uint square = at.y % (s.down * s.across), image = at.y / (s.down * s.across);
+    uint corner = ((image * s.height + square / s.across * s.size) * s.width + square % s.across * s.size) * s.channels + at.x;
+    uint best = corner;
+    for (uint y = 0; y < s.size; y++) {
+        for (uint i = 0; i < s.size; i++) {
+            uint here = corner + (y * s.width + i) * s.channels;
+            if (x[here] > x[best]) best = here;
+        }
+    }
+    for (uint y = 0; y < s.size; y++) {
+        for (uint i = 0; i < s.size; i++) {
+            uint here = corner + (y * s.width + i) * s.channels;
+            out[here] = here == best ? g[at.y * s.channels + at.x] : 0.0f;
+        }
+    }
+}
+
+// Swaps the rows and columns of each matrix. `size` is how many rows and columns they have.
+kernel void turn_each(constant uint2 &size [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    uint which = at.y / size.y, col = at.y % size.y;
+    out[at.y * size.x + at.x] = x[(which * size.x + at.x) * size.y + col];
+}
 "#

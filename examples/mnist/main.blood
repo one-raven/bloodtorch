@@ -109,14 +109,17 @@ priv fn read(paths: [str]) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tas
 }
 
 /// `mnist read IMAGE...` says which digit is in each picture, with the model that `mnist --filters` trained.
-/// `mnist [--filters] [DATA_DIR]` trains on MNIST, reports accuracy and writes `mnist.safetensors`, or `filters.safetensors`.
-pub fn main() -> u8 fails { DataError, std.sys.IoError, image.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
-    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
+/// `mnist [--cpu] [--filters] [DATA_DIR]` trains on MNIST, reports accuracy and writes `mnist.safetensors`, or
+/// `filters.safetensors`. Filters train on the GPU if there is one, unless `--cpu` comes first.
+pub fn main() -> u8 fails { DataError, metal.Error, std.sys.IoError, image.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    provide { std.sys.Host, metal.Sys, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
         if args.len() > 1 && args[0] == "read" {
             read(args[1..args.len()])?
             return 0
         }
+        let cpu = args.len() > 0 && args[0] == "--cpu"
+        if cpu { args = args[1..args.len()].to_vec() }
         let filters = args.len() > 0 && args[0] == "--filters"
         if filters { args = args[1..args.len()].to_vec() }
         let dir = if args.len() > 0 { args[0].clone() } else { "data" }
@@ -129,6 +132,7 @@ pub fn main() -> u8 fails { DataError, std.sys.IoError, image.Error, bloodtorch.
         let adam = bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options {})
         std.sys.Stdio.write_out("${params.element_count()} weights, ${train.labels.len()} training images\n")?
 
+        let fast = if cpu { Option<OnGpu>.None } else { OnGpu.new(model, params)? }
         let order = [i for i in 0..train.labels.len()]
         for epoch in 1..=EPOCHS {
             let start = std.perf.now_ns()
@@ -138,18 +142,41 @@ pub fn main() -> u8 fails { DataError, std.sys.IoError, image.Error, bloodtorch.
             for b in 0..batches {
                 let picks = order[b * BATCH..(b + 1) * BATCH]
                 let labels = [train.labels[i] for i in picks]
-                let t = params.to_tape()
                 let images = train.images.view().index_select(0, picks)?
                 if filters { images = bend_all(images, mut rng)? }
+                let rate = FILTER_RATE * (1.0 - ((epoch - 1) * batches + b).to_f64() / (EPOCHS * batches).to_f64())
+                if move fast is .Some(found) {
+                    let m = move found
+                    m.learn(images.as_slice(), labels, rate)?
+                    fast = .Some(move m)
+                    continue
+                }
+                fast = .None
+                let t = params.to_tape()
                 let x = t.constant(move images)
                 let scores = model.forward(mut t, x)?
                 let loss = t.cross_entropy(scores, labels)?
-                if filters { adam.set_rate(FILTER_RATE * (1.0 - ((epoch - 1) * batches + b).to_f64() / (EPOCHS * batches).to_f64())) }
+                if filters { adam.set_rate(rate) }
                 adam.step(mut params, t.backward(loss)?)
                 total += t.value(loss).item()?.to_f64()
             }
+            // The GPU keeps the losses until they're wanted, because asking for them means waiting.
+            if move fast is .Some(found) {
+                let m = move found
+                total = m.take_loss()? / BATCH.to_f64()
+                fast = .Some(move m)
+            } else { fast = .None }
             let ms = (std.perf.now_ns() - start) / 1_000_000
-            let right = model.count_correct(params, held_out)?
+            let right: u64 = 0
+            if move fast is .Some(found) {
+                let m = move found
+                right = m.count_correct(held_out)?
+                m.read_into(mut params)?
+                fast = .Some(move m)
+            } else {
+                fast = .None
+                right = model.count_correct(params, held_out)?
+            }
             std.sys.Stdio.write_out("epoch $epoch: loss ${total / batches.to_f64()}, $right of ${held_out.labels.len()} test images right, $ms ms\n")?
         }
         std.sys.Fs.write(if filters { "filters.safetensors" } else { "mnist.safetensors" }, bloodtorch.safetensors.encode(params).into_vec())?

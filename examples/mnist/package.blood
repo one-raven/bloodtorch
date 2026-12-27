@@ -4,6 +4,7 @@ Package {
     entry: "mnist.main"
     deps: [
         Dep { name: "bloodtorch" }
+        Dep { name: "metal", allow_ffi: true }
         Dep { name: "image", source: .Blood }
         Dep { name: "blas", source: .Blood }
         Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
