@@ -1,0 +1,31 @@
+namespace teach
+
+/// The first row of the file that `compare` writes.
+const SPLIT: str = "row,text,first,second"
+
+/// The places where two labelled lists of the same texts have different labels.
+pub fn differences(a: Examples, b: Examples) -> Vec<u64> fails { DataError } {
+    if a.texts.len() != b.texts.len() { fail .OtherTexts { row: std.num.min(a.texts.len(), b.texts.len()) + 2 } }
+    for i in 0..a.texts.len() { if a.texts[i] != b.texts[i] { fail .OtherTexts { row: i + 2 } } }
+    [i for i in 0..a.texts.len() if a.labels[i] != b.labels[i]]
+}
+
+/// Rows count the header as row 1. `label` reads the `text` column of this.
+pub fn encode_differences(a: Examples, b: Examples, places: [u64]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let options = csv.Options.rfc4180()
+    out.push_str("$SPLIT\n")
+    for i in places {
+        out.push_str("${i + 2},")
+        csv.write_field(mut out, std.bytes.of_str(a.texts[i]).view_of(), options)
+        out.push_str(",")
+        csv.write_field(mut out, std.bytes.of_str(a.labels[i]).view_of(), options)
+        out.push_str(",")
+        csv.write_field(mut out, std.bytes.of_str(b.labels[i]).view_of(), options)
+        out.push_str("\n")
+    }
+    out
+}
+
+/// Whether a file came from `compare`, so it's safe to write over.
+pub fn is_differences(bytes: [u8]) -> bool { bytes.starts_with(std.bytes.of_str("$SPLIT\n").view_of()) }

@@ -111,6 +111,8 @@ So about half of what it lists is fine as it is. The list is for you to read, no
 
 The first line it prints, how many labels the models agreed with, is also a rough guide to how good a model taught with these examples would be. It takes about 20 seconds for 100 to 400 examples, and a minute and a half for 10,003.
 
+`compare` is another way to find them. It lists the texts that two labelled files disagree on, such as GLiDE's labels and a taught model's. [Sorting your own texts](your-own-texts.md#4-check-only-the-texts-that-need-it) shows when that's worth doing, and `tools/check_compare.py` has the measurements.
+
 ## How it works
 
 1. **Start from a model that knows English.** DistilBERT learned by guessing missing words in a lot of text. `Model.untrained` throws away its word-guessing layer and adds two new ones that score your labels, which start out random.

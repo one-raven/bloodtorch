@@ -1,0 +1,23 @@
+namespace teach.compared_tests
+
+priv fn list(texts: [str], labels: [str]) -> teach.Examples { teach.Examples { texts: texts.to_vec(), labels: labels.to_vec() } }
+
+test "only texts with different labels are listed, with both labels" {
+    let a = list(["one", "two, too", "three"], ["x", "x", "y"])
+    let b = list(["one", "two, too", "three"], ["x", "y", "z"])
+    let places = teach.differences(a, b)?
+    assert places == [1, 2]
+    let bytes = teach.encode_differences(a, b, places)
+    assert tables.records("f", bytes.view_of())? == [["row", "text", "first", "second"], ["3", "two, too", "x", "y"], ["4", "three", "y", "z"]]
+    // This is how `label` gets the texts to ask about.
+    assert tables.texts("f.csv", bytes.view_of())? == ["two, too", "three"]
+    assert teach.is_differences(bytes.view_of()) && !teach.is_differences(std.bytes.of_str("text,label\n").view_of())
+}
+
+test "files with other texts can't be compared" {
+    let a = list(["one", "two"], ["x", "x"])
+    for (b, row) in [(list(["one", "2"], ["x", "x"]), 3u64), (list(["one"], ["x"]), 3), (list(["one", "two", "three"], ["x", "x", "x"]), 4)] {
+        let got = try { let _ = teach.differences(a, b)?; teach.DataError.TooFew { path: "" } } catch { e => e }
+        assert got == teach.DataError.OtherTexts { row }
+    }
+}

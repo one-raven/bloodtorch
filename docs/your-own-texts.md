@@ -57,7 +57,28 @@ Then use it:
 ./teach-model sort data/my-model data/messages.txt data/labelled.csv
 ```
 
-## 4. Look for wrong labels
+## 4. Check only the texts that need it
+
+If you taught a model with **your own** labels, it and GLiDE make different mistakes. So where they agree, they're nearly always right, and you only have to read the rest:
+
+```sh
+./teach-model sort data/my-model data/messages.txt data/taught.csv
+./teach-model compare data/sorted.csv data/taught.csv data/differ.csv
+./label-texts data/differ.csv data/fixed.csv billing shipping "bug: a bug in the app" "other: something else"
+```
+
+| Labels, with your examples of each | GLiDE alone | They agree on | Right when they agree | If you get the rest right |
+|---|---|---|---|---|
+| 5, with 20 | 98.5% | 99.5% | 98.5% | 98.5% |
+| 10, with 20, in 3 different sets | 94.5 to 97.8% | 91.0 to 91.8% | 98.4 to 99.7% | 98.5 to 99.8% |
+| 77, with 10 | 86.3% | 71.8% | 94.9% | 96.3% |
+| 77, with 30 | 86.3% | 82.7% | 95.2% | 96.1% |
+
+This doesn't work with a model taught from GLiDE's labels, because it repeats GLiDE's mistakes. With all 77 labels, that pair agreed on more, but only 91% of it was right.
+
+You can add the corrected texts to your examples too, with `tail -n +2 data/fixed.csv >> data/examples.csv`, and teach the model again.
+
+## 5. Look for wrong labels
 
 ```sh
 ./teach-model review data/examples.csv data/to-check.csv
