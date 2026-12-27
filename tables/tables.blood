@@ -41,3 +41,26 @@ pub fn texts(path: str, bytes: [u8]) -> Vec<str> fails { Error } {
     }
     out
 }
+
+/// The texts in a CSV file with a header row, and the label of each. They're in the columns called `text` and `label`, so it takes what
+/// `sort` writes. A file without those names has to have just the two columns, in that order.
+pub fn labelled(path: str, bytes: [u8]) -> (Vec<str>, Vec<str>) fails { Error } {
+    let rows = records(path, bytes)?
+    let (texts, labels): (Vec<str>, Vec<str>) = ([], [])
+    if rows.len() == 0 { return (texts, labels) }
+    let (from, by): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..rows[0].len() {
+        if rows[0][i].trim() == "text" { from = .Some(i) }
+        if rows[0][i].trim() == "label" { by = .Some(i) }
+    }
+    let named = from.is_some() && by.is_some()
+    let (text, label) = if named { (from ?? 0, by ?? 0) } else { (0u64, 1u64) }
+    let width = if named { rows[0].len() } else { 2 }
+    for i in 0..rows.len() {
+        if rows[i].len() != width || rows[i][label].trim().len() == 0 { fail Error.BadRow { path: path.clone(), row: i + 1 } }
+        if i == 0 { continue }
+        texts.push(rows[i][text].clone())
+        labels.push(rows[i][label].trim())
+    }
+    (texts, labels)
+}

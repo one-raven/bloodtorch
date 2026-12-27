@@ -64,7 +64,7 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 312 tests, 191 of them generated from PyTorch's answers
+blood test                 # 319 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution
@@ -94,6 +94,7 @@ tools/fetch_glide.sh
 blood build ask.main -o ./ask-model
 ./ask-model choose "My card was charged twice" "What is this message about?" billing shipping "a bug in the app"
 ./ask-model sort data/messages.txt data/sorted.csv "What is this message about?" billing shipping bug   # a whole file
+./ask-model tune data/examples.csv data/tuned.json "What is this message about?" billing shipping bug   # learn from your examples
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
 blood build label.main -o ./label-texts
 ./label-texts data/messages.txt data/examples.csv billing shipping bug   # label your own texts for teach-model
@@ -102,6 +103,7 @@ python3 tools/check_teach.py     # how far to trust a taught model
 python3 tools/check_compare.py   # how far to trust labels that GLiDE and a taught model agree on
 python3 tools/check_combine.py   # whether to add GLiDE's labels to your own
 python3 tools/check_review.py    # whether `teach review` finds wrong labels
+python3 tools/check_tune.py      # what `ask tune` adds
 python3 tools/check_chances.py   # how far to trust GLiDE's percentages
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/try_shared_read.py   # several questions in one read; add `blood` to check Blood's
 python3 tools/bench_shared_read.py

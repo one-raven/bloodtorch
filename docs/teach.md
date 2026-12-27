@@ -52,7 +52,7 @@ With all 77 labels, a taught model came close to GLiDE at 20 examples of each (8
 
 For film reviews, 100 labelled examples were nowhere near GLiDE with none. Guessing gets 50% there.
 
-So try GLiDE first. Teach a model when you have 30 to 50 examples of each label and they are topics, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
+So try GLiDE first. With fewer than about 50 examples of each label, [tuning GLiDE](glide.md#learning-from-your-examples) beat teaching a model in nearly every test. Teach a model when you have 30 to 50 examples of each label and they are topics, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
 
 You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model), or combine its labels with yours.
 

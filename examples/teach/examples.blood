@@ -22,30 +22,13 @@ pub struct Examples {
     pub labels: Vec<str>
 }
 
-/// Reads a CSV file with a header row. The texts and labels are in the columns called `text` and `label`, so it takes what `sort`
-/// writes. A file without those names has to have just the two columns, in that order.
+/// Reads a CSV file, as `tables.labelled` does.
 pub fn Examples.open(path: str) -> Examples needs { std.sys.Fs } fails { std.sys.IoError, DataError } { Examples.parse(path, std.sys.Fs.read(path)?)? }
 
 /// `Examples.open` for the bytes of a file. `path` is only for errors.
 pub fn Examples.parse(path: str, bytes: [u8]) -> Examples fails { DataError } {
-    let rows = try { tables.records(path, bytes)? } catch { tables.Error.BadRow { row, .. } => fail DataError.BadRow { path: path.clone(), row } }
-    let out = Examples { texts: [], labels: [] }
-    if rows.len() == 0 { return out }
-    let (texts, labels): (Option<u64>, Option<u64>) = (.None, .None)
-    for i in 0..rows[0].len() {
-        if rows[0][i].trim() == "text" { texts = .Some(i) }
-        if rows[0][i].trim() == "label" { labels = .Some(i) }
-    }
-    let named = texts.is_some() && labels.is_some()
-    let (text, label) = if named { (texts ?? 0, labels ?? 0) } else { (0u64, 1u64) }
-    let width = if named { rows[0].len() } else { 2 }
-    for i in 0..rows.len() {
-        if rows[i].len() != width || rows[i][label].trim().len() == 0 { fail DataError.BadRow { path: path.clone(), row: i + 1 } }
-        if i == 0 { continue }
-        out.texts.push(rows[i][text].clone())
-        out.labels.push(rows[i][label].trim())
-    }
-    out
+    let (texts, labels) = try { tables.labelled(path, bytes)? } catch { tables.Error.BadRow { row, .. } => fail DataError.BadRow { path: path.clone(), row } }
+    Examples { texts, labels }
 }
 
 /// The different labels, in alphabetical order.

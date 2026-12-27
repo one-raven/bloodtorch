@@ -29,6 +29,15 @@ Reading its answers makes you likely to agree with them. For a fair number, labe
 
 It hides GLiDE's suggestion for about one text in five. At the end, how often GLiDE agreed with you on those is the number to trust. [Labelling your own texts](label.md) has more.
 
+**Those labels can also make GLiDE better**, in a few seconds:
+
+```sh
+./ask-model tune data/examples.csv data/tuned.json "What is this message about?" billing shipping "bug: a bug in the app" "other: something else"
+./ask-model sort data/messages.txt data/sorted.csv data/tuned.json
+```
+
+It tests itself on your examples, and saves nothing if that didn't help. On news stories, 25 examples of each topic took it from 81.5% right to 87.8%. [Learning from your examples](glide.md#learning-from-your-examples) has more.
+
 ## 3. Teach a fast model
 
 A taught model labels thousands of texts a second, but it needs examples. There are three ways to get them:
@@ -63,6 +72,8 @@ GLiDE's labels and correct ones also work by themselves. On new bank messages th
 | 10, in 3 different sets | 1,000 | 94.5 to 97.8% | 93.5 to 97.0% | 96.3 to 98.3% |
 | All 77 | 3,000 | 86.3% | 83.5% | 88.1% |
 | All 77 | 9,999 | 86.3% | 86.3% | 91.8% |
+
+**A tuned GLiDE teaches better too.** From 3,000 news stories, a model taught by GLiDE's labels got 81.6% of new ones right. Taught by GLiDE tuned on 200 examples, it got 87.3%.
 
 So with enough texts, the fast model gets as good as GLiDE but no better, because it learns GLiDE's mistakes too. In exchange, it labels 3,080 messages in 0.8 seconds, where GLiDE takes 229 with 77 labels. To beat GLiDE, it needs correct labels.
 

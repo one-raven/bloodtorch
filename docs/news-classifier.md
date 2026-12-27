@@ -27,7 +27,7 @@ For news stories, quite far. On the 7,600 test stories it said 92.7% on average 
 | 90 to 99% | 95% |
 | 99% or more | 99% |
 
-[`teach` corrects its percentages](teach.md#how-far-to-trust-it) after training. Here that would hardly help: the best correction, picked using the test answers, only lowers the loss from 0.246 to 0.244.
+Correcting them after training would hardly help: the best correction, picked using the test answers, only lowers the loss from 0.246 to 0.244.
 
 ## Choosing the settings
 
