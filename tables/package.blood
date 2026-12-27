@@ -1,0 +1,7 @@
+/// Reads texts from CSV and plain files, for the example programs.
+Package {
+    name: "tables"
+    deps: [
+        Dep { name: "csv", source: .Blood }
+    ]
+}

@@ -24,19 +24,32 @@ pub fn Runner.new(move model: Model, move gpu: Option<metal.Gpu>) -> Runner need
 
 /// A row with a score for each answer, for each text, before softmax. A GPU reads many at once, so give it all of them.
 pub fn Runner.infer(mut r: Runner, texts: [Vec<u64>]) -> bloodtorch.Tensor<f32> needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } {
+    let reading = r.read(texts)?
+    move reading.scores
+}
+
+/// Reads each text. `infer` is this with only the scores.
+pub fn Runner.read(mut r: Runner, texts: [Vec<u64>]) -> Reading needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } {
     match move std.mem.replace(mut r.place, .Away) {
         .Cpu { model, adam } => {
-            let out: Vec<f32> = []
+            let scores: Vec<f32> = []
+            let gists: Vec<f32> = []
             for text in texts {
-                for x in model.infer(text)?.as_slice() { out.push(x) }
+                let one = model.read(text)?
+                for x in one.scores.as_slice() { scores.push(x) }
+                for x in one.gists.as_slice() { gists.push(x) }
             }
             let answers = model.answers()
+            let width = gists.len() / std.num.max(texts.len(), 1)
             r.place = .Cpu { model, adam }
-            bloodtorch.Tensor.from_vec(move out, [texts.len(), answers])?
+            Reading {
+                scores: bloodtorch.Tensor.from_vec(move scores, [texts.len(), answers])?
+                gists: bloodtorch.Tensor.from_vec(move gists, [texts.len(), width])?
+            }
         }
         .Gpu { gpu, model } => {
             let g = move gpu
-            let out = model.infer(mut g, texts)?
+            let out = model.read(mut g, texts)?
             r.place = .Gpu { gpu: g, model }
             out
         }

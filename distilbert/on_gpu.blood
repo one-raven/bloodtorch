@@ -28,8 +28,8 @@ priv fn forward_block(b: Block, mut t: metal.Tape, mut g: metal.Gpu, x: metal.Va
     t.normalize(mut g, b.norm, sum)?
 }
 
-/// `Model.forward` on the GPU: a row of scores for each text.
-priv fn OnGpu.forward(m: OnGpu, mut t: metal.Tape, mut g: metal.Gpu, texts: [Vec<u64>]) -> metal.Var needs { metal.Sys } fails { metal.Error } {
+/// `Model.forward` on the GPU: a row of scores for each text, and the row they came from.
+priv fn OnGpu.forward(m: OnGpu, mut t: metal.Tape, mut g: metal.Gpu, texts: [Vec<u64>]) -> (metal.Var, metal.Var) needs { metal.Sys } fails { metal.Error } {
     let batch = lay_out(texts)
     let sight = g.see_texts(batch.lengths)?
     let words = t.embed(mut g, m.model.words, batch.tokens)?
@@ -40,12 +40,13 @@ priv fn OnGpu.forward(m: OnGpu, mut t: metal.Tape, mut g: metal.Gpu, texts: [Vec
     let first = t.take(mut g, x, batch.starts.clone())?
     let hidden = t.linear(mut g, m.model.hidden, first)?
     let bent = t.relu(mut g, hidden)?
-    t.linear(mut g, m.model.scores, bent)?
+    (t.linear(mut g, m.model.scores, bent)?, first)
 }
 
-/// A row with a score for each answer, for each text. It reads many at once, so give it all of them together.
-pub fn OnGpu.infer(m: OnGpu, mut g: metal.Gpu, texts: [Vec<u64>]) -> bloodtorch.Tensor<f32> needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
-    let out: Vec<f32> = []
+/// Reads many texts at once, so give it all of them together.
+pub fn OnGpu.read(m: OnGpu, mut g: metal.Gpu, texts: [Vec<u64>]) -> Reading needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+    let scores: Vec<f32> = []
+    let gists: Vec<f32> = []
     let from: u64 = 0
     while from < texts.len() {
         let (to, words) = (from + 1, texts[from].len())
@@ -54,18 +55,23 @@ pub fn OnGpu.infer(m: OnGpu, mut g: metal.Gpu, texts: [Vec<u64>]) -> bloodtorch.
             to += 1
         }
         let t = m.weights.to_tape()
-        let scores = m.forward(mut t, mut g, texts[from..to])?
-        for x in g.read(t.value(scores))? { out.push(x) }
+        let (last, first) = m.forward(mut t, mut g, texts[from..to])?
+        for x in g.read(t.value(last))? { scores.push(x) }
+        for x in g.read(t.value(first))? { gists.push(x) }
         g.finish()?
         from = to
     }
-    bloodtorch.Tensor.from_vec(move out, [texts.len(), m.model.answers()])?
+    let width = gists.len() / std.num.max(texts.len(), 1)
+    Reading {
+        scores: bloodtorch.Tensor.from_vec(move scores, [texts.len(), m.model.answers()])?
+        gists: bloodtorch.Tensor.from_vec(move gists, [texts.len(), width])?
+    }
 }
 
 /// `Model.learn` on the GPU. The first call sets up Adam with `options`, and later ones only take its rate.
 pub fn OnGpu.learn(mut m: OnGpu, mut g: metal.Gpu, options: bloodtorch.optim.Adam.Options, texts: [Vec<u64>], labels: [i64]) -> f64 needs { metal.Sys } fails { metal.Error } requires texts.len() > 0 && labels.len() == texts.len() {
     let t = m.weights.to_tape()
-    let scores = m.forward(mut t, mut g, texts)?
+    let scores = m.forward(mut t, mut g, texts)?.0
     let losses = t.cross_entropy(mut g, scores, labels)?
     let each = t.value(losses)
     let grads = t.backward(mut g, losses)?

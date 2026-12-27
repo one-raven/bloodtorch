@@ -8,6 +8,10 @@ pub enum DataError {
     NewLabel { row: u64, label: str }
     /// There is nothing to learn from: training needs 10 examples and 2 labels.
     TooFew { path: str }
+    /// The file to write exists, and didn't come from `sort`.
+    NotOurs { path: str }
+    /// This folder has no examples to compare with, or they don't match. Teach the model again.
+    OldModel { dir: str }
 }
 
 /// Texts and the right label for each.
@@ -54,4 +58,23 @@ pub fn Examples.answers(e: Examples, names: [str]) -> Vec<i64> fails { DataError
     let places: Map<str, i64> = Map.new()
     for i in 0..names.len() { places.insert(names[i].clone(), i.to_i64()) }
     [places.get_cloned(e.labels[i]) ?? fail .NewLabel { row: i + 2, label: e.labels[i].clone() } for i in 0..e.labels.len()]
+}
+
+/// These examples in a new order, or only some of them.
+pub fn Examples.pick(e: Examples, places: [u64]) -> Examples {
+    Examples { texts: [e.texts[i].clone() for i in places], labels: [e.labels[i].clone() for i in places] }
+}
+
+/// The CSV file that `parse` reads.
+pub fn Examples.encode(e: Examples) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let options = csv.Options.rfc4180()
+    out.push_str("text,label\n")
+    for i in 0..e.texts.len() {
+        csv.write_field(mut out, std.bytes.of_str(e.texts[i]).view_of(), options)
+        out.push_str(",")
+        csv.write_field(mut out, std.bytes.of_str(e.labels[i]).view_of(), options)
+        out.push_str("\n")
+    }
+    out
 }

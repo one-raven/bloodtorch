@@ -1,0 +1,16 @@
+namespace tables.tables_tests
+
+test "texts come from the text column, the first column, or each line" {
+    assert tables.texts("f.csv", std.bytes.of_str("id,text\n1,\"one, two\"\n2,three\n"))? == ["one, two", "three"]
+    assert tables.texts("f.csv", std.bytes.of_str("message,id\none,1\n"))? == ["one"]
+    assert tables.texts("f.txt", std.bytes.of_str("one, two\nthree\n"))? == ["one, two", "three"]
+}
+
+test "an unclosed quote is an error that names its row" {
+    let e = try { let _ = tables.texts("f.csv", std.bytes.of_str("text\nfine\n\"never closed\n"))?; tables.Error.BadRow { path: "", row: 0 } } catch { e => e }
+    assert e == tables.Error.BadRow { path: "f.csv", row: 3 }
+}
+
+test "the marker that Excel puts at the start of a file isn't part of the first name" {
+    assert tables.records("f", std.bytes.of_str("\u{feff}text,label\nx,a\n"))? == [["text", "label"], ["x", "a"]]
+}

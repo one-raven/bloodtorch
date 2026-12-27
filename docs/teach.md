@@ -9,6 +9,7 @@ blood build teach.main -o ./teach-model
 ./teach-model train data/teach/banking-train.csv data/teach/banking    # about 22 seconds
 ./teach-model check data/teach/banking-test.csv data/teach/banking
 ./teach-model classify data/teach/banking "I think someone stole my card"
+./teach-model sort data/teach/banking data/messages.txt data/sorted.csv    # a whole file: 3,080 messages take 0.8 seconds
 ```
 
 To use your own examples, [label them with some help from GLiDE](label.md), or put them in a CSV file with a header row, then a text and its label on each row:
@@ -19,7 +20,9 @@ text,label
 "The app closes when I open settings",bug
 ```
 
-`train` writes the model to the folder you name, about 268 MB. It keeps one example in ten back and shows how many of those it gets right after each pass. Nothing leaves your computer. This repo is public and git ignores `data/`, so that's a safe place for private examples and for models taught with them.
+`sort` reads a file with a text on each line, or a `.csv` file with a column called `text`. It writes a CSV file with each text, its label, the chance of that from 0 to 1, and whether the text is `familiar`: like the examples it learned from ([more below](#how-far-to-trust-it)).
+
+`train` writes the model to the folder you name: about 268 MB, and 3 KB for each example, along with a copy of the examples. It keeps one example in ten back and shows how many of those it gets right after each pass. Nothing leaves your computer. This repo is public and git ignores `data/`, so that's a safe place for private examples and for models taught with them.
 
 ## How many examples does it need?
 
@@ -34,6 +37,37 @@ BANKING77 is 13,083 messages to a bank, each with one of 77 reasons for writing.
 [The dataset's authors](https://arxiv.org/abs/2003.04807) report 93.7% with all the examples and 83.4% with 10 per label, for BERT, which is about twice the size.
 
 The number of passes matters when there are few examples. With the 100 above, three passes only got 81.5% right. So `train` does at least 3 passes and at least 200 steps of 32 examples. To choose for yourself, add a number: `./teach-model train examples.csv out 20`.
+
+## How far to trust it
+
+There are two ways to be wrong, and each needs its own check. `tools/check_teach.py` measures both on BANKING77's test messages, in about 35 seconds.
+
+**It picks the wrong one of your labels.** The percentage covers this. These are for the model taught with all the examples:
+
+| It said | Actually right |
+|---|---|
+| Under 50% | 38% |
+| 50 to 70% | 63% |
+| 70 to 90% | 84% |
+| 90 to 99% | 99% |
+
+With few examples per label the percentages run low instead: at 10 each, answers of 50 to 70% were right 91% of the time.
+
+**The text doesn't fit any of your labels.** The percentage doesn't cover this, because it only compares your labels with each other. The model taught with 100 examples was at least 90% sure about half the messages on subjects it had never seen. So `train` also keeps what the model makes of each example, as 768 numbers. A new text is **familiar** if its numbers point in nearly the same direction as those of some example. How near is set by the held-back examples: 90% of them have to count as familiar.
+
+| Taught with | Familiar: messages that fit a label | Familiar: other bank messages | Familiar: news stories |
+|---|---|---|---|
+| 5 labels, 100 examples | 93.5% | 23.7% | 0.8% |
+| 77 labels, 770 examples | 92.0% | | 1.7% |
+| 77 labels, 10,003 examples | 90.1% | | 0.2% |
+
+So it's good at spotting texts about something else entirely, and only fair at near misses. It also marks about 1 in 10 good texts as unfamiliar, but those deserve a look too: with all 77 labels, 96% of familiar messages were labelled right, and 59% of unfamiliar ones.
+
+With 100 examples only 10 are held back, so the cutoff partly depends on luck. In a simulation with 40 labels, it let through anywhere from 16% to 65% of near misses.
+
+`classify` prints the closest example too. If a label looks wrong, that often shows why.
+
+Other signals were tried in PyTorch: the percentage, the raw scores, and the distance to each label's average. The closest example was best or close to it, and it's the easiest to explain.
 
 ## How it works
 
@@ -71,9 +105,9 @@ On this Mac's GPU, which `teach` uses unless you put `--cpu` first, a step takes
 
 ## Limits
 
-- **It always picks a label.** The model taught five kinds of bank message says "What's the weather like?" is 77% `exchange_rate`. If you need "something else", add it as a label with its own examples.
-- **Its percentages are unchecked.** Nobody has measured whether 90% is right 90% of the time.
+- **It always picks a label**, even for a text that fits none. Check `familiar` before you trust it. If near misses are common, add "something else" as a label with its own examples.
+- **Models taught before December 27, 2026 don't work any more**, because they have no examples to compare with. Teach them again.
 - **Labels that mean nearly the same thing need more examples.** That's the difference between the first two rows of the first table.
 - **It only knows English**, and ignores text past 512 tokens.
-- **Every model is a full copy**, about 268 MB, however few examples it learned from.
+- **Every model is a full copy**, at least 268 MB, however few examples it learned from.
 - `blood test` checks each part of training against PyTorch, but not the whole model, whose weights are too big for the repo. After changing it, run `tools/verify_teach.py`, which takes about a minute.

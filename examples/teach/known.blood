@@ -1,0 +1,84 @@
+namespace teach
+
+/// How many texts to compare with every example at once.
+const TOGETHER: u64 = 512
+/// The share of ordinary new texts to call unfamiliar. A smaller share would let more odd ones through.
+const TURNED_AWAY: f64 = 0.1
+
+/// The examples a model learned from, to tell whether a new text is like any of them.
+pub struct Known {
+    examples: Examples
+    /// A row for each example: what the model makes of it, scaled to length 1.
+    gists: bloodtorch.Tensor<f32>
+    /// A text is familiar if it's at least this close to an example.
+    cutoff: f32
+}
+
+/// The example nearest to a text. `alike` is the cosine of the angle between them: 1 is the same, and 0 is unrelated.
+@derive(Copy, Eq, Show)
+pub struct Nearest { pub place: u64, pub alike: f32 }
+
+/// `held_back` has the gists of examples the model didn't learn from. They show how close ordinary new texts get.
+pub fn Known.new(move examples: Examples, move gists: bloodtorch.Tensor<f32>, move held_back: bloodtorch.Tensor<f32>) -> Known needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } requires examples.texts.len() == gists.shape()[0] && held_back.shape()[0] > 0 {
+    let k = Known { examples, gists: unit_rows(move gists), cutoff: 0.0 }
+    let closest = [n.alike for n in k.nearest(move held_back)?]
+    k.cutoff = cutoff_for(move closest)
+    k
+}
+
+/// The closeness that all but `TURNED_AWAY` of these reach.
+pub fn cutoff_for(move closest: Vec<f32>) -> f32 requires closest.len() > 0 {
+    closest.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    closest[(closest.len().to_f64() * TURNED_AWAY).to_u64()]
+}
+
+priv fn unit_rows(move rows: bloodtorch.Tensor<f32>) -> bloodtorch.Tensor<f32> {
+    let width = rows.shape()[1]
+    let xs = rows.as_mut_slice()
+    for r in 0..xs.len() / std.num.max(width, 1) {
+        let total: f64 = 0.0
+        for x in xs[r * width..(r + 1) * width] { total += x.to_f64() * x.to_f64() }
+        let shrink = if total > 0.0 { (1.0 / total.sqrt()).to_f32() } else { 0.0 }
+        for i in r * width..(r + 1) * width { xs[i] *= shrink }
+    }
+    rows
+}
+
+/// The nearest example to each row of `gists`.
+pub fn Known.nearest(k: Known, move gists: bloodtorch.Tensor<f32>) -> Vec<Nearest> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let texts = gists.shape()[0]
+    let rows = unit_rows(move gists)
+    let out: Vec<Nearest> = []
+    let from: u64 = 0
+    while from < texts {
+        let to = std.num.min(from + TOGETHER, texts)
+        let alike = rows.view().slice(0, from, to, 1)?.matmul(k.gists.view().transpose(0, 1)?)?
+        for best in likeliest(alike.as_slice(), k.examples.texts.len()) { out.push(Nearest { place: best.label, alike: best.chance }) }
+        from = to
+    }
+    out
+}
+
+/// Whether a text this close to an example is like the ones it learned from.
+pub fn Known.familiar(k: Known, n: Nearest) -> bool { n.alike >= k.cutoff }
+
+/// Writes `examples.csv` and `examples.safetensors`.
+pub fn Known.save(move k: Known, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, bloodtorch.Error } {
+    std.sys.Fs.write(std.path.join(dir, "examples.csv"), k.examples.encode().into_vec())?
+    let params = bloodtorch.Params.new<f32>()
+    let _ = params.add("cutoff", bloodtorch.Tensor.from_vec([k.cutoff], [1])?)
+    let _ = params.add("gists", move k.gists)
+    std.sys.Fs.write(std.path.join(dir, "examples.safetensors"), bloodtorch.safetensors.encode(params).into_vec())?
+}
+
+/// Reads what `save` wrote.
+pub fn Known.open(dir: str) -> Known needs { std.sys.Fs } fails { std.sys.IoError, DataError, bloodtorch.safetensors.Error, bloodtorch.Error } {
+    let path = std.path.join(dir, "examples.safetensors")
+    if !std.sys.Fs.exists(path)? { fail .OldModel { dir: dir.clone() } }
+    let params = bloodtorch.safetensors.decode(std.sys.Fs.read(path)?)?
+    let gists = params.value(params.named("gists")?).view().to_vec()
+    let shape = params.value(params.named("gists")?).shape().to_vec()
+    let examples = Examples.open(std.path.join(dir, "examples.csv"))?
+    if shape.len() != 2 || shape[0] != examples.texts.len() { fail .OldModel { dir: dir.clone() } }
+    Known { examples, gists: bloodtorch.Tensor.from_vec(move gists, shape)?, cutoff: params.value(params.named("cutoff")?).as_slice()[0] }
+}

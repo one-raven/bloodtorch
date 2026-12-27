@@ -86,8 +86,16 @@ priv fn Block.infer(b: Block, params: bloodtorch.Params<f32>, x: bloodtorch.Tens
 /// How many answers it scores.
 pub fn Model.answers(m: Model) -> u64 { m.params.value(m.scores.bias).len() }
 
-/// One row with a score for each answer, before softmax. The tokens come from `Tokenizer`.
-pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+/// What the model makes of some texts, with a row for each.
+pub struct Reading {
+    /// A score for each answer, before softmax.
+    pub scores: bloodtorch.Tensor<f32>
+    /// The 768 numbers the scores are worked out from. Texts that mean similar things have similar ones.
+    pub gists: bloodtorch.Tensor<f32>
+}
+
+/// Reads one text. The tokens come from `Tokenizer`.
+pub fn Model.read(m: Model, tokens: [u64]) -> Reading needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let words = m.params.value(m.words).view().index_select(0, tokens)?
     let positions = m.params.value(m.positions).view().slice(0, 0, tokens.len(), 1)?
     let x = m.norm.infer(m.params, words.view().add(positions)?.view())?
@@ -95,7 +103,7 @@ pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { bl
     // The start marker's row has gathered what the whole text says.
     let first = x.view().slice(0, 0, 1, 1)?
     let hidden = m.hidden.infer(m.params, first)?.relu()
-    m.scores.infer(m.params, hidden.view())?
+    Reading { scores: m.scores.infer(m.params, hidden.view())?, gists: first.to_tensor() }
 }
 
 /// Runs the layer on a tape. `x` holds one or more texts, end to end.

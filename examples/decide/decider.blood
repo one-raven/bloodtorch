@@ -31,7 +31,8 @@ pub fn Decider.check(d: Decider, text: str, statement: str) -> f32 needs { blas.
 
 /// The model's three raw scores for a text and a statement.
 pub fn Decider.judge(d: Decider, text: str, statement: str) -> Vec<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
-    d.model.infer(d.tokenizer.encode_pair(text, statement))?.into_vec()
+    let reading = d.model.read(d.tokenizer.encode_pair(text, statement))?
+    (move reading.scores).into_vec()
 }
 
 /// Weighs "follows" against "contradicts", and leaves out "neither".

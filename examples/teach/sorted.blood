@@ -1,0 +1,37 @@
+namespace teach
+
+/// The first row of the file that `sort` writes.
+const HEADER: str = "text,label,chance,familiar"
+
+/// The likeliest label for one text, and its chance.
+@derive(Copy, Eq, Show)
+pub struct Sorted { pub label: u64, pub chance: f32 }
+
+/// The likeliest label in each row of `chances`, which has `labels` numbers in a row.
+pub fn likeliest(chances: [f32], labels: u64) -> Vec<Sorted> requires labels > 0 && chances.len() % labels == 0 {
+    let out: Vec<Sorted> = []
+    for r in 0..chances.len() / labels {
+        let row = chances[r * labels..(r + 1) * labels]
+        let best: u64 = 0
+        for i in 0..labels { if row[i] > row[best] { best = i } }
+        out.push(Sorted { label: best, chance: row[best] })
+    }
+    out
+}
+
+/// `familiar` says whether each text is like the examples the model learned from.
+pub fn encode_sorted(texts: [str], names: [str], sorted: [Sorted], familiar: [bool]) -> std.bytes.Bytes requires texts.len() == sorted.len() && texts.len() == familiar.len() {
+    let out = std.bytes.Bytes.new()
+    let options = csv.Options.rfc4180()
+    out.push_str("$HEADER\n")
+    for i in 0..texts.len() {
+        csv.write_field(mut out, std.bytes.of_str(texts[i]).view_of(), options)
+        out.push_str(",")
+        csv.write_field(mut out, std.bytes.of_str(names[sorted[i].label]).view_of(), options)
+        out.push_str(",${std.text.fmt_f64_fixed(sorted[i].chance.to_f64(), 4)},${if familiar[i] { "yes" } else { "no" }}\n")
+    }
+    out
+}
+
+/// Whether a file came from `sort`, so it's safe to write over.
+pub fn is_sorted(bytes: [u8]) -> bool { bytes.starts_with(std.bytes.of_str("$HEADER\n").view_of()) }

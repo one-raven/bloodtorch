@@ -1,0 +1,43 @@
+namespace tables
+
+@derive(Eq, Show)
+pub enum Error {
+    /// This row, counting the header as row 1, can't be read.
+    BadRow { path: str, row: u64 }
+}
+
+/// Every row of a CSV file. `path` is only for errors.
+pub fn records(path: str, bytes: [u8]) -> Vec<Vec<str>> fails { Error } {
+    let out: Vec<Vec<str>> = []
+    let start = csv.bom_len(bytes)
+    let cursor = csv.Cursor.new(start, 1)
+    let options = csv.Options.rfc4180()
+    let row = csv.OwnedRecord.new()
+    loop {
+        let bad = Error.BadRow { path: path.clone(), row: out.len() + 1 }
+        let found = try { cursor.next_record(bytes, options, mut row)? } catch { _ => fail bad }
+        if found.is_none() { return out }
+        let fields: Vec<str> = []
+        for i in 0..row.len() { fields.push(try { std.text.from_utf8_slice(row.field(i))? } catch { _ => fail bad }) }
+        out.push(fields)
+    }
+}
+
+/// The texts in a file. In a `.csv` file with a header row, that's the column called `text`, or else the first one. Any other file
+/// has a text on each line.
+pub fn texts(path: str, bytes: [u8]) -> Vec<str> fails { Error } {
+    if !path.ends_with(".csv") {
+        let all = try { std.text.from_utf8_slice(bytes)? } catch { _ => fail Error.BadRow { path: path.clone(), row: 1 } }
+        return all.lines()
+    }
+    let rows = records(path, bytes)?
+    let column: u64 = 0
+    if rows.len() > 0 {
+        for i in 0..rows[0].len() { if rows[0][i].trim() == "text" { column = i } }
+    }
+    let out: Vec<str> = []
+    for i in 1..std.num.max(rows.len(), 1) {
+        if column < rows[i].len() { out.push(rows[i][column].clone()) }
+    }
+    out
+}
