@@ -7,9 +7,22 @@ test "a file's texts, labels and answers line up" {
     assert e.answers(e.names())? == [1, 0, 1]
 }
 
+test "columns are found by name, so what `sort` writes can be taught" {
+    let e = teach.Examples.parse("f", std.bytes.of_str("chance,label,text\n0.9,b,One\n0.8,a,\"Two, too\"\n"))?
+    assert e.texts == ["One", "Two, too"] && e.labels == ["b", "a"]
+    let excel = teach.Examples.parse("f", std.bytes.of_str("\u{feff}label,text\nb,One\n"))?
+    assert excel.texts == ["One"] && excel.labels == ["b"]
+    let unnamed = try { let _ = teach.Examples.parse("f", std.bytes.of_str("a,b,c\n1,2,3\n"))?; teach.DataError.TooFew { path: "" } } catch { e => e }
+    assert unnamed == teach.DataError.BadRow { path: "f", row: 1 }
+    let short = try { let _ = teach.Examples.parse("f", std.bytes.of_str("text,label,chance\nOne,a\n"))?; teach.DataError.TooFew { path: "" } } catch { e => e }
+    assert short == teach.DataError.BadRow { path: "f", row: 2 }
+}
+
 test "a bad row or an unknown label is an error that names its row" {
     let missing = try { let _ = teach.Examples.parse("f", std.bytes.of_str("text,label\nok,a\nno label\n"))?; teach.DataError.TooFew { path: "" } } catch { e => e }
     assert missing == teach.DataError.BadRow { path: "f", row: 3 }
+    let blank = try { let _ = teach.Examples.parse("f", std.bytes.of_str("text,label\nok,a\nblank, \n"))?; teach.DataError.TooFew { path: "" } } catch { e => e }
+    assert blank == teach.DataError.BadRow { path: "f", row: 3 }
     let e = teach.Examples.parse("f", std.bytes.of_str("text,label\nok,a\nalso,c\n"))?
     let unknown = try { let _ = e.answers(["a", "b"])?; teach.DataError.TooFew { path: "" } } catch { e => e }
     assert unknown == teach.DataError.NewLabel { row: 3, label: "c" }

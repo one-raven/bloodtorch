@@ -39,7 +39,7 @@ Done:
 - `nn.Linear`, `nn.Conv2d`, max pooling, `nn.EmbeddingBag`, cross-entropy and MSE losses, SGD with momentum, Adam
 - `nn.Attention`, `nn.LayerNorm`, `nn.Embedding` and `gelu`, for running and training models
 - `nn.Rotary` and attention over a window, for running models but not yet for training them
-- Weights in the safetensors format, and reading BF16 ones. PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
+- Weights in the safetensors format, in full or half size (BF16). PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
 
 Not done:
 
@@ -64,7 +64,7 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 292 tests, 191 of them generated from PyTorch's answers
+blood test                 # 293 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution

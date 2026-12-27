@@ -20,28 +20,30 @@ pub struct Examples {
     pub labels: Vec<str>
 }
 
-/// Reads a CSV file: a header row, which is skipped, then a text and its label on each row.
+/// Reads a CSV file with a header row. The texts and labels are in the columns called `text` and `label`, so it takes what `sort`
+/// writes. A file without those names has to have just the two columns, in that order.
 pub fn Examples.open(path: str) -> Examples needs { std.sys.Fs } fails { std.sys.IoError, DataError } { Examples.parse(path, std.sys.Fs.read(path)?)? }
 
 /// `Examples.open` for the bytes of a file. `path` is only for errors.
 pub fn Examples.parse(path: str, bytes: [u8]) -> Examples fails { DataError } {
+    let rows = try { tables.records(path, bytes)? } catch { tables.Error.BadRow { path, row } => fail DataError.BadRow { path, row } }
     let out = Examples { texts: [], labels: [] }
-    let cursor = csv.Cursor.new(0, 1)
-    let options = csv.Options.rfc4180()
-    let row = csv.OwnedRecord.new()
-    let n: u64 = 0
-    loop {
-        n += 1
-        let bad = DataError.BadRow { path: path.clone(), row: n }
-        let found = try { cursor.next_record(bytes, options, mut row)? } catch { _ => fail bad }
-        if found.is_none() { return out }
-        if row.len() != 2 { fail bad }
-        if n == 1 { continue }
-        let (text, label) = try { (std.text.from_utf8_slice(row.field(0))?, std.text.from_utf8_slice(row.field(1))?) } catch { _ => fail bad }
-        if label.trim().len() == 0 { fail bad }
-        out.texts.push(text)
-        out.labels.push(label.trim())
+    if rows.len() == 0 { return out }
+    let (texts, labels): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..rows[0].len() {
+        if rows[0][i].trim() == "text" { texts = .Some(i) }
+        if rows[0][i].trim() == "label" { labels = .Some(i) }
     }
+    let named = texts.is_some() && labels.is_some()
+    let (text, label) = if named { (texts ?? 0, labels ?? 0) } else { (0u64, 1u64) }
+    let width = if named { rows[0].len() } else { 2 }
+    for i in 0..rows.len() {
+        if rows[i].len() != width || rows[i][label].trim().len() == 0 { fail DataError.BadRow { path: path.clone(), row: i + 1 } }
+        if i == 0 { continue }
+        out.texts.push(rows[i][text].clone())
+        out.labels.push(rows[i][label].trim())
+    }
+    out
 }
 
 /// The different labels, in alphabetical order.
