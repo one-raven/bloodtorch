@@ -12,7 +12,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/teach`](examples/teach) | Teaches DistilBERT to sort text into your own labels ([how it works](docs/teach.md)) | 92.47% of bank messages right, with 77 labels. With 5 labels and 100 examples, 97.5%. Says when a text isn't like anything it learned, and finds examples that may be labelled wrong |
 | [`examples/label`](examples/label) | Helps you label your own texts for `teach`, with suggestions from GLiDE ([how it works](docs/label.md)) | Saves after every answer. Hides some suggestions, to check you aren't just agreeing |
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
-| [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Up to 5 questions can share one read of a text |
+| [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Sorts whole files with no training. Up to 5 questions can share one read of a text |
 
 On this Mac's CPU, MNIST, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. Teaching DistilBERT takes 20% less time than in PyTorch on the CPU, using at most 4 threads.
 

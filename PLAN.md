@@ -64,7 +64,7 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 291 tests, 191 of them generated from PyTorch's answers
+blood test                 # 292 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution
@@ -91,6 +91,7 @@ uv run --no-project --with torch --with transformers python tools/verify_decide.
 tools/fetch_glide.sh
 blood build ask.main -o ./ask-model
 ./ask-model choose "My card was charged twice" "What is this message about?" billing shipping "a bug in the app"
+./ask-model sort data/messages.txt data/sorted.csv "What is this message about?" billing shipping bug   # a whole file
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
 blood build label.main -o ./label-texts
 ./label-texts data/messages.txt data/examples.csv billing shipping bug   # label your own texts for teach-model

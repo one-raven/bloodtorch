@@ -25,6 +25,19 @@ text,label
 
 `train` writes the model to the folder you name: about 134 MB, and 3 KB for each example, along with a copy of the examples. It keeps one example in ten back and shows how many of those it gets right after each pass. Nothing leaves your computer. This repo is public and git ignores `data/`, so that's a safe place for private examples and for models taught with them.
 
+## Do you need to teach one at all?
+
+GLiDE can [sort a file](glide.md#try-it) without any examples: `./ask-model sort`. On the same test messages, giving it only the labels' names:
+
+| Labels | GLiDE, no examples | Taught model | Time for all of them |
+|---|---|---|---|
+| 5 that are easy to tell apart | 197 of 200 (98.5%) | 195 of 200 (97.5%) with 100 examples | GLiDE: 2 seconds |
+| All 77 | 2,658 of 3,080 (86.3%) | 2,266 (73.6%) with 770 examples, 2,848 (92.5%) with 10,003 | GLiDE: 229 seconds. Taught: 0.8 |
+
+With all 77 labels, a taught model drew level with GLiDE at about 30 examples of each (85.5%) and passed it at 50 (87.4%).
+
+So try GLiDE first. Teach a model when you have about 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
+
 ## How many examples does it need?
 
 BANKING77 is 13,083 messages to a bank, each with one of 77 reasons for writing. All of these are scored on test messages the model never saw:
