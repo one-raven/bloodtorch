@@ -68,11 +68,14 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
         let right = count_right(mut model, texts, answers, held_back)?
         std.sys.Stdio.write_out("epoch $epoch: loss ${std.text.fmt_f64_fixed(loss, 3)}, $right of $kept held-back examples right, $seconds s\n")?
     }
-    std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode(true)?.into_vec())?
     std.sys.Fs.write(std.path.join(dir, "labels.txt"), std.bytes.of_str(std.text.join(names, "\n")))?
     let (old, new) = ([texts[i].clone() for i in order], [texts[i].clone() for i in held_back])
     let learned = model.read(old)?
     let unseen = model.read(new)?
+    let wanted = [answers[i] for i in held_back]
+    let sharper = sharpness(unseen.scores.as_slice(), wanted)
+    std.sys.Stdio.write_out("scores multiplied by ${std.text.fmt_f64_fixed(sharper, 2)}, so the percentages fit the held-back examples\n")?
+    std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode(true, sharper.to_f32())?.into_vec())?
     Known.new(examples.pick(order), move learned.gists, move unseen.gists)?.save(dir)?
 }
 
@@ -220,13 +223,13 @@ priv fn trace(path: str, dir: str, steps: u64, cpu: bool) needs { std.sys.Fs, st
     let texts = [tokenizer.encode(text) for text in examples.texts]
     let model = start(mut std.rand.seeded(1), names.len(), cpu)?
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.Fs.write(std.path.join(dir, "start.safetensors"), model.encode(false)?.into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "start.safetensors"), model.encode(false, 1.0)?.into_vec())?
     for b in 0..steps {
         let began = std.perf.now_ns()
         let loss = model.learn(bloodtorch.optim.Adam.Options { rate: RATE }, texts[b * BATCH..(b + 1) * BATCH], answers[b * BATCH..(b + 1) * BATCH])?
         std.sys.Stdio.write_out("$loss\t${(std.perf.now_ns() - began).to_f64() / 1_000_000.0}\n")?
     }
-    std.sys.Fs.write(std.path.join(dir, "end.safetensors"), model.encode(false)?.into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "end.safetensors"), model.encode(false, 1.0)?.into_vec())?
 }
 
 priv fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 2)}%" }

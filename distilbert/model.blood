@@ -169,5 +169,13 @@ pub fn Model.learn(mut m: Model, mut adam: bloodtorch.optim.Adam<f32>, texts: [V
     t.value(loss).item()?.to_f64()
 }
 
-/// The weights as a safetensors file, by the names Hugging Face gives them.
-pub fn Model.encode(m: Model, half: bool) -> std.bytes.Bytes { if half { bloodtorch.safetensors.encode_half(m.params) } else { bloodtorch.safetensors.encode(m.params) } }
+/// The weights as a safetensors file, by the names Hugging Face gives them. The model in the file gives scores `sharpness`
+/// times as large, and this one stays as it is.
+pub fn Model.encode(mut m: Model, half: bool, sharpness: f32) -> std.bytes.Bytes fails { bloodtorch.Error } {
+    let last = [m.scores.weight, m.scores.bias]
+    let before = [m.params.value(p).to_owned() for p in last]
+    for i in 0..last.len() { m.params.set(last[i], before[i].view().map { x => x * sharpness })? }
+    let out = if half { bloodtorch.safetensors.encode_half(m.params) } else { bloodtorch.safetensors.encode(m.params) }
+    for i in 0..last.len() { m.params.set(last[i], before[i].clone())? }
+    out
+}

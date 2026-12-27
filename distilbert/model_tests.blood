@@ -1,0 +1,47 @@
+namespace distilbert.model_tests
+
+/// A DistilBERT with 5 words and 12 numbers for each token, filled at random.
+priv fn tiny() -> distilbert.Model fails { bloodtorch.Error } {
+    let rng = std.rand.seeded(4)
+    let p = bloodtorch.Params.new<f32>()
+    let _ = p.add("distilbert.embeddings.word_embeddings.weight", bloodtorch.Tensor.randn<f32>(mut rng, [5, 12]))
+    let _ = p.add("distilbert.embeddings.position_embeddings.weight", bloodtorch.Tensor.randn<f32>(mut rng, [8, 12]))
+    norm(mut p, mut rng, "distilbert.embeddings.LayerNorm")
+    for i in 0..6 {
+        let layer = "distilbert.transformer.layer.$i"
+        for name in ["q_lin", "k_lin", "v_lin", "out_lin"] { linear(mut p, mut rng, "$layer.attention.$name", 12, 12) }
+        norm(mut p, mut rng, "$layer.sa_layer_norm")
+        linear(mut p, mut rng, "$layer.ffn.lin1", 12, 7)
+        linear(mut p, mut rng, "$layer.ffn.lin2", 7, 12)
+        norm(mut p, mut rng, "$layer.output_layer_norm")
+    }
+    linear(mut p, mut rng, "pre_classifier", 12, 12)
+    linear(mut p, mut rng, "classifier", 12, 3)
+    distilbert.Model.new(move p)?
+}
+
+priv fn linear(mut p: bloodtorch.Params<f32>, mut rng: std.rand.Rng, name: str, inputs: u64, outputs: u64) {
+    let _ = p.add("$name.weight", bloodtorch.Tensor.randn<f32>(mut rng, [outputs, inputs]))
+    let _ = p.add("$name.bias", bloodtorch.Tensor.randn<f32>(mut rng, [outputs]))
+}
+
+priv fn norm(mut p: bloodtorch.Params<f32>, mut rng: std.rand.Rng, name: str) {
+    let _ = p.add("$name.weight", bloodtorch.Tensor.randn<f32>(mut rng, [12]))
+    let _ = p.add("$name.bias", bloodtorch.Tensor.randn<f32>(mut rng, [12]))
+}
+
+test "a sharper file gives larger scores, and leaves the model alone" {
+    provide { std.tasks.PoolTasks, blas.Ref } {
+        let m = tiny()?
+        let text: Vec<u64> = [2, 0, 4, 1]
+        let before = m.read(text)?.scores
+        let file = m.encode(false, 2.5)?
+        let after = m.read(text)?.scores
+        let sharper = distilbert.Model.new(bloodtorch.safetensors.decode(file.view_of())?)?.read(text)?.scores
+        assert before.as_slice() == after.as_slice()
+        for i in 0..3 {
+            assert before.as_slice()[i].abs() > 0.01
+            assert (sharper.as_slice()[i] - before.as_slice()[i] * 2.5).abs() < 0.0001
+        }
+    }
+}

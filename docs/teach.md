@@ -62,18 +62,32 @@ The number of passes matters when there are few examples. With the 100 above, th
 
 There are two ways to be wrong, and each needs its own check. `tools/check_teach.py` measures both on BANKING77's test messages, in about 35 seconds.
 
-**It picks the wrong one of your labels.** The percentage covers this. These are for the model taught with all the examples:
+**It picks the wrong one of your labels.** The percentage covers this:
 
-| It said | Actually right |
-|---|---|
-| Under 50% | 38% |
-| 50 to 70% | 63% |
-| 70 to 90% | 84% |
-| 90 to 99% | 99% |
+| It said | Right, with 77 labels and 770 examples | Right, with 77 labels and 10,003 examples |
+|---|---|---|
+| Under 50% | 34% | 32% |
+| 50 to 70% | 49% | 57% |
+| 70 to 90% | 74% | 77% |
+| 90 to 99% | 94% | 98% |
+| 99% or more | 100% (426 of 427) | 100% (1,026 of 1,029) |
 
-With few examples per label the percentages run low instead: at 10 each, answers of 50 to 70% were right 91% of the time.
+These come from a correction that `train` makes at the end. A model taught with few examples per label is too modest: with 770, it said 47% on average and was right 73% of the time. So `train` finds the number that, multiplied into the scores, makes the percentages fit the held-back examples best. It saves the model with that built in. This is called **temperature scaling**, and it never changes which label comes first.
 
-**The text doesn't fit any of your labels.** The percentage doesn't cover this, because it only compares your labels with each other. The model taught with 100 examples was at least 90% sure about half the messages on subjects it had never seen. So `train` also keeps what the model makes of each example, as 768 numbers. A new text is **familiar** if its numbers point in nearly the same direction as those of some example. How near is set by the held-back examples: 90% of them have to count as familiar.
+It was tried on 18 sets of bank messages. This is the average gap between what the model said and how often it was right, on test messages:
+
+| Labels | Examples of each | Gap before | Gap after |
+|---|---|---|---|
+| 5 | 20 | 4.4% | 4.0% |
+| 10 | 20 | 3.7% | 3.2% |
+| 20 | 20 | 3.5% | 3.7% |
+| 77 | 10 | 26.6% | 4.0% |
+| 77 | 30 | 25.7% | 1.6% |
+| 77 | all | 1.9% | 1.1% |
+
+So it matters most with many labels and few examples of each, and does little otherwise. With 100 examples only 10 are held back, and they can all be right by luck. The best fit to those is to be sure of everything, which made the gap worse (6.5%). To avoid that, `train` stays close to no change unless there's enough evidence. `CAUTION` in `sharpness.blood` sets how close, and was chosen on these same 18 sets.
+
+**The text doesn't fit any of your labels.** The percentage doesn't cover this, because it only compares your labels with each other. The model taught with 100 examples was at least 90% sure about 41% of the messages on subjects it had never seen. So `train` also keeps what the model makes of each example, as 768 numbers. A new text is **familiar** if its numbers point in nearly the same direction as those of some example. How near is set by the held-back examples: 90% of them have to count as familiar.
 
 | Taught with | Familiar: messages that fit a label | Familiar: other bank messages | Familiar: news stories |
 |---|---|---|---|

@@ -1,0 +1,40 @@
+namespace teach
+
+/// How strongly to stay near 1, which changes nothing. Ten held-back examples can all be right by luck, and without this
+/// they'd make every answer 100% sure.
+const CAUTION: f64 = 3.0
+
+/// What to multiply a model's scores by so its chances match how often it's right. Above 1 makes it surer.
+///
+/// `scores` has a row for each example the model didn't learn from, and `answers` has their right labels. This never
+/// changes which label is likeliest.
+pub fn sharpness(scores: [f32], answers: [i64]) -> f64 requires answers.len() > 0 && scores.len() % answers.len() == 0 {
+    let best: f64 = 1.0
+    let least = std.f64.INFINITY
+    // From a fifth to 5 times, in steps of 5%.
+    for i in -32i64..=32 {
+        let away = i.to_f64() * 0.05
+        let cost = surprise(scores, answers, away.exp()) + CAUTION * away * away
+        if cost < least {
+            best = away.exp()
+            least = cost
+        }
+    }
+    best
+}
+
+/// How unlikely the right answers look, added up, once the scores are multiplied by `by`.
+priv fn surprise(scores: [f32], answers: [i64], by: f64) -> f64 requires answers.len() > 0 {
+    let labels = scores.len() / answers.len()
+    let total: f64 = 0.0
+    for r in 0..answers.len() {
+        let row = scores[r * labels..(r + 1) * labels]
+        let top = row[0]
+        for x in row { top = std.num.max(top, x) }
+        // Measured down from the top score, so `exp` can't overflow.
+        let sum: f64 = 0.0
+        for x in row { sum += ((x.to_f64() - top.to_f64()) * by).exp() }
+        total += sum.ln() + (top.to_f64() - row[answers[r].to_u64()].to_f64()) * by
+    }
+    total
+}
