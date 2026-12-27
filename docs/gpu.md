@@ -52,7 +52,7 @@ Yes, as closely as the CPU version does. Differences are the largest found:
 | Loss over 20 steps of teaching | 0.0002 | 0.0002 |
 | Weights after them, as a share of how far they moved | 1.4% | 1.4% |
 
-Accuracy is the same on every set. The model taught on the GPU gets 2,850 of 3,080 bank messages right, give or take one from run to run, and the one taught on the CPU got 2,848.
+Accuracy is the same on every set. When this was measured, the model taught on the GPU got 2,850 of 3,080 bank messages right, give or take one from run to run, and the one taught on the CPU got 2,848.
 
 `tools/verify_glide.py`, `verify_sentiment.py` and `verify_teach.py` check both the GPU and the CPU.
 

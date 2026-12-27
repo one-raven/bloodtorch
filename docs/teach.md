@@ -36,9 +36,9 @@ GLiDE can [sort a file](glide.md#try-it) without any examples: `./ask-model sort
 | Labels | GLiDE, no examples | Taught model | Time for all of them |
 |---|---|---|---|
 | 5 that are easy to tell apart | 197 of 200 (98.5%) | 195 of 200 (97.5%) with 100 examples | GLiDE: 2 seconds |
-| All 77 | 2,658 of 3,080 (86.3%) | 2,286 (74.2%) with 770 examples, 2,849 (92.5%) with 10,003 | GLiDE: 229 seconds. Taught: 0.8 |
+| All 77 | 2,658 of 3,080 (86.3%) | 2,437 (79.1%) with 770 examples, 2,842 (92.3%) with 10,003 | GLiDE: 229 seconds. Taught: 0.8 |
 
-With all 77 labels, a taught model just passed GLiDE at about 30 examples of each (86.9%), and was clearly ahead at 50 (89.3%).
+With all 77 labels, a taught model came close to GLiDE at 20 examples of each (85.5%), passed it at 30 (88.0%), and was clearly ahead at 50 (90.1%).
 
 So try GLiDE first. Teach a model when you have 30 to 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
 
@@ -51,15 +51,32 @@ BANKING77 is 13,083 messages to a bank, each with one of 77 reasons for writing.
 | Labels | Examples | Passes | Test messages right |
 |---|---|---|---|
 | 5 that are easy to tell apart | 100 (20 each) | 67 | 195 of 200 (97.5%) |
-| All 77 | 770 (10 each) | 28 | 2,286 of 3,080 (74.2%) |
-| All 77 | 1,540 (20 each) | 14 | 2,565 of 3,080 (83.3%) |
-| All 77 | 2,310 (30 each) | 10 | 2,678 of 3,080 (86.9%) |
-| All 77 | 3,826 (up to 50 each) | 6 | 2,749 of 3,080 (89.3%) |
-| All 77 | 10,003 (35 to 187 each) | 3 | 2,849 of 3,080 (92.5%) |
+| All 77 | 770 (10 each) | 22 | 2,437 of 3,080 (79.1%) |
+| All 77 | 1,540 (20 each) | 13 | 2,633 of 3,080 (85.5%) |
+| All 77 | 2,310 (30 each) | 9 | 2,711 of 3,080 (88.0%) |
+| All 77 | 3,826 (up to 50 each) | 6 | 2,776 of 3,080 (90.1%) |
+| All 77 | 10,003 (35 to 187 each) | 3 | 2,842 of 3,080 (92.3%) |
 
 [The dataset's authors](https://arxiv.org/abs/2003.04807) report 93.7% with all the examples and 83.4% with 10 per label, for BERT, which is about twice the size.
 
 The number of passes matters when there are few examples. With the 100 above, three passes only got 81.5% right. Many labels need more too: with 20 examples of each of the 77, five passes got 79.9% and fourteen got 83.3%. So `train` does at least 3 passes, at least 200 steps of 32 examples, and at least 8 steps for each label. That's where accuracy levelled off on training messages that weren't used. To choose for yourself, add a number: `./teach-model train examples.csv out 20`.
+
+### Your labels' names count too
+
+`train` also shows the model each label's own name three times a pass, as if it were an example: "lost or stolen card" for `lost_or_stolen_card`. So **give labels names that say what they mean**. These are averages over 2 to 6 sets of training messages that weren't used to teach:
+
+| Labels | Examples of each | Without names | With names | With names that say nothing, like `cat_1` |
+|---|---|---|---|---|
+| 5 | 5 | 92.0% | 93.8% | 91.6% |
+| 5 | 10 | 94.5% | 95.1% | 94.3% |
+| 10 | 10 | 90.4% | 90.6% | 89.6% |
+| 20 | 10 | 86.4% | 86.3% | |
+| 77 | 5 | 64.5% | 67.7% | |
+| 77 | 10 | 75.3% | 77.4% | 76.2% |
+
+It helps most when there are very few examples, and stops mattering when there are plenty. Single sets moved by up to 5 points either way, so don't expect the average every time.
+
+Two other ideas were tried and left out: a correction from the nearest examples, which changed accuracy by less than a point, and counting the names six times, which did no better than three.
 
 ## How far to trust it
 
@@ -69,12 +86,12 @@ There are two ways to be wrong, and each needs its own check. `tools/check_teach
 
 | It said | Right, with 77 labels and 770 examples | Right, with 77 labels and 10,003 examples |
 |---|---|---|
-| Under 50% | 36% | 38% |
-| 50 to 70% | 51% | 64% |
-| 70 to 90% | 75% | 84% |
-| 90% or more | 95% | 99% |
+| Under 50% | 37% | 38% |
+| 50 to 70% | 56% | 61% |
+| 70 to 90% | 78% | 83% |
+| 90% or more | 96% | 99% |
 
-So a stated 90% is about right, and lower ones are close too. This is the average gap between what the model said and how often it was right, over 18 sets of bank messages:
+So a stated 90% is about right, and lower ones are close too. This is the average gap between what the model said and how often it was right, over 18 sets of bank messages (before `train` used the labels' names):
 
 | Labels | Examples of each | Said, on average | Right | Gap |
 |---|---|---|---|---|
@@ -93,11 +110,11 @@ The usual fix for percentages that are off is **temperature scaling**: multiply 
 
 | Taught with | Familiar: messages that fit a label | Familiar: other bank messages | Familiar: news stories |
 |---|---|---|---|
-| 5 labels, 100 examples | 93.5% | 23.7% | 0.8% |
-| 77 labels, 770 examples | 93.8% | | 2.0% |
-| 77 labels, 10,003 examples | 90.1% | | 0.2% |
+| 5 labels, 100 examples | 83.0% | 9.4% | 0.0% |
+| 77 labels, 770 examples | 90.7% | | 4.0% |
+| 77 labels, 10,003 examples | 88.9% | | 0.0% |
 
-So it's good at spotting texts about something else entirely, and only fair at near misses. It also marks about 1 in 10 good texts as unfamiliar, but those deserve a look too: with all 77 labels, 96% of familiar messages were labelled right, and 59% of unfamiliar ones.
+So it's good at spotting texts about something else entirely, and only fair at near misses. It also marks 1 or 2 in 10 good texts as unfamiliar, but those deserve a look too: with all 77 labels, 96% of familiar messages were labelled right, and 62% of unfamiliar ones.
 
 With 100 examples only 10 are held back, so the cutoff partly depends on luck. In a simulation with 40 labels, it let through anywhere from 16% to 65% of near misses.
 
@@ -149,7 +166,7 @@ Yes. `tools/verify_teach.py` starts both from the same weights and gives them th
 
 So Blood differs from PyTorch about as much as PyTorch differs from itself. Tiny rounding differences grow in training because Adam scales small gradients up.
 
-PyTorch also gets exactly 2,848 of 3,080 from the weights Blood wrote. When PyTorch does the training with much the same recipe, it gets 2,855.
+PyTorch also got exactly 2,848 of 3,080 from the weights Blood wrote, and 2,855 when it did the training with much the same recipe. That was before the labels' names were added.
 
 ## Speed
 

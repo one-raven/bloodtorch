@@ -46,14 +46,14 @@ A taught model labels thousands of texts a second, but it needs examples. There 
 
 | Labels | Your correct labels | Taught by those alone | By GLiDE alone | By both |
 |---|---|---|---|---|
-| 10, first set of 1,337 texts | 50 | 78.2% | 94.5% | 94.2% |
-| | 200 | 91.5% | 94.5% | 96.0% |
-| 10, second set of 1,257 texts | 50 | 84.2% | 94.8% | 95.5% |
-| | 200 | 96.2% | 94.8% | 96.0% |
-| All 77, with 3,000 texts | 385 | 65.5% | 83.5% | 84.1% |
-| | 1,519 | 83.3% | 83.5% | 86.2% |
+| 10, first set of 1,337 texts | 50 | 84.8% | 95.0% | 95.5% |
+| | 200 | 92.5% | 95.0% | 94.8% |
+| 10, second set of 1,257 texts | 50 | 86.0% | 95.0% | 95.0% |
+| | 200 | 95.8% | 95.0% | 95.0% |
+| All 77, with 3,000 texts | 385 | 70.8% | 83.6% | 83.7% |
+| | 1,519 | 84.8% | 83.6% | 86.4% |
 
-Differences of about a point mean nothing here: just changing the order of the examples does that. So most of the gain is over using a few labels of your own, not over GLiDE. And it depends on GLiDE being good at your labels, which step 2 tells you. If it isn't, use only your own. `tools/check_combine.py` repeats this.
+Differences of a point or two mean nothing here: just changing the order of the examples does that. So most of the gain is over using a few labels of your own, not over GLiDE. And it depends on GLiDE being good at your labels, which step 2 tells you. If it isn't, use only your own. `tools/check_combine.py` repeats this.
 
 GLiDE's labels and correct ones also work by themselves. On new bank messages that no model had seen:
 
@@ -88,10 +88,10 @@ If you taught a model with **your own** labels, it and GLiDE make different mist
 
 | Labels, with your examples of each | GLiDE alone | They agree on | Right when they agree | If you get the rest right |
 |---|---|---|---|---|
-| 5, with 20 | 98.5% | 99.5% | 98.5% | 98.5% |
-| 10, with 20, in 3 different sets | 94.5 to 97.8% | 91.0 to 91.8% | 98.4 to 99.7% | 98.5 to 99.8% |
-| 77, with 10 | 86.3% | 73.3% | 94.9% | 96.3% |
-| 77, with 30 | 86.3% | 83.4% | 95.8% | 96.5% |
+| 5, with 20 | 98.5% | 99.0% | 98.5% | 98.5% |
+| 10, with 20, in 3 different sets | 94.5 to 97.8% | 90.8 to 94.0% | 98.4 to 99.7% | 98.5 to 99.8% |
+| 77, with 10 | 86.3% | 78.2% | 95.0% | 96.1% |
+| 77, with 30 | 86.3% | 84.8% | 95.6% | 96.2% |
 
 This doesn't work with a model taught from GLiDE's labels, alone or combined with yours, because it repeats GLiDE's mistakes. With all 77 labels, that pair agreed on more, but only 91% of it was right.
 

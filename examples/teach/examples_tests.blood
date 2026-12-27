@@ -47,3 +47,9 @@ test "sorting writes each text with its likeliest label" {
     assert teach.is_sorted(bytes.view_of())
     assert !teach.is_sorted(std.bytes.of_str("text,label\nmy,work\n").view_of()) && !teach.is_sorted([])
 }
+
+test "a label's name is read as words" {
+    assert teach.spoken("lost_or_stolen_card") == "lost or stolen card"
+    assert teach.spoken(" sci-tech ") == "sci tech"
+    assert teach.spoken("Billing") == "Billing"
+}

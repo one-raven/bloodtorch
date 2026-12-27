@@ -9,6 +9,8 @@ const STEPS: u64 = 200
 const STEPS_PER_LABEL: u64 = 8
 /// Twice the usual 0.00005, which did slightly better on held-back bank messages.
 const RATE: f64 = 0.0001
+/// How many times each pass shows the model a label's own name, as if it were an example.
+const NAMINGS: u64 = 3
 /// How many parts `review` splits the examples into. Each part is labelled by a model taught on the others.
 const PARTS: u64 = 5
 /// How many doubtful labels `review` prints. The file has them all.
@@ -60,14 +62,21 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
     let kept = texts.len() / 10
     let held_back = shuffled[0..kept].to_vec()
     let order = shuffled[kept..shuffled.len()].to_vec()
-    let batches = (order.len() + BATCH - 1) / BATCH
+    // The names come after the examples, so `order` still says which examples it learned from.
+    let lessons = order.clone()
+    for i in 0..names.len() {
+        texts.push(tokenizer.encode(spoken(names[i])))
+        answers.push(i.to_i64())
+        for _ in 0..NAMINGS { lessons.push(texts.len() - 1) }
+    }
+    let batches = (lessons.len() + BATCH - 1) / BATCH
     let epochs = passes ?? default_passes(batches, names.len())
     std.sys.Stdio.write_out("${names.len()} labels, ${order.len()} training examples, $kept held back\n")?
     std.sys.Fs.make_dir_all(dir)?
     for epoch in 1..=epochs {
         let began = std.perf.now_ns()
-        rng.shuffle(mut order)
-        let loss = one_pass(mut model, texts, answers, order, epoch - 1, epochs)?
+        rng.shuffle(mut lessons)
+        let loss = one_pass(mut model, texts, answers, lessons, epoch - 1, epochs)?
         let seconds = (std.perf.now_ns() - began) / 1_000_000_000
         let right = count_right(mut model, texts, answers, held_back)?
         std.sys.Stdio.write_out("epoch $epoch: loss ${std.text.fmt_f64_fixed(loss, 3)}, $right of $kept held-back examples right, $seconds s\n")?
@@ -79,6 +88,9 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
     let unseen = model.read(new)?
     Known.new(examples.pick(order), move learned.gists, move unseen.gists)?.save(dir)?
 }
+
+/// A label's name as someone would write it: `lost or stolen card` for `lost_or_stolen_card`.
+pub fn spoken(name: str) -> str { name.replace("_", " ").replace("-", " ").trim() }
 
 /// Learns from the examples at `order`, a batch at a time, and gives the average loss. `done` of `epochs` passes came before.
 priv fn one_pass(mut m: distilbert.Runner, texts: [Vec<u64>], answers: [i64], order: [u64], done: u64, epochs: u64) -> f64 needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } requires order.len() > 0 && done < epochs {
