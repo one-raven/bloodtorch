@@ -1,0 +1,265 @@
+namespace metal
+
+/// The programs that run on the GPU, in Apple's Metal language. `Gpu.open` compiles them.
+const SOURCE: str = r#"#include <metal_stdlib>
+using namespace metal;
+
+// Where a row needs a total, 32 threads share it: each takes every 32nd number, then `simd_sum` adds up what they
+// found. Those kernels run with groups of 32 threads, and `Gpu.open` checks that the GPU works in 32s.
+
+constant uint LANES = 32;
+
+// The same polynomial as `below_f32` in bloodtorch/scalar.blood: the chance that a normally distributed number is below x.
+static float below(float x) {
+    float z = fabs(x);
+    float t = z * 0.36363637f - 1.0f;
+    float p = 0.00245328876f;
+    p = fma(t, p, -0.00818862952f); p = fma(t, p, -0.0024446079f); p = fma(t, p, 0.0385321565f); p = fma(t, p, -0.0338474847f);
+    p = fma(t, p, -0.0597688444f); p = fma(t, p, 0.127249986f); p = fma(t, p, -0.0280904546f); p = fma(t, p, -0.161169842f);
+    p = fma(t, p, 0.216133967f); p = fma(t, p, -0.0516831428f); p = fma(t, p, -0.176775575f); p = fma(t, p, 0.271905452f);
+    p = fma(t, p, -0.206836492f); p = fma(t, p, 0.094557941f); p = fma(t, p, -0.0250074808f); p = fma(t, p, 0.00297976984f);
+    float beyond = z < 5.5f ? p : 0.0f;
+    return x < 0.0f ? beyond : 1.0f - beyond;
+}
+
+struct Add { uint cols; uint one_row; };
+kernel void add(constant Add &s [[buffer(0)]], device const float *a [[buffer(1)]], device const float *b [[buffer(2)]],
+                device float *out [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    uint i = at.y * s.cols + at.x;
+    out[i] = a[i] + b[s.one_row ? at.x : i];
+}
+
+kernel void take(constant uint &cols [[buffer(0)]], device const float *x [[buffer(1)]], device const uint *rows [[buffer(2)]],
+                 device float *out [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    out[at.y * cols + at.x] = x[rows[at.y] * cols + at.x];
+}
+
+kernel void gelu(device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint i [[thread_position_in_grid]]) { out[i] = x[i] * below(x[i]); }
+
+kernel void relu(device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint i [[thread_position_in_grid]]) { out[i] = max(x[i], 0.0f); }
+
+// The first half of each row, after `gelu`, times the second half.
+kernel void gate(constant uint &half_cols [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    device const float *row = x + at.y * half_cols * 2;
+    out[at.y * half_cols + at.x] = row[at.x] * below(row[at.x]) * row[half_cols + at.x];
+}
+
+struct Multiply { uint rows, cols, inner; uint a_down, a_across, a_next; uint b_down, b_across, b_next; };
+
+// The size of the squares, in numbers, and of each team's quarter, in 8 x 8 matrices.
+constant uint TALL = 32;
+constant uint WIDE = 32;
+constant uint DOWN = TALL / 16;
+constant uint ALONG = WIDE / 16;
+constant uint STEP = 16;
+
+// The matrix product. Each group of 128 threads works out a square of TALL x WIDE numbers. It copies the pieces of both
+// matrices that it needs into the group's own fast memory, 16 columns of `a` at a time. Then each team of 32 threads
+// works on a quarter of the square, with instructions that multiply 8 x 8 matrices. `down` and `across` say how far apart
+// neighbours are, so either matrix can be turned, and `next` where the following pair of matrices begins.
+kernel void multiply(constant Multiply &s [[buffer(0)]], device const float *a [[buffer(1)]], device const float *b [[buffer(2)]], device float *out [[buffer(3)]],
+                     uint3 group [[threadgroup_position_in_grid]], uint thread_id [[thread_index_in_threadgroup]], uint team [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float left[TALL * STEP];
+    threadgroup float right[STEP * WIDE];
+    a += group.z * s.a_next;
+    b += group.z * s.b_next;
+    out += group.z * s.rows * s.cols;
+    uint top = group.y * TALL, first = group.x * WIDE;
+    uint2 corner = uint2(team % 2 * WIDE / 2, team / 2 * TALL / 2);
+    simdgroup_float8x8 sums[DOWN][ALONG];
+    for (uint i = 0; i < DOWN; i++) for (uint j = 0; j < ALONG; j++) sums[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    for (uint k = 0; k < s.inner; k += STEP) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint e = thread_id; e < TALL * STEP; e += 128) {
+            uint i = top + e / STEP, j = k + e % STEP;
+            left[e] = i < s.rows && j < s.inner ? a[i * s.a_down + j * s.a_across] : 0.0f;
+        }
+        for (uint e = thread_id; e < WIDE * STEP; e += 128) {
+            uint i = k + e / WIDE, j = first + e % WIDE;
+            right[e] = i < s.inner && j < s.cols ? b[i * s.b_down + j * s.b_across] : 0.0f;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint m = 0; m < STEP; m += 8) {
+            simdgroup_float8x8 x[DOWN], y[ALONG];
+            for (uint i = 0; i < DOWN; i++) simdgroup_load(x[i], left + (corner.y + i * 8) * STEP + m, STEP);
+            for (uint j = 0; j < ALONG; j++) simdgroup_load(y[j], right + m * WIDE + corner.x + j * 8, WIDE);
+            for (uint i = 0; i < DOWN; i++) for (uint j = 0; j < ALONG; j++) simdgroup_multiply_accumulate(sums[i][j], x[i], y[j], sums[i][j]);
+        }
+    }
+    // The spare room below is in `left`, which other teams may still be reading.
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    top += corner.y;
+    first += corner.x;
+    for (uint i = 0; i < DOWN; i++) for (uint j = 0; j < ALONG; j++) {
+        uint r = top + i * 8, c = first + j * 8;
+        if (r + 8 <= s.rows && c + 8 <= s.cols) {
+            simdgroup_store(sums[i][j], out + r * s.cols + c, s.cols);
+        } else {
+            // Past the edge of the result: put it somewhere safe, and copy the part that counts.
+            threadgroup float *spare = left + team * 64;
+            simdgroup_store(sums[i][j], spare, 8);
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            for (uint e = thread_id % LANES; e < 64; e += LANES) if (r + e / 8 < s.rows && c + e % 8 < s.cols) out[(r + e / 8) * s.cols + c + e % 8] = spare[e];
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+}
+
+struct Normalize { uint cols; uint biased; float epsilon; };
+struct Spread { float mean; float scale; };
+
+// A row's mean, and one over its standard deviation.
+static Spread spread_of(device const float *x, uint cols, float epsilon, uint lane) {
+    float total = 0;
+    for (uint i = lane; i < cols; i += LANES) total += x[i];
+    float mean = simd_sum(total) / cols;
+    float squares = 0;
+    for (uint i = lane; i < cols; i += LANES) { float d = x[i] - mean; squares += d * d; }
+    return {mean, 1.0f / precise::sqrt(simd_sum(squares) / cols + epsilon)};
+}
+
+kernel void normalize_rows(constant Normalize &s [[buffer(0)]], device const float *x [[buffer(1)]], device const float *weight [[buffer(2)]],
+                           device const float *bias [[buffer(3)]], device float *out [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+    x += at.y * s.cols;
+    out += at.y * s.cols;
+    Spread w = spread_of(x, s.cols, s.epsilon, at.x);
+    for (uint i = at.x; i < s.cols; i += LANES) out[i] = (x[i] - w.mean) * w.scale * weight[i] + (s.biased ? bias[i] : 0.0f);
+}
+
+struct Split { uint width; uint start; uint size; uint first; uint rows; };
+
+// Rows `first` onwards of a table with every head side by side, as one table for each head.
+kernel void split_heads(constant Split &s [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint3 at [[thread_position_in_grid]]) {
+    out[(at.z * s.rows + at.y) * s.size + at.x] = x[(s.first + at.y) * s.width + s.start + at.z * s.size + at.x];
+}
+
+// `split_heads`, turning each word's numbers by the angles for its place, like `nn.Rotary`.
+kernel void split_turned(constant Split &s [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]],
+                         device const float *cosines [[buffer(3)]], device const float *sines [[buffer(4)]], uint3 at [[thread_position_in_grid]]) {
+    uint word = s.first + at.y, half_size = s.size / 2;
+    device const float *head = x + word * s.width + s.start + at.z * s.size;
+    bool late = at.x >= half_size;
+    uint i = late ? at.x - half_size : at.x;
+    float c = cosines[word * half_size + i], d = sines[word * half_size + i];
+    out[(at.z * s.rows + at.y) * s.size + at.x] = late ? head[at.x] * c + head[i] * d : head[i] * c - head[half_size + i] * d;
+}
+
+// Undoes `split_heads`.
+kernel void join_heads(constant Split &s [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint3 at [[thread_position_in_grid]]) {
+    out[(s.first + at.y) * s.width + s.start + at.z * s.size + at.x] = x[(at.z * s.rows + at.y) * s.size + at.x];
+}
+
+struct Weigh { uint cols; uint first_key; uint first_word; uint words; uint spans; float scale; };
+
+// Whether a word can see a key. `seen` has the same number of spans for each word, and unused ones are empty.
+static bool sees(device const uint2 *spans, uint count, uint key) {
+    for (uint i = 0; i < count; i++) if (key >= spans[i].x && key < spans[i].y) return true;
+    return false;
+}
+
+// Softmax over the keys each word can see. The others get no weight.
+kernel void weigh(constant Weigh &s [[buffer(0)]], device float *x [[buffer(1)]], device const uint2 *seen [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    x += at.y * s.cols;
+    seen += (s.first_word + at.y % s.words) * s.spans;
+    float top = -FLT_MAX;
+    for (uint i = at.x; i < s.cols; i += LANES) if (sees(seen, s.spans, s.first_key + i)) top = max(top, x[i]);
+    top = simd_max(top);
+    float total = 0;
+    for (uint i = at.x; i < s.cols; i += LANES) {
+        x[i] = sees(seen, s.spans, s.first_key + i) ? precise::exp((x[i] - top) * s.scale) : 0.0f;
+        total += x[i];
+    }
+    total = simd_sum(total);
+    for (uint i = at.x; i < s.cols; i += LANES) x[i] /= total;
+}
+
+// ---- for training
+
+kernel void gelu_back(device const float *g [[buffer(1)]], device const float *x [[buffer(2)]], device float *out [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    out[i] = g[i] * (below(x[i]) + x[i] * 0.39894228f * precise::exp(x[i] * x[i] * -0.5f));
+}
+
+kernel void relu_back(device const float *g [[buffer(1)]], device const float *x [[buffer(2)]], device float *out [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    out[i] = x[i] > 0.0f ? g[i] : 0.0f;
+}
+
+// Each column's total.
+kernel void sum_rows(constant uint2 &size [[buffer(0)]], device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    float total = 0;
+    for (uint r = at.x; r < size.y; r += LANES) total += x[r * size.x + at.y];
+    total = simd_sum(total);
+    if (at.x == 0) out[at.y] = total;
+}
+
+// The gradient of `normalize_rows` for its input, and `pull`, whose columns add up to the weight's gradient.
+kernel void normalize_back(constant Normalize &s [[buffer(0)]], device const float *x [[buffer(1)]], device const float *weight [[buffer(2)]],
+                           device const float *g [[buffer(3)]], device float *out [[buffer(4)]], device float *pull [[buffer(5)]], uint2 at [[thread_position_in_grid]]) {
+    x += at.y * s.cols; g += at.y * s.cols; out += at.y * s.cols; pull += at.y * s.cols;
+    Spread w = spread_of(x, s.cols, s.epsilon, at.x);
+    float by_mean = 0, by_spread = 0;
+    for (uint i = at.x; i < s.cols; i += LANES) {
+        float normal = (x[i] - w.mean) * w.scale;
+        pull[i] = g[i] * normal;
+        by_mean += g[i] * weight[i];
+        by_spread += pull[i] * weight[i];
+    }
+    by_mean = simd_sum(by_mean) / s.cols;
+    by_spread = simd_sum(by_spread) / s.cols;
+    for (uint i = at.x; i < s.cols; i += LANES) out[i] = (g[i] * weight[i] - by_mean - (x[i] - w.mean) * w.scale * by_spread) * w.scale;
+}
+
+struct WeighBack { uint cols; float scale; };
+
+// Turns the gradient of a row of weights into the gradient of the scores they came from.
+kernel void weigh_back(constant WeighBack &s [[buffer(0)]], device const float *weight [[buffer(1)]], device float *g [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
+    weight += at.y * s.cols; g += at.y * s.cols;
+    float total = 0;
+    for (uint i = at.x; i < s.cols; i += LANES) total += g[i] * weight[i];
+    total = simd_sum(total);
+    for (uint i = at.x; i < s.cols; i += LANES) g[i] = weight[i] * (g[i] - total) * s.scale;
+}
+
+// Undoes `take`: each row is the total of the rows of `g` that came from it. `starts` says where each row's list in `sources` begins.
+kernel void untake(constant uint &cols [[buffer(0)]], device const float *g [[buffer(1)]], device const uint *starts [[buffer(2)]],
+                   device const uint *sources [[buffer(3)]], device float *out [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+    float total = 0;
+    for (uint i = starts[at.y]; i < starts[at.y + 1]; i++) total += g[sources[i] * cols + at.x];
+    out[at.y * cols + at.x] = total;
+}
+
+// Each row's cross-entropy loss, and the gradient of their mean.
+kernel void cross_entropy(constant uint2 &size [[buffer(0)]], device const float *x [[buffer(1)]], device const uint *classes [[buffer(2)]],
+                          device float *losses [[buffer(3)]], device float *out [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+    x += at.y * size.x; out += at.y * size.x;
+    float top = -FLT_MAX;
+    for (uint i = at.x; i < size.x; i += LANES) top = max(top, x[i]);
+    top = simd_max(top);
+    float total = 0;
+    for (uint i = at.x; i < size.x; i += LANES) total += precise::exp(x[i] - top);
+    total = simd_sum(total);
+    for (uint i = at.x; i < size.x; i += LANES) out[i] = (precise::exp(x[i] - top) / total - (i == classes[at.y] ? 1.0f : 0.0f)) / size.y;
+    if (at.x == 0) losses[at.y] = precise::log(total) - (x[classes[at.y]] - top);
+}
+
+struct Adam { uint cols; float keep1, take1, keep2, take2, rate, unbias, epsilon; };
+
+static void adam_step(constant Adam &s, device float &x, float g, device float &mean, device float &square) {
+    mean = mean * s.keep1 + g * s.take1;
+    square = square * s.keep2 + g * g * s.take2;
+    x += mean / (precise::sqrt(square) * s.unbias + s.epsilon) * s.rate;
+}
+
+kernel void adam(constant Adam &s [[buffer(0)]], device float *x [[buffer(1)]], device const float *g [[buffer(2)]], device float *mean [[buffer(3)]],
+                 device float *square [[buffer(4)]], uint i [[thread_position_in_grid]]) { adam_step(s, x[i], g[i], mean[i], square[i]); }
+
+// `adam` for the rows of a table that a batch used. `g` has only those rows.
+kernel void adam_rows(constant Adam &s [[buffer(0)]], device float *x [[buffer(1)]], device const float *g [[buffer(2)]], device float *mean [[buffer(3)]],
+                      device float *square [[buffer(4)]], device const uint *rows [[buffer(5)]], uint2 at [[thread_position_in_grid]]) {
+    uint i = rows[at.y] * s.cols + at.x;
+    adam_step(s, x[i], g[at.y * s.cols + at.x], mean[i], square[i]);
+}
+
+kernel void clear(device float *x [[buffer(1)]], uint i [[thread_position_in_grid]]) { x[i] = 0.0f; }
+
+kernel void copy(device const float *x [[buffer(1)]], device float *out [[buffer(2)]], uint i [[thread_position_in_grid]]) { out[i] = x[i]; }
+"#

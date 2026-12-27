@@ -83,6 +83,9 @@ priv fn Block.infer(b: Block, params: bloodtorch.Params<f32>, x: bloodtorch.Tens
     b.norm.infer(params, out.view())?
 }
 
+/// How many answers it scores.
+pub fn Model.answers(m: Model) -> u64 { m.params.value(m.scores.bias).len() }
+
 /// One row with a score for each answer, before softmax. The tokens come from `Tokenizer`.
 pub fn Model.infer(m: Model, tokens: [u64]) -> bloodtorch.Tensor<f32> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let words = m.params.value(m.words).view().index_select(0, tokens)?
@@ -107,25 +110,40 @@ priv fn Block.forward(b: Block, mut t: bloodtorch.Tape<f32>, x: bloodtorch.Var, 
     b.norm.forward(mut t, sum)?
 }
 
+/// Texts laid end to end.
+priv struct Batch {
+    tokens: Vec<u64>
+    /// Where each token is in its own text.
+    places: Vec<u64>
+    /// Where each text starts, and how long it is.
+    starts: Vec<u64>
+    lengths: Vec<u64>
+}
+
+priv fn lay_out(texts: [Vec<u64>]) -> Batch {
+    let b = Batch { tokens: [], places: [], starts: [], lengths: [] }
+    for text in texts {
+        b.starts.push(b.tokens.len())
+        b.lengths.push(text.len())
+        for i in 0..text.len() {
+            b.tokens.push(text[i])
+            b.places.push(i)
+        }
+    }
+    b
+}
+
 /// Runs the model on a tape, for training. Gives a row of scores for each text.
 ///
 /// The texts are laid end to end instead of padded to one length, so short ones cost no more than they should.
 pub fn Model.forward(m: Model, mut t: bloodtorch.Tape<f32>, texts: [Vec<u64>]) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
-    let (tokens, places, starts, lengths): (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>) = ([], [], [], [])
-    for text in texts {
-        starts.push(tokens.len())
-        lengths.push(text.len())
-        for i in 0..text.len() {
-            tokens.push(text[i])
-            places.push(i)
-        }
-    }
-    let words = bloodtorch.nn.Embedding { table: m.words }.forward(mut t, m.params, tokens)?
-    let positions = t.index_select(m.positions.var(), move places)?
+    let batch = lay_out(texts)
+    let words = bloodtorch.nn.Embedding { table: m.words }.forward(mut t, m.params, batch.tokens)?
+    let positions = t.index_select(m.positions.var(), batch.places.clone())?
     let sum = t.add(words, positions)?
     let x = m.norm.forward(mut t, sum)?
-    for b in m.blocks { x = b.forward(mut t, x, lengths)? }
-    let first = t.index_select(x, move starts)?
+    for b in m.blocks { x = b.forward(mut t, x, batch.lengths)? }
+    let first = t.index_select(x, batch.starts.clone())?
     let hidden = m.hidden.forward(mut t, first)?
     let bent = t.relu(hidden)
     m.scores.forward(mut t, bent)?

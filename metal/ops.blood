@@ -1,0 +1,228 @@
+namespace metal
+
+/// One operand of `product`: whether to swap its rows and columns.
+@derive(Copy)
+pub struct Factor { pub of: Array, pub turned: bool = false }
+
+/// How many rows and columns of the result each group of the `multiply` kernel works out, and with how many threads.
+const SQUAD: u64 = 128
+const TALL: u64 = 32
+const WIDE: u64 = 32
+/// The most multiplications to give our own `multiply` kernel. Apple's is faster above about this, but setting it up takes
+/// the GPU some 60 microseconds. docs/gpu.md has the timings.
+const OWN: u64 = 300_000_000
+
+/// The matrix product. With `count` above 1, each array holds that many matrices, one after the other.
+pub fn Gpu.product(mut g: Gpu, a: Factor, b: Factor, count: u64) -> Array needs { Sys } fails { Error }
+    requires count > 0 && a.of.rows % count == 0 && b.of.rows % count == 0
+{
+    let (a_rows, b_rows) = (a.of.rows / count, b.of.rows / count)
+    let (rows, inner) = if a.turned { (a.of.cols, a_rows) } else { (a_rows, a.of.cols) }
+    let (other, cols) = if b.turned { (b.of.cols, b_rows) } else { (b_rows, b.of.cols) }
+    assert inner == other
+    let out = room(mut g, rows * count, cols)?
+    if rows * cols == 0 { return out }
+    if rows * cols * inner * count <= OWN {
+        let (a_step, b_step) = (a.of.cols.to_u32(), b.of.cols.to_u32())
+        let (a_down, a_across) = if a.turned { (1u32, a_step) } else { (a_step, 1u32) }
+        let (b_down, b_across) = if b.turned { (1u32, b_step) } else { (b_step, 1u32) }
+        let settings = [rows.to_u32(), cols.to_u32(), inner.to_u32(), a_down, a_across, a_rows.to_u32() * a_step, b_down, b_across, b_rows.to_u32() * b_step]
+        let groups = Size { x: (cols + WIDE - 1) / WIDE * SQUAD, y: (rows + TALL - 1) / TALL, z: count }
+        run(mut g, .Multiply, settings, [a.of, b.of, out], (groups, Size { x: SQUAD, y: 1, z: 1 }))?
+        return out
+    }
+    let c = line_up(mut g)?
+    // Apple's products bring their own encoder.
+    if g.encoder is .Some(e) { Sys.end_encoding(e) }
+    g.encoder = .None
+    let p = Sys.init_product(Sys.alloc(Sys.product_class()), g.device, a.turned, b.turned, rows, cols, inner, 1.0, 0.0)
+    let (left, right, to) = (matrix(a.of, count), matrix(b.of, count), matrix(out, count))
+    Sys.encode_product(p, c, left, right, to)
+    for o in [left, right, to, p] { Sys.release(o) }
+    out
+}
+
+priv fn matrix(x: Array, count: u64) -> Obj needs { Sys } {
+    let rows = x.rows / count
+    let layout = Sys.layout(Sys.layout_class(), rows, x.cols, count, x.cols * 4, rows * x.cols * 4, F32)
+    Sys.init_matrix(Sys.alloc(Sys.matrix_class()), x.buffer, x.at, layout)
+}
+
+/// `x` times the transpose of `weight`: a `Linear` without its bias.
+pub fn Gpu.times(mut g: Gpu, x: Array, weight: Array) -> Array needs { Sys } fails { Error } { g.product(Factor { of: x }, Factor { of: weight, turned: true }, 1)? }
+
+/// The sum. `b` can also be a single row, which goes to every row of `a`.
+pub fn Gpu.add(mut g: Gpu, a: Array, b: Array) -> Array needs { Sys } fails { Error } {
+    let out = room(mut g, a.rows, a.cols)?
+    add_into(mut g, a, b, out)?
+    out
+}
+
+/// `add`, putting the result in `a`.
+pub fn Gpu.add_here(mut g: Gpu, a: Array, b: Array) needs { Sys } fails { Error } { add_into(mut g, a, b, a)? }
+
+priv fn add_into(mut g: Gpu, a: Array, b: Array, out: Array) needs { Sys } fails { Error } requires a.cols == b.cols && (a.rows == b.rows || b.rows == 1) {
+    run(mut g, .Add, [a.cols.to_u32(), if b.rows == a.rows { 0 } else { 1 }], [a, b, out], table(a.cols, a.rows))?
+}
+
+/// The given rows of `x`, in order.
+pub fn Gpu.take(mut g: Gpu, x: Array, rows: [u64]) -> Array needs { Sys } fails { Error } {
+    for r in rows { assert r < x.rows }
+    let out = room(mut g, rows.len(), x.cols)?
+    let small = [r.to_u32() for r in rows]
+    let ids = upload_ids(mut g, small)?
+    run(mut g, .Take, [x.cols.to_u32()], [x, ids, out], table(x.cols, rows.len()))?
+    out
+}
+
+pub fn Gpu.gelu(mut g: Gpu, x: Array) -> Array needs { Sys } fails { Error } { each_of(mut g, .Gelu, [x])? }
+
+pub fn Gpu.relu(mut g: Gpu, x: Array) -> Array needs { Sys } fails { Error } { each_of(mut g, .Relu, [x])? }
+
+/// Runs a kernel that works on one number at a time.
+priv fn each_of(mut g: Gpu, kernel: Kernel, from: [Array]) -> Array needs { Sys } fails { Error } {
+    let out = room(mut g, from[0].rows, from[0].cols)?
+    let arrays = from.to_vec()
+    arrays.push(out)
+    run(mut g, kernel, [], arrays, line(out.rows * out.cols))?
+    out
+}
+
+/// The first half of each row, after `gelu`, times the second half.
+pub fn Gpu.gate(mut g: Gpu, x: Array) -> Array needs { Sys } fails { Error } requires x.cols % 2 == 0 {
+    let out = room(mut g, x.rows, x.cols / 2)?
+    run(mut g, .Gate, [out.cols.to_u32()], [x, out], table(out.cols, out.rows))?
+    out
+}
+
+/// Rescales each row to a mean of 0 and a variance of 1, then by `weight` and `bias`, like `View.layer_norm`.
+pub fn Gpu.normalize(mut g: Gpu, x: Array, epsilon: f64, weight: Array, bias: Option<Array>) -> Array needs { Sys } fails { Error } requires weight.cols == x.cols {
+    let out = room(mut g, x.rows, x.cols)?
+    run(mut g, .Normalize, [x.cols.to_u32(), if bias.is_some() { 1 } else { 0 }, epsilon.to_f32().to_bits()], [x, weight, bias ?? weight, out], teams(x.rows))?
+    out
+}
+
+// ---- attention
+
+/// Which words each word can see, and how to cut up the work of comparing them. It lasts until the next `finish`.
+pub struct Sight {
+    /// `spans` runs of words for each word, each as its first word and the one after its last. Unused ones are empty.
+    priv seen: Array
+    priv spans: u64
+    priv blocks: Vec<Block>
+}
+
+/// Some words to work out together, and the words that any of them can see.
+@derive(Copy)
+priv struct Block { from: u64, to: u64, first: u64, last: u64 }
+
+/// The most words to work out at a time. Memory grows with this, and not with the square of the text's length.
+const BLOCK: u64 = 512
+
+/// For texts laid end to end, with `lengths` words each. Words only see their own text.
+pub fn Gpu.see_texts(mut g: Gpu, lengths: [u64]) -> Sight needs { Sys } fails { Error } {
+    let seen: Vec<u32> = []
+    let blocks: Vec<Block> = []
+    let (from, at): (u64, u64) = (0, 0)
+    for n in lengths {
+        if at > from && at + n - from > BLOCK {
+            blocks.push(Block { from, to: at, first: from, last: at })
+            from = at
+        }
+        for _ in 0..n {
+            seen.push(at.to_u32())
+            seen.push((at + n).to_u32())
+        }
+        at += n
+    }
+    if at > from { blocks.push(Block { from, to: at, first: from, last: at }) }
+    Sight { seen: upload_ids(mut g, seen)?, spans: 1, blocks }
+}
+
+/// For one text that splits into `parts`, like `nn.attend_parts`.
+pub fn Gpu.see_parts(mut g: Gpu, parts: bloodtorch.nn.Parts, words: u64, window: Option<u64>) -> Sight needs { Sys } fails { Error } {
+    let spans = std.num.max(parts.ends.len(), 1) + 1
+    let seen: Vec<u32> = Vec.with_capacity(words * spans * 2)
+    let blocks: Vec<Block> = []
+    let at: u64 = 0
+    while at < words {
+        let to = std.num.min(at + BLOCK, words)
+        let (first, last) = (words, 0u64)
+        for word in at..to {
+            let mine = parts.seen_by(word, window)
+            for i in 0..spans {
+                let (near, far) = if i < mine.len() { mine[i] } else { (0u64, 0u64) }
+                seen.push(near.to_u32())
+                seen.push(far.to_u32())
+                if far > near {
+                    first = std.num.min(first, near)
+                    last = std.num.max(last, far)
+                }
+            }
+        }
+        blocks.push(Block { from: at, to, first, last })
+        at = to
+    }
+    Sight { seen: upload_ids(mut g, seen)?, spans, blocks }
+}
+
+/// Where one of the queries, keys or values is: `width` numbers wide, starting at column `start`.
+@derive(Copy)
+priv struct Heads { of: Array, start: u64, heads: u64, size: u64 }
+
+/// Words `from` up to `to`, as a matrix for each head.
+priv fn split(mut g: Gpu, x: Heads, from: u64, to: u64, turn: Option<Turn>) -> Array needs { Sys } fails { Error } {
+    let out = room(mut g, x.heads * (to - from), x.size)?
+    let settings: [u32; 5] = [x.of.cols.to_u32(), x.start.to_u32(), x.size.to_u32(), from.to_u32(), (to - from).to_u32()]
+    let threads = (Size { x: x.size, y: to - from, z: x.heads }, Size { x: LANES, y: 8, z: 1 })
+    if turn is .Some(by) {
+        run(mut g, .SplitTurned, settings, [x.of, out, by.cos, by.sin], threads)?
+    } else {
+        run(mut g, .Split, settings, [x.of, out], threads)?
+    }
+    out
+}
+
+/// Puts a matrix for each head back side by side, as rows `from` onwards of `out`.
+priv fn join(mut g: Gpu, x: Array, heads: u64, from: u64, out: Array) needs { Sys } fails { Error } {
+    let rows = x.rows / heads
+    run(mut g, .Join, [out.cols.to_u32(), 0, x.cols.to_u32(), from.to_u32(), rows.to_u32()], [x, out], (Size { x: x.cols, y: rows, z: heads }, Size { x: LANES, y: 8, z: 1 }))?
+}
+
+/// How far to turn each word's numbers, like `nn.Rotary`.
+@derive(Copy)
+pub struct Turn { priv cos: Array, priv sin: Array }
+
+/// `places` says where in the text each word is.
+pub fn Gpu.turn(mut g: Gpu, by: bloodtorch.nn.Rotary<f32>, places: [u64]) -> Turn needs { Sys } fails { Error, bloodtorch.Error } {
+    let half = by.cos.shape()[1]
+    let (cos, sin) = (by.cos.view().index_select(0, places)?, by.sin.view().index_select(0, places)?)
+    Turn { cos: g.upload(cos.as_slice(), half)?, sin: g.upload(sin.as_slice(), half)? }
+}
+
+/// The weights that a block of words gives the words they can see, a matrix for each head.
+priv fn weights(mut g: Gpu, q: Array, k: Array, heads: u64, b: Block, sight: Sight) -> Array needs { Sys } fails { Error } {
+    let scores = g.product(Factor { of: q }, Factor { of: k, turned: true }, heads)?
+    let scale = (1.0 / q.cols.to_f64().sqrt()).to_f32()
+    run(mut g, .Weigh, [scores.cols.to_u32(), b.first.to_u32(), b.from.to_u32(), (b.to - b.from).to_u32(), sight.spans.to_u32(), scale.to_bits()], [scores, sight.seen], teams(scores.rows))?
+    scores
+}
+
+/// Attention, like `nn.attend_parts`. `x` holds each word's queries, then its keys, then its values, with all heads side by side.
+pub fn Gpu.attend(mut g: Gpu, x: Array, heads: u64, sight: Sight, turn: Option<Turn>) -> Array needs { Sys } fails { Error } requires x.cols % (heads * 3) == 0 {
+    let width = x.cols / 3
+    let size = width / heads
+    let out = room(mut g, x.rows, width)?
+    let part = Heads { of: x, start: 0, heads, size }
+    for b in sight.blocks {
+        let start = g.mark()
+        let q = split(mut g, part, b.from, b.to, turn)?
+        let k = split(mut g, Heads { start: width, ..part }, b.first, b.last, turn)?
+        let v = split(mut g, Heads { start: width * 2, ..part }, b.first, b.last, .None)?
+        let weights = weights(mut g, q, k, heads, b, sight)?
+        let mixed = g.product(Factor { of: weights }, Factor { of: v }, heads)?
+        join(mut g, mixed, heads, b.from, out)?
+        g.rewind(start)
+    }
+    out
+}

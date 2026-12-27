@@ -50,24 +50,28 @@ with tempfile.TemporaryDirectory() as tmp:
     path = f"{tmp}/examples.csv"
     with open(path, "w", encoding="utf8", newline="") as f:
         csv.writer(f).writerows([("text", "label"), *rows])
-    out = subprocess.run(["./teach-model", "trace", path, tmp], capture_output=True, text=True, check=True).stdout
-    ours = [tuple(map(float, line.split("\t"))) for line in out.splitlines()]
-    start, end = load_file(f"{tmp}/start.safetensors"), load_file(f"{tmp}/end.safetensors")
-
+    blood = {}
+    for place, options in (("GPU", []), ("CPU", ["--cpu"])):
+        out = subprocess.run(["./teach-model", *options, "trace", path, tmp], capture_output=True, text=True, check=True).stdout
+        blood[place] = [tuple(map(float, line.split("\t"))) for line in out.splitlines()], load_file(f"{tmp}/end.safetensors")
+    start = load_file(f"{tmp}/start.safetensors")
 
 
 def apart(a, b):
     """How far apart two sets of weights ended, as a share of how far training moved them."""
-    size = lambda x, y: sum((x[k] - y[k]).pow(2).sum().item() for k in end) ** 0.5
+    size = lambda x, y: sum((x[k] - y[k]).pow(2).sum().item() for k in start) ** 0.5
     return size(a, b) / size(a, start)
 
 
-print(f"Blood: {statistics.median(ms for _, ms in ours):.0f} ms a step")
+for place, (steps, _) in blood.items():
+    print(f"Blood on the {place}: {statistics.median(ms for _, ms in steps):.0f} ms a step")
 runs = {}
 for threads in (4, 1, 6, 12):
     losses, times, final = runs[threads] = train(start, threads)
     print(f"PyTorch, {threads} threads: {statistics.median(times):.0f} ms a step")
 losses, _, final = runs[4]
-assert set(final) == set(end), set(final) ^ set(end)
-print(f"the losses differ by at most {max(abs(a - b) for (a, _), b in zip(ours, losses)):.2g}; PyTorch's own on 1 and 4 threads by {max(abs(a - b) for a, b in zip(runs[1][0], losses)):.2g}")
-print(f"the weights end {apart(final, end):.2%} as far apart as training moved them; PyTorch's own on 1 and 4 threads {apart(final, runs[1][2]):.2%}")
+own = max(abs(a - b) for a, b in zip(runs[1][0], losses))
+print(f"PyTorch on 1 and 4 threads: the losses differ by at most {own:.2g}, and the weights end {apart(final, runs[1][2]):.2%} as far apart as training moved them")
+for place, (steps, end) in blood.items():
+    assert set(final) == set(end), set(final) ^ set(end)
+    print(f"Blood on the {place} and PyTorch: {max(abs(a - b) for (a, _), b in zip(steps, losses)):.2g} and {apart(final, end):.2%}")

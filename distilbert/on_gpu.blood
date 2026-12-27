@@ -1,0 +1,86 @@
+namespace distilbert
+
+/// How many words to read at once. More at a time is faster, until memory runs short.
+const WORDS: u64 = 4096
+
+/// A `Model` whose weights are on the GPU.
+pub struct OnGpu {
+    priv model: Model
+    priv weights: metal.Params
+    /// Set by the first `learn`.
+    priv adam: Option<metal.Adam>
+}
+
+/// Copies the model to the GPU.
+pub fn OnGpu.new(mut g: metal.Gpu, move model: Model) -> OnGpu needs { metal.Sys } fails { metal.Error } {
+    let weights = metal.Params.new(mut g, model.params)?
+    OnGpu { model, weights, adam: .None }
+}
+
+priv fn forward_block(b: Block, mut t: metal.Tape, mut g: metal.Gpu, x: metal.Var, sight: metal.Sight) -> metal.Var needs { metal.Sys } fails { metal.Error } {
+    let mixed = t.attention(mut g, b.attention, x, sight)?
+    let sum = t.add(mut g, mixed, x)?
+    let shared = t.normalize(mut g, b.attention_norm, sum)?
+    let wide = t.linear(mut g, b.widen, shared)?
+    let bent = t.gelu(mut g, wide)?
+    let narrow = t.linear(mut g, b.narrow, bent)?
+    let sum = t.add(mut g, narrow, shared)?
+    t.normalize(mut g, b.norm, sum)?
+}
+
+/// `Model.forward` on the GPU: a row of scores for each text.
+priv fn OnGpu.forward(m: OnGpu, mut t: metal.Tape, mut g: metal.Gpu, texts: [Vec<u64>]) -> metal.Var needs { metal.Sys } fails { metal.Error } {
+    let batch = lay_out(texts)
+    let sight = g.see_texts(batch.lengths)?
+    let words = t.embed(mut g, m.model.words, batch.tokens)?
+    let positions = t.take(mut g, t.param(m.model.positions), batch.places.clone())?
+    let sum = t.add(mut g, words, positions)?
+    let x = t.normalize(mut g, m.model.norm, sum)?
+    for b in m.model.blocks { x = forward_block(b, mut t, mut g, x, sight)? }
+    let first = t.take(mut g, x, batch.starts.clone())?
+    let hidden = t.linear(mut g, m.model.hidden, first)?
+    let bent = t.relu(mut g, hidden)?
+    t.linear(mut g, m.model.scores, bent)?
+}
+
+/// A row with a score for each answer, for each text. It reads many at once, so give it all of them together.
+pub fn OnGpu.infer(m: OnGpu, mut g: metal.Gpu, texts: [Vec<u64>]) -> bloodtorch.Tensor<f32> needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+    let out: Vec<f32> = []
+    let from: u64 = 0
+    while from < texts.len() {
+        let (to, words) = (from + 1, texts[from].len())
+        while to < texts.len() && words + texts[to].len() <= WORDS {
+            words += texts[to].len()
+            to += 1
+        }
+        let t = m.weights.to_tape()
+        let scores = m.forward(mut t, mut g, texts[from..to])?
+        for x in g.read(t.value(scores))? { out.push(x) }
+        g.finish()?
+        from = to
+    }
+    bloodtorch.Tensor.from_vec(move out, [texts.len(), m.model.answers()])?
+}
+
+/// `Model.learn` on the GPU. The first call sets up Adam with `options`, and later ones only take its rate.
+pub fn OnGpu.learn(mut m: OnGpu, mut g: metal.Gpu, options: bloodtorch.optim.Adam.Options, texts: [Vec<u64>], labels: [i64]) -> f64 needs { metal.Sys } fails { metal.Error } requires texts.len() > 0 && labels.len() == texts.len() {
+    let t = m.weights.to_tape()
+    let scores = m.forward(mut t, mut g, texts)?
+    let losses = t.cross_entropy(mut g, scores, labels)?
+    let each = t.value(losses)
+    let grads = t.backward(mut g, losses)?
+    let adam = if move std.mem.replace(mut m.adam, .None) is .Some(a) { move a } else { metal.Adam.new(mut g, m.weights, options)? }
+    adam.set_rate(options.rate)
+    adam.step(mut g, m.weights, grads)?
+    m.adam = .Some(move adam)
+    let total: f64 = 0.0
+    for x in g.read(each)? { total += x.to_f64() }
+    g.finish()?
+    total / texts.len().to_f64()
+}
+
+/// The weights as a safetensors file, with what it learned.
+pub fn OnGpu.encode(mut m: OnGpu, mut g: metal.Gpu) -> std.bytes.Bytes needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+    m.weights.read_into(mut g, mut m.model.params)?
+    m.model.encode()
+}

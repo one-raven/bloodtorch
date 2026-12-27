@@ -10,33 +10,33 @@ const STEPS: u64 = 200
 const RATE: f64 = 0.0001
 
 /// A taught model with what it needs to answer: the names of its labels.
-priv struct Sorter { model: distilbert.Model, names: Vec<str>, tokenizer: distilbert.Tokenizer }
+priv struct Sorter { model: distilbert.Runner, names: Vec<str>, tokenizer: distilbert.Tokenizer }
 
 priv fn read_tokenizer() -> distilbert.Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, distilbert.VocabError } {
     distilbert.Tokenizer.new(std.sys.Fs.read_text(std.path.join(BASE, "vocab.txt"))?)?
 }
 
 /// Reads what `train` wrote.
-priv fn Sorter.open(dir: str) -> Sorter needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error } {
+priv fn Sorter.open(dir: str, cpu: bool) -> Sorter needs { std.sys.Fs, metal.Sys } fails { std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let weights = std.sys.Fs.read(std.path.join(dir, "model.safetensors"))?
     Sorter {
-        model: distilbert.Model.new(bloodtorch.safetensors.decode(weights)?)?
+        model: distilbert.Runner.new(distilbert.Model.new(bloodtorch.safetensors.decode(weights)?)?, metal.unless(cpu)?)?
         names: std.sys.Fs.read_text(std.path.join(dir, "labels.txt"))?.lines()
         tokenizer: read_tokenizer()?
     }
 }
 
 /// The pre-trained model, ready to learn `labels` answers.
-priv fn start(mut rng: std.rand.Rng, labels: u64) -> distilbert.Model needs { std.sys.Fs } fails { std.sys.IoError, bloodtorch.safetensors.Error, bloodtorch.Error } {
+priv fn start(mut rng: std.rand.Rng, labels: u64, cpu: bool) -> distilbert.Runner needs { std.sys.Fs, metal.Sys } fails { std.sys.IoError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let base = std.sys.Fs.read(std.path.join(BASE, "model.safetensors"))?
-    distilbert.Model.untrained(bloodtorch.safetensors.decode(base)?, mut rng, labels)?
+    distilbert.Runner.new(distilbert.Model.untrained(bloodtorch.safetensors.decode(base)?, mut rng, labels)?, metal.unless(cpu)?)?
 }
 
 /// A few passes over many examples are enough, but a few examples need more, or it barely learns.
 pub fn default_passes(batches: u64) -> u64 requires batches > 0 { std.num.max(PASSES, (STEPS + batches - 1) / batches) }
 
 /// Teaches the labels in a CSV file and writes the model to `dir`. One example in ten is kept back to check progress.
-priv fn train(path: str, dir: str, passes: Option<u64>) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     let examples = Examples.open(path)?
     let names = examples.names()
     if examples.texts.len() < 10 || names.len() < 2 { fail .TooFew { path: path.clone() } }
@@ -44,8 +44,7 @@ priv fn train(path: str, dir: str, passes: Option<u64>) needs { std.sys.Fs, std.
     let tokenizer = read_tokenizer()?
     let texts = [tokenizer.encode(text) for text in examples.texts]
     let rng = std.rand.seeded(1)
-    let model = start(mut rng, names.len())?
-    let adam = model.adam(bloodtorch.optim.Adam.Options { rate: RATE })
+    let model = start(mut rng, names.len(), cpu)?
 
     let shuffled = [i for i in 0..texts.len()]
     rng.shuffle(mut shuffled)
@@ -64,43 +63,45 @@ priv fn train(path: str, dir: str, passes: Option<u64>) needs { std.sys.Fs, std.
         for b in 0..batches {
             let picks = order[b * BATCH..std.num.min((b + 1) * BATCH, order.len())]
             // Smaller and smaller steps settle it down.
-            adam.set_rate(RATE * (1.0 - step.to_f64() / (batches * epochs).to_f64()))
+            let rate = RATE * (1.0 - step.to_f64() / (batches * epochs).to_f64())
             let batch = [texts[i].clone() for i in picks]
             let wanted = [answers[i] for i in picks]
-            total += model.learn(mut adam, batch, wanted)?
+            total += model.learn(bloodtorch.optim.Adam.Options { rate }, batch, wanted)?
             step += 1
         }
         let seconds = (std.perf.now_ns() - began) / 1_000_000_000
-        let right = count_right(model, texts, answers, held_back)?
+        let right = count_right(mut model, texts, answers, held_back)?
         std.sys.Stdio.write_out("epoch $epoch: loss ${std.text.fmt_f64_fixed(total / batches.to_f64(), 3)}, $right of $kept held-back examples right, $seconds s\n")?
     }
-    std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode().into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode()?.into_vec())?
     std.sys.Fs.write(std.path.join(dir, "labels.txt"), std.bytes.of_str(std.text.join(names, "\n")))?
 }
 
-priv fn count_right(m: distilbert.Model, texts: [Vec<u64>], answers: [i64], picks: [u64]) -> u64 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+priv fn count_right(mut m: distilbert.Runner, texts: [Vec<u64>], answers: [i64], picks: [u64]) -> u64 needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } {
+    let some = [texts[i].clone() for i in picks]
+    let best = m.infer(some)?.argmax([1], .Drop)?
     let right: u64 = 0
-    for i in picks {
-        if m.infer(texts[i])?.argmax([1], .Drop)?.as_slice()[0] == answers[i] { right += 1 }
+    for i in 0..picks.len() {
+        if best.as_slice()[i] == answers[picks[i]] { right += 1 }
     }
     right
 }
 
 /// Says how many of a CSV file's examples the model gets right.
-priv fn check(path: str, dir: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
-    let s = Sorter.open(dir)?
+priv fn check(path: str, dir: str, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    let s = Sorter.open(dir, cpu)?
     let examples = Examples.open(path)?
     let texts = [s.tokenizer.encode(text) for text in examples.texts]
     let answers = examples.answers(s.names)?
     let everything = [i for i in 0..texts.len()]
-    let right = count_right(s.model, texts, answers, everything)?
+    let right = count_right(mut s.model, texts, answers, everything)?
     std.sys.Stdio.write_out("$right of ${texts.len()} right (${percent(right.to_f64() / std.num.max(texts.len(), 1).to_f64())})\n")?
 }
 
 /// Prints the likeliest labels for a text, at most 3.
-priv fn classify(dir: str, text: str) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
-    let s = Sorter.open(dir)?
-    let chances = s.model.infer(s.tokenizer.encode(text))?.softmax(1)?
+priv fn classify(dir: str, text: str, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    let s = Sorter.open(dir, cpu)?
+    let chances = s.model.infer([s.tokenizer.encode(text)])?.softmax(1)?
     let xs = chances.as_mut_slice()
     for _ in 0..std.num.min(xs.len(), 3) {
         let best: u64 = 0
@@ -112,46 +113,48 @@ priv fn classify(dir: str, text: str) needs { std.sys.Fs, std.sys.Stdio, blas.Bl
 
 /// For tools/verify_teach.py: writes the starting weights, takes `steps` steps through a CSV file in order, prints
 /// each loss and the time, and writes the weights it ends with.
-priv fn trace(path: str, dir: str, steps: u64) needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+priv fn trace(path: str, dir: str, steps: u64, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     let examples = Examples.open(path)?
     let names = examples.names()
     let answers = examples.answers(names)?
     if answers.len() < steps * BATCH { fail .TooFew { path: path.clone() } }
     let tokenizer = read_tokenizer()?
     let texts = [tokenizer.encode(text) for text in examples.texts]
-    let model = start(mut std.rand.seeded(1), names.len())?
-    let adam = model.adam(bloodtorch.optim.Adam.Options { rate: RATE })
+    let model = start(mut std.rand.seeded(1), names.len(), cpu)?
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.Fs.write(std.path.join(dir, "start.safetensors"), model.encode().into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "start.safetensors"), model.encode()?.into_vec())?
     for b in 0..steps {
         let began = std.perf.now_ns()
-        let loss = model.learn(mut adam, texts[b * BATCH..(b + 1) * BATCH], answers[b * BATCH..(b + 1) * BATCH])?
+        let loss = model.learn(bloodtorch.optim.Adam.Options { rate: RATE }, texts[b * BATCH..(b + 1) * BATCH], answers[b * BATCH..(b + 1) * BATCH])?
         std.sys.Stdio.write_out("$loss\t${(std.perf.now_ns() - began).to_f64() / 1_000_000.0}\n")?
     }
-    std.sys.Fs.write(std.path.join(dir, "end.safetensors"), model.encode().into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "end.safetensors"), model.encode()?.into_vec())?
 }
 
 priv fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 2)}%" }
 
 /// `teach train CSV DIR [PASSES]` teaches a model, `teach check CSV DIR` tests it, and `teach classify DIR TEXT` uses it.
-pub fn main() -> u8 fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
-    provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
+/// `--cpu` comes first, and leaves the GPU alone.
+pub fn main() -> u8 fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    provide { std.sys.Host, metal.Sys, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
+        let cpu = args.len() > 0 && args[0] == "--cpu"
+        if cpu { args = args[1..args.len()].to_vec() }
         if (args.len() == 3 || args.len() == 4) && args[0] == "train" {
             let passes: Option<u64> = if args.len() == 4 { .Some(std.text.parse_u64(args[3]) ?? 0) } else { .None }
             if passes is .Some(0) {
                 std.sys.Stdio.eprintln("PASSES has to be a whole number above 0")
                 return 2
             }
-            train(args[1], args[2], passes)?
+            train(args[1], args[2], passes, cpu)?
         } else if args.len() == 3 && args[0] == "check" {
-            check(args[1], args[2])?
+            check(args[1], args[2], cpu)?
         } else if args.len() == 3 && args[0] == "classify" {
-            classify(args[1], args[2])?
+            classify(args[1], args[2], cpu)?
         } else if args.len() == 3 && args[0] == "trace" {
-            trace(args[1], args[2], 20)?
+            trace(args[1], args[2], 20, cpu)?
         } else {
-            std.sys.Stdio.eprintln("usage: teach train CSV DIR [PASSES] | teach check CSV DIR | teach classify DIR TEXT")
+            std.sys.Stdio.eprintln("usage: teach train CSV DIR [PASSES] | teach check CSV DIR | teach classify DIR TEXT. Put --cpu first to leave the GPU alone.")
             return 2
         }
     }

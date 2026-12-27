@@ -1,0 +1,297 @@
+namespace metal
+
+@derive(Eq, Show)
+pub enum Error {
+    /// This computer has no GPU that Metal can use.
+    NoGpu
+    /// The GPU's programs didn't compile, or it doesn't run threads in groups of 32.
+    Unsupported
+    /// The GPU ran out of memory for an array of this many bytes.
+    Memory { bytes: u64 }
+    /// The GPU gave up on the work it was sent.
+    Failed
+    /// An earlier error lost the model, so make a new one.
+    Lost
+}
+
+/// A table of `f32` in the GPU's memory. It's only a note of where the numbers are, so copies are free and share them.
+@derive(Copy)
+pub struct Array {
+    priv buffer: Obj
+    /// Where it starts in the buffer, in bytes.
+    priv at: u64
+    pub rows: u64
+    pub cols: u64
+}
+
+/// One of the programs in `SOURCE`.
+@derive(Copy, Eq)
+priv enum Kernel { Add, Take, Gelu, Relu, Gate, Normalize, Split, SplitTurned, Join, Weigh, GeluBack, ReluBack, SumRows, NormalizeBack, WeighBack, Untake, CrossEntropy, Adam, AdamRows, Clear, Copy, Multiply }
+
+/// In the order of `Kernel`.
+const NAMES: [str; 22] = ["add", "take", "gelu", "relu", "gate", "normalize_rows", "split_heads", "split_turned", "join_heads", "weigh", "gelu_back", "relu_back", "sum_rows", "normalize_back", "weigh_back", "untake", "cross_entropy", "adam", "adam_rows", "clear", "copy", "multiply"]
+
+/// How many threads one instruction runs on.
+const LANES: u64 = 32
+/// Metal is happiest with arrays that start on these boundaries.
+const ALIGN: u64 = 256
+const CHUNK: u64 = 67_108_864
+const F32: u32 = 0x10000020
+const FAILED: u64 = 5
+
+/// Memory handed out from front to back, and taken back all at once.
+priv struct Arena {
+    chunks: Vec<Chunk>
+    chunk: u64
+    used: u64
+}
+
+@derive(Copy)
+priv struct Chunk { buffer: Obj, bytes: u64 }
+
+/// A place in the scratch memory to go back to.
+@derive(Copy)
+pub struct Mark { priv chunk: u64, priv used: u64 }
+
+/// The GPU, its memory, and the work lined up for it.
+///
+/// Operations only add to the line, and run in order. `read` sends the line off and waits. Results go in scratch memory,
+/// which `rewind` and `finish` take back. Weights made with `keep` stay until `close`.
+pub struct Gpu {
+    priv device: Obj
+    priv queue: Obj
+    priv kernels: Vec<Obj>
+    priv commands: Option<Obj>
+    priv encoder: Option<Obj>
+    /// Work already sent, which may still be running.
+    priv sent: Vec<Obj>
+    priv pool: Obj
+    priv scratch: Arena
+    /// Numbers from the CPU, which stay until `finish`.
+    priv uploads: Vec<Obj>
+    priv kept: Vec<Obj>
+    /// How many operations are waiting to be sent.
+    priv waiting: u64
+}
+
+/// How many operations to line up before sending them, so the GPU starts while the CPU lines up more.
+const BATCH: u64 = 64
+
+pub fn Gpu.open() -> Gpu needs { Sys } fails { Error } {
+    let pool = Sys.push_pool()
+    errdefer Sys.pop_pool(pool)
+    let .Some(device) = Sys.device() else { fail .NoGpu }
+    let .Some(library) = Sys.library(device, string(SOURCE)?, .None, .None) else { fail .Unsupported }
+    let kernels: Vec<Obj> = []
+    for name in NAMES {
+        let .Some(function) = Sys.function(library, string(name)?) else { fail .Unsupported }
+        let .Some(kernel) = Sys.pipeline(device, function, .None) else { fail .Unsupported }
+        if Sys.lanes(kernel) != LANES { fail .Unsupported }
+        kernels.push(kernel)
+    }
+    let .Some(queue) = Sys.queue(device) else { fail .NoGpu }
+    Gpu { device, queue, kernels, commands: .None, encoder: .None, sent: [], pool, scratch: Arena { chunks: [], chunk: 0, used: 0 }, uploads: [], kept: [], waiting: 0 }
+}
+
+/// The GPU, unless the caller wants the CPU or there's no GPU that works.
+pub fn unless(cpu: bool) -> Option<Gpu> needs { Sys } fails { Error } {
+    if cpu { return .None }
+    try { .Some(Gpu.open()?) } catch { Error.NoGpu | Error.Unsupported => .None, _ => ? }
+}
+
+/// Gives back all the GPU memory. Arrays from this GPU can't be used afterwards.
+pub fn Gpu.close(move g: Gpu) needs { Sys } fails { Error } {
+    g.finish()?
+    for c in g.scratch.chunks { Sys.release(c.buffer) }
+    for b in g.kept { Sys.release(b) }
+    for k in g.kernels { Sys.release(k) }
+    Sys.release(g.queue)
+    Sys.pop_pool(g.pool)
+}
+
+priv fn string(s: str) -> Obj needs { Sys } fails { Error } {
+    let utf8: u64 = 4
+    Sys.init_string(Sys.alloc(Sys.string_class()), std.bytes.of_str(s), s.len(), utf8) ?? fail Error.Unsupported
+}
+
+// ---- memory
+
+priv fn new_buffer(device: Obj, bytes: u64) -> Obj needs { Sys } fails { Error } {
+    // Option 0 is memory that the CPU and GPU share, which on a Mac is all of it.
+    Sys.buffer(device, std.num.max(bytes, 4), 0) ?? fail Error.Memory { bytes }
+}
+
+/// Where `bytes` more go: a buffer, and how far into it.
+priv fn Arena.take(mut a: Arena, device: Obj, bytes: u64) -> (Obj, u64) needs { Sys } fails { Error } {
+    let size = (bytes + ALIGN - 1) / ALIGN * ALIGN
+    while a.chunk < a.chunks.len() {
+        let c = a.chunks[a.chunk]
+        if a.used + size <= c.bytes {
+            let at = a.used
+            a.used += size
+            return (c.buffer, at)
+        }
+        a.chunk += 1
+        a.used = 0
+    }
+    let whole = std.num.max(size, CHUNK)
+    let buffer = new_buffer(device, whole)?
+    a.chunks.push(Chunk { buffer, bytes: whole })
+    a.used = size
+    (buffer, 0)
+}
+
+/// Room for a result. It holds whatever was there before.
+priv fn room(mut g: Gpu, rows: u64, cols: u64) -> Array needs { Sys } fails { Error } {
+    let (buffer, at) = g.scratch.take(g.device, rows * cols * 4)?
+    Array { buffer, at, rows, cols }
+}
+
+/// Copies numbers into memory of their own, which stays until `close`. Use it for weights.
+pub fn Gpu.keep(mut g: Gpu, xs: [f32], cols: u64) -> Array needs { Sys } fails { Error } requires cols > 0 && xs.len() > 0 && xs.len() % cols == 0 {
+    let buffer = Sys.buffer_of(g.device, xs, xs.len() * 4, 0) ?? fail Error.Memory { bytes: xs.len() * 4 }
+    g.kept.push(buffer)
+    Array { buffer, at: 0, rows: xs.len() / cols, cols }
+}
+
+/// `keep` for `rows x cols` zeros.
+pub fn Gpu.keep_zeros(mut g: Gpu, rows: u64, cols: u64) -> Array needs { Sys } fails { Error } {
+    let buffer = new_buffer(g.device, rows * cols * 4)?
+    g.kept.push(buffer)
+    let out = Array { buffer, at: 0, rows, cols }
+    run(mut g, .Clear, [], [out], line(rows * cols))?
+    out
+}
+
+/// Copies numbers to the GPU until the next `finish`.
+pub fn Gpu.upload(mut g: Gpu, xs: [f32], cols: u64) -> Array needs { Sys } fails { Error } requires cols > 0 && xs.len() > 0 && xs.len() % cols == 0 {
+    let buffer = Sys.buffer_of(g.device, xs, xs.len() * 4, 0) ?? fail Error.Memory { bytes: xs.len() * 4 }
+    g.uploads.push(buffer)
+    Array { buffer, at: 0, rows: xs.len() / cols, cols }
+}
+
+/// `upload` for whole numbers, which only some kernels read.
+priv fn upload_ids(mut g: Gpu, xs: [u32]) -> Array needs { Sys } fails { Error } requires xs.len() > 0 {
+    let buffer = Sys.buffer_of_ids(g.device, xs, xs.len() * 4, 0) ?? fail Error.Memory { bytes: xs.len() * 4 }
+    g.uploads.push(buffer)
+    Array { buffer, at: 0, rows: 1, cols: xs.len() }
+}
+
+pub fn Gpu.mark(g: Gpu) -> Mark { Mark { chunk: g.scratch.chunk, used: g.scratch.used } }
+
+/// Takes back the scratch memory used since `to`. Work that's lined up can still use it, because later work waits its turn.
+pub fn Gpu.rewind(mut g: Gpu, to: Mark) {
+    g.scratch.chunk = to.chunk
+    g.scratch.used = to.used
+}
+
+/// Runs everything lined up, and copies an array back.
+pub fn Gpu.read(mut g: Gpu, x: Array) -> Vec<f32> needs { Sys } fails { Error } {
+    let out: Vec<f32> = Vec.filled(x.rows * x.cols, 0.0)
+    if out.len() == 0 { return out }
+    // The CPU can only read a buffer from its start.
+    let buffer = new_buffer(g.device, out.len() * 4)?
+    defer Sys.release(buffer)
+    run(mut g, .Copy, [], [x, Array { buffer, at: 0, ..x }], line(out.len()))?
+    g.wait()?
+    let bytes = std.ffi.CSize.from_u64(out.len() * 4)
+    let _ = Sys.copy_out(mut out, Sys.contents(buffer), bytes)
+    out
+}
+
+/// Runs everything lined up, then takes back all memory except what `keep` made.
+pub fn Gpu.finish(mut g: Gpu) needs { Sys } fails { Error } {
+    g.wait()?
+    g.rewind(Mark { chunk: 0, used: 0 })
+    for b in g.uploads { Sys.release(b) }
+    g.uploads.clear()
+}
+
+// ---- lining up work
+
+/// Sends what's lined up, without waiting for it.
+priv fn Gpu.send(mut g: Gpu) needs { Sys } {
+    if g.encoder is .Some(e) { Sys.end_encoding(e) }
+    if g.commands is .Some(c) {
+        Sys.commit(c)
+        g.sent.push(c)
+    }
+    g.encoder = .None
+    g.commands = .None
+    g.waiting = 0
+}
+
+priv fn Gpu.wait(mut g: Gpu) needs { Sys } fails { Error } {
+    g.send()
+    let failed = false
+    for c in g.sent {
+        Sys.wait(c)
+        if Sys.status(c) == FAILED { failed = true }
+    }
+    g.sent.clear()
+    // Metal's leftovers from this round.
+    Sys.pop_pool(g.pool)
+    g.pool = Sys.push_pool()
+    if failed { fail .Failed }
+}
+
+priv fn line_up(mut g: Gpu) -> Obj needs { Sys } fails { Error } {
+    if g.waiting >= BATCH { g.send() }
+    g.waiting += 1
+    if g.commands is .Some(c) { return c }
+    let .Some(c) = Sys.commands(g.queue) else { fail .Failed }
+    g.commands = .Some(c)
+    c
+}
+
+/// Threads that each work alone.
+priv fn line(n: u64) -> (Size, Size) { (Size { x: n, y: 1, z: 1 }, Size { x: std.num.min(std.num.max(n, 1), 256), y: 1, z: 1 }) }
+
+priv fn table(cols: u64, rows: u64) -> (Size, Size) { (Size { x: cols, y: rows, z: 1 }, Size { x: LANES, y: 8, z: 1 }) }
+
+/// Threads in teams of 32, one team for each row.
+priv fn teams(rows: u64) -> (Size, Size) { (Size { x: LANES, y: rows, z: 1 }, Size { x: LANES, y: 1, z: 1 }) }
+
+/// Lines up a kernel. `settings` is its first argument, and `arrays` the rest.
+priv fn run(mut g: Gpu, kernel: Kernel, settings: [u32], arrays: [Array], threads: (Size, Size)) needs { Sys } fails { Error } {
+    let (all, group) = threads
+    if all.x * all.y * all.z == 0 { return }
+    let c = line_up(mut g)?
+    let e = if g.encoder is .Some(e) { e } else { Sys.encoder(c) ?? fail Error.Failed }
+    g.encoder = .Some(e)
+    Sys.set_pipeline(e, g.kernels[kernel.place()])
+    if settings.len() > 0 {
+        let bytes = std.bytes.Bytes.with_capacity(settings.len() * 4)
+        for s in settings { bytes.push_u32_le(s) }
+        Sys.set_bytes(e, bytes.view_of(), bytes.len(), 0)
+    }
+    for i in 0..arrays.len() { Sys.set_buffer(e, arrays[i].buffer, arrays[i].at, i + 1) }
+    Sys.dispatch(e, all, group)
+}
+
+priv fn Kernel.place(k: Kernel) -> u64 {
+    match k {
+        .Add => 0
+        .Take => 1
+        .Gelu => 2
+        .Relu => 3
+        .Gate => 4
+        .Normalize => 5
+        .Split => 6
+        .SplitTurned => 7
+        .Join => 8
+        .Weigh => 9
+        .GeluBack => 10
+        .ReluBack => 11
+        .SumRows => 12
+        .NormalizeBack => 13
+        .WeighBack => 14
+        .Untake => 15
+        .CrossEntropy => 16
+        .Adam => 17
+        .AdamRows => 18
+        .Clear => 19
+        .Copy => 20
+        .Multiply => 21
+    }
+}

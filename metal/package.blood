@@ -1,0 +1,20 @@
+/// Runs `bloodtorch` models on a Mac's GPU, through Apple's Metal. There is no C or Objective-C here: Blood calls Metal itself.
+Package {
+    name: "metal"
+    deps: [Dep { name: "bloodtorch" }, Dep { name: "blas", source: .Blood }]
+    ffi: Ffi {
+        symbols: [
+            "MTLCreateSystemDefaultDevice", "memcpy", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop"
+            "NSString", "MPSMatrixDescriptor", "MPSMatrix", "MPSMatrixMultiplication"
+            "alloc", "release", "initWithBytes:length:encoding:"
+            "newLibraryWithSource:options:error:", "newFunctionWithName:", "newComputePipelineStateWithFunction:error:", "threadExecutionWidth"
+            "newCommandQueue", "newBufferWithLength:options:", "newBufferWithBytes:length:options:", "contents"
+            "commandBuffer", "computeCommandEncoder", "setComputePipelineState:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:"
+            "dispatchThreads:threadsPerThreadgroup:", "endEncoding", "commit", "waitUntilCompleted", "status"
+            "matrixDescriptorWithRows:columns:matrices:rowBytes:matrixBytes:dataType:", "initWithBuffer:offset:descriptor:"
+            "initWithDevice:transposeLeft:transposeRight:resultRows:resultColumns:interiorColumns:alpha:beta:"
+            "encodeToCommandBuffer:leftMatrix:rightMatrix:resultMatrix:"
+        ]
+        macos: Link { frameworks: ["Foundation", "Metal", "MetalPerformanceShaders"] }
+    }
+}

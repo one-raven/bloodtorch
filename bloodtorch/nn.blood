@@ -172,6 +172,29 @@ pub fn Parts.places(p: Parts) -> Vec<u64> {
     out
 }
 
+/// The runs of words that a word can see, in order, each as its first word and the one after its last. This is what
+/// `attend_parts` lets it see, for code that works that out elsewhere, such as on a GPU.
+pub fn Parts.seen_by(p: Parts, word: u64, window: Option<u64>) -> Vec<(u64, u64)> {
+    let reach = window ?? FAR
+    let out: Vec<(u64, u64)> = []
+    let back = word - std.num.min(word, reach)
+    if p.around(word) is .Some((begin, end)) {
+        let place = p.start + word - begin
+        out.push((place - std.num.min(place, reach), p.start))
+        out.push((std.num.max(begin, back), std.num.min(end, word + reach + 1)))
+    } else {
+        out.push((back, std.num.min(p.start, word + reach + 1)))
+        let into = word + reach + 1 - std.num.min(word + reach + 1, p.start)
+        let begin = p.start
+        for end in p.ends {
+            out.push((begin, std.num.min(end, begin + into)))
+            begin = end
+        }
+    }
+    out.retain { s => s.1 > s.0 }
+    out
+}
+
 /// `attend` for a text that splits into `parts`.
 pub fn attend_parts<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
     q: bloodtorch.View<T>,
@@ -354,7 +377,7 @@ pub fn EmbeddingBag.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.
 }
 
 /// The different ids in `bags`, in the order they first come up. Each id in `bags` becomes its place in that list.
-priv fn distinct(mut bags: Vec<Vec<u64>>) -> Vec<u64> {
+pub fn distinct(mut bags: Vec<Vec<u64>>) -> Vec<u64> {
     let rows: Vec<u64> = []
     let places: Map<u64, u64> = Map.new()
     for b in 0..bags.len() {

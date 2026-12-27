@@ -3,6 +3,7 @@ Package {
     name: "distilbert"
     deps: [
         Dep { name: "bloodtorch" }
+        Dep { name: "metal", allow_ffi: true }
         Dep { name: "blas", source: .Blood }
     ]
 }

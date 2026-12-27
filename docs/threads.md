@@ -1,5 +1,7 @@
 # Using several threads
 
+This is about the CPU. `ask`, `sentiment` and `teach` use [the GPU](gpu.md) if there is one, so add `--cpu` first to repeat these timings.
+
 Blood splits big operations across up to 4 threads. On all four models here, it's faster than PyTorch is at any number of threads. On single operations it isn't always: PyTorch wins most of those.
 
 ## Whole models

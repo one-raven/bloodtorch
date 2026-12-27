@@ -1,12 +1,12 @@
 # Teaching DistilBERT your own labels
 
-`examples/teach` takes a language model that already knows English and teaches it to sort text into labels you choose. This is called **fine-tuning**. With 100 examples it learned five kinds of bank message in 33 seconds, and got 97.5% of 200 new ones right.
+`examples/teach` takes a language model that already knows English and teaches it to sort text into labels you choose. This is called **fine-tuning**. With 100 examples it learned five kinds of bank message in 33 seconds on the CPU, and got 97.5% of 200 new ones right.
 
 ```sh
 tools/fetch_teach.sh    # DistilBERT (268 MB, Apache 2.0) and BANKING77 (CC BY 4.0)
 blood build teach.main -o ./teach-model
 
-./teach-model train data/teach/banking-train.csv data/teach/banking    # about 2.5 minutes
+./teach-model train data/teach/banking-train.csv data/teach/banking    # about 25 seconds
 ./teach-model check data/teach/banking-test.csv data/teach/banking
 ./teach-model classify data/teach/banking "I think someone stole my card"
 ```
@@ -59,13 +59,15 @@ PyTorch also gets exactly 2,848 of 3,080 from the weights Blood wrote. When PyTo
 
 ## Speed
 
-Milliseconds for one step of 32 bank messages, the middle of 20, on an M4 Max:
+Milliseconds for one step of 32 bank messages, the middle of 20, on an M4 Max's CPU:
 
 | Blood, up to 4 threads | PyTorch, 1 | PyTorch, 4 | PyTorch, 6 | PyTorch, 12 |
 |---|---|---|---|---|
 | **164** | 448 | 239 | 219 | 204 |
 
-That's 20% less time than PyTorch's best on the CPU. Part of the gain is from not padding, so it would shrink if every text were the same length. PyTorch can also use this Mac's GPU, which Blood can't: there, a full pass took about 15 seconds instead of 45.
+That's 20% less time than PyTorch's best on the CPU. Part of the gain is from not padding, so it would shrink if every text were the same length.
+
+On this Mac's GPU, which `teach` uses unless you put `--cpu` first, a step takes 26 ms, against 52 for PyTorch. All 10,003 examples take about 25 seconds. [Using the GPU](gpu.md) has more.
 
 ## Limits
 

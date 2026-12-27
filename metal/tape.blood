@@ -1,0 +1,331 @@
+namespace metal
+
+/// A value on a `Tape`.
+@derive(Copy, Eq)
+pub struct Var { priv id: u64 }
+
+/// `bloodtorch.Tape` for the GPU, with the operations that DistilBERT needs. It records each one as it runs, so
+/// `backward` can work out gradients. Make one for each training step, and call `Gpu.finish` when done with it.
+pub struct Tape {
+    priv nodes: Vec<Node>
+    priv picks: Vec<Pick>
+}
+
+priv struct Node { value: Array, op: Op }
+
+/// The rows of a table that a tape uses.
+priv struct Pick { param: bloodtorch.Param, rows: Vec<u64>, values: Var }
+
+/// How a node was made, with whatever its gradient needs beyond the values themselves.
+priv enum Op {
+    Leaf
+    Add { a: Var, b: Var }
+    Times { x: Var, weight: Var }
+    Relu { x: Var }
+    Gelu { x: Var }
+    Take { x: Var, rows: Vec<u64> }
+    Normalize { x: Var, weight: Var, bias: Var, epsilon: f64 }
+    Attend { q: Var, k: Var, v: Var, heads: u64, worked: Vec<Worked> }
+    /// `by_scores` is already the gradient.
+    CrossEntropy { scores: Var, by_scores: Array }
+}
+
+/// What `attend` worked out for a block of words, a matrix for each head.
+@derive(Copy)
+priv struct Worked { block: Block, q: Array, k: Array, v: Array, weights: Array }
+
+priv fn Tape.push(mut t: Tape, value: Array, move op: Op) -> Var {
+    t.nodes.push(Node { value, op })
+    Var { id: t.nodes.len() - 1 }
+}
+
+pub fn Tape.value(t: Tape, v: Var) -> Array { t.nodes[v.id].value }
+
+/// The sum. `b` can also be a single row, which goes to every row of `a`.
+pub fn Tape.add(mut t: Tape, mut g: Gpu, a: Var, b: Var) -> Var needs { Sys } fails { Error } {
+    let out = g.add(t.value(a), t.value(b))?
+    t.push(out, .Add { a, b })
+}
+
+/// `x` times the transpose of `weight`.
+pub fn Tape.times(mut t: Tape, mut g: Gpu, x: Var, weight: Var) -> Var needs { Sys } fails { Error } {
+    let out = g.times(t.value(x), t.value(weight))?
+    t.push(out, .Times { x, weight })
+}
+
+/// A `Linear` layer.
+pub fn Tape.linear(mut t: Tape, mut g: Gpu, l: bloodtorch.nn.Linear, x: Var) -> Var needs { Sys } fails { Error } {
+    let product = t.times(mut g, x, t.param(l.weight))?
+    t.add(mut g, product, t.param(l.bias))?
+}
+
+pub fn Tape.relu(mut t: Tape, mut g: Gpu, x: Var) -> Var needs { Sys } fails { Error } {
+    let out = g.relu(t.value(x))?
+    t.push(out, .Relu { x })
+}
+
+pub fn Tape.gelu(mut t: Tape, mut g: Gpu, x: Var) -> Var needs { Sys } fails { Error } {
+    let out = g.gelu(t.value(x))?
+    t.push(out, .Gelu { x })
+}
+
+/// The given rows of `x`, in order. A row can come up more than once.
+pub fn Tape.take(mut t: Tape, mut g: Gpu, x: Var, move rows: Vec<u64>) -> Var needs { Sys } fails { Error } {
+    let out = g.take(t.value(x), rows)?
+    t.push(out, .Take { x, rows })
+}
+
+/// A `LayerNorm` layer.
+pub fn Tape.normalize(mut t: Tape, mut g: Gpu, l: bloodtorch.nn.LayerNorm, x: Var) -> Var needs { Sys } fails { Error } {
+    let (weight, bias) = (t.param(l.weight), t.param(l.bias))
+    let out = g.normalize(t.value(x), l.epsilon, t.value(weight), .Some(t.value(bias)))?
+    t.push(out, .Normalize { x, weight, bias, epsilon: l.epsilon })
+}
+
+/// An `Attention` layer.
+pub fn Tape.attention(mut t: Tape, mut g: Gpu, l: bloodtorch.nn.Attention, x: Var, sight: Sight) -> Var needs { Sys } fails { Error } {
+    let q = t.linear(mut g, l.query, x)?
+    let k = t.linear(mut g, l.key, x)?
+    let v = t.linear(mut g, l.value, x)?
+    let mixed = t.attend(mut g, q, k, v, l.heads, sight)?
+    t.linear(mut g, l.out, mixed)?
+}
+
+/// Attention, like `bloodtorch.Tape.attend`. `q`, `k`, `v` and the result have a row for each word.
+pub fn Tape.attend(mut t: Tape, mut g: Gpu, q: Var, k: Var, v: Var, heads: u64, sight: Sight) -> Var needs { Sys } fails { Error } {
+    let shape = t.value(v)
+    let out = room(mut g, shape.rows, shape.cols)?
+    let worked: Vec<Worked> = []
+    for block in sight.blocks {
+        let whole = Heads { of: t.value(q), start: 0, heads, size: shape.cols / heads }
+        let qs = split(mut g, whole, block.from, block.to, .None)?
+        let ks = split(mut g, Heads { of: t.value(k), ..whole }, block.first, block.last, .None)?
+        let vs = split(mut g, Heads { of: t.value(v), ..whole }, block.first, block.last, .None)?
+        let weights = weights(mut g, qs, ks, heads, block, sight)?
+        let mixed = g.product(Factor { of: weights }, Factor { of: vs }, heads)?
+        join(mut g, mixed, heads, block.from, out)?
+        worked.push(Worked { block, q: qs, k: ks, v: vs, weights })
+    }
+    t.push(out, .Attend { q, k, v, heads, worked })
+}
+
+/// Each row's cross-entropy loss against the class it should have. `backward` starts from their mean.
+pub fn Tape.cross_entropy(mut t: Tape, mut g: Gpu, scores: Var, classes: [i64]) -> Var needs { Sys } fails { Error } {
+    let x = t.value(scores)
+    assert classes.len() == x.rows
+    for c in classes { assert c >= 0 && c.to_u64() < x.cols }
+    let small = [c.to_u32() for c in classes]
+    let ids = upload_ids(mut g, small)?
+    let (losses, by_scores) = (room(mut g, x.rows, 1)?, room(mut g, x.rows, x.cols)?)
+    run(mut g, .CrossEntropy, [x.cols.to_u32(), x.rows.to_u32()], [x, ids, losses, by_scores], teams(x.rows))?
+    t.push(losses, .CrossEntropy { scores, by_scores })
+}
+
+// ---- gradients
+
+/// What `backward` found: a gradient for each value that affects the result.
+pub struct Grads {
+    priv each: Vec<Option<Array>>
+    priv picks: Vec<Pick>
+}
+
+pub fn Grads.get(g: Grads, v: Var) -> Option<Array> { g.each[v.id] }
+
+/// Works back from `loss`, which `cross_entropy` made, to the gradient of every value behind it.
+pub fn Tape.backward(move t: Tape, mut g: Gpu, loss: Var) -> Grads needs { Sys } fails { Error } {
+    let each: Vec<Option<Array>> = Vec.filled(t.nodes.len(), .None)
+    if t.nodes[loss.id].op is .CrossEntropy { scores, by_scores } { each[scores.id] = .Some(by_scores) } else { assert false }
+    let id = loss.id
+    while id > 0 {
+        id -= 1
+        // Later nodes are done, so this gradient is complete.
+        if each[id] is .Some(by) { t.spread(mut g, id, by, mut each)? }
+    }
+    let Tape { picks, .. } = move t
+    Grads { each, picks }
+}
+
+/// Adds to the gradient of `v`.
+priv fn accumulate(mut g: Gpu, mut each: Vec<Option<Array>>, v: Var, by: Array) needs { Sys } fails { Error } {
+    // A new array, because two values can share the old one.
+    each[v.id] = .Some(if each[v.id] is .Some(so_far) { g.add(so_far, by)? } else { by })
+}
+
+priv fn sum_rows(mut g: Gpu, x: Array) -> Array needs { Sys } fails { Error } {
+    let out = room(mut g, 1, x.cols)?
+    run(mut g, .SumRows, [x.cols.to_u32(), x.rows.to_u32()], [x, out], teams(x.cols))?
+    out
+}
+
+/// Adds one node's share to the gradient of each of its operands.
+priv fn Tape.spread(t: Tape, mut g: Gpu, id: u64, by: Array, mut each: Vec<Option<Array>>) needs { Sys } fails { Error } {
+    match t.nodes[id].op {
+        .Leaf => {}
+        .Add { a, b } => {
+            accumulate(mut g, mut each, a, by)?
+            let own = if t.value(b).rows == by.rows { by } else { sum_rows(mut g, by)? }
+            accumulate(mut g, mut each, b, own)?
+        }
+        .Times { x, weight } => {
+            let by_x = g.product(Factor { of: by }, Factor { of: t.value(weight) }, 1)?
+            accumulate(mut g, mut each, x, by_x)?
+            let by_weight = g.product(Factor { of: by, turned: true }, Factor { of: t.value(x) }, 1)?
+            accumulate(mut g, mut each, weight, by_weight)?
+        }
+        .Relu { x } => {
+            let own = each_of(mut g, .ReluBack, [by, t.value(x)])?
+            accumulate(mut g, mut each, x, own)?
+        }
+        .Gelu { x } => {
+            let own = each_of(mut g, .GeluBack, [by, t.value(x)])?
+            accumulate(mut g, mut each, x, own)?
+        }
+        .Take { x, rows } => {
+            let own = untake(mut g, by, rows, t.value(x).rows)?
+            accumulate(mut g, mut each, x, own)?
+        }
+        .Normalize { x, weight, bias, epsilon } => {
+            let from = t.value(x)
+            let (own, pull) = (room(mut g, from.rows, from.cols)?, room(mut g, from.rows, from.cols)?)
+            run(mut g, .NormalizeBack, [from.cols.to_u32(), 1, epsilon.to_f32().to_bits()], [from, t.value(weight), by, own, pull], teams(from.rows))?
+            accumulate(mut g, mut each, x, own)?
+            let by_weight = sum_rows(mut g, pull)?
+            accumulate(mut g, mut each, weight, by_weight)?
+            let by_bias = sum_rows(mut g, by)?
+            accumulate(mut g, mut each, bias, by_bias)?
+        }
+        .Attend { q, k, v, heads, worked } => {
+            let (by_q, by_k, by_v) = (room(mut g, by.rows, by.cols)?, room(mut g, by.rows, by.cols)?, room(mut g, by.rows, by.cols)?)
+            for w in worked {
+                let start = g.mark()
+                let (from, to) = (w.block.from, w.block.to)
+                let down = split(mut g, Heads { of: by, start: 0, heads, size: by.cols / heads }, from, to, .None)?
+                let own_v = g.product(Factor { of: w.weights, turned: true }, Factor { of: down }, heads)?
+                join(mut g, own_v, heads, from, by_v)?
+                // Raising one score lowers the weight of every other word in its row.
+                let pull = g.product(Factor { of: down }, Factor { of: w.v, turned: true }, heads)?
+                let scale = (1.0 / w.q.cols.to_f64().sqrt()).to_f32()
+                run(mut g, .WeighBack, [pull.cols.to_u32(), scale.to_bits()], [w.weights, pull], teams(pull.rows))?
+                let own_q = g.product(Factor { of: pull }, Factor { of: w.k }, heads)?
+                join(mut g, own_q, heads, from, by_q)?
+                let own_k = g.product(Factor { of: pull, turned: true }, Factor { of: w.q }, heads)?
+                join(mut g, own_k, heads, from, by_k)?
+                g.rewind(start)
+            }
+            accumulate(mut g, mut each, q, by_q)?
+            accumulate(mut g, mut each, k, by_k)?
+            accumulate(mut g, mut each, v, by_v)?
+        }
+        .CrossEntropy { .. } => {}
+    }
+}
+
+/// Undoes `take`: `count` rows, each the total of the rows of `by` that came from it.
+priv fn untake(mut g: Gpu, by: Array, rows: [u64], count: u64) -> Array needs { Sys } fails { Error } {
+    // How many came from each row, then where each row's list begins.
+    let starts: Vec<u32> = Vec.filled(count + 1, 0)
+    for r in rows { starts[r + 1] += 1 }
+    for i in 0..count { starts[i + 1] += starts[i] }
+    let next = starts.clone()
+    let sources: Vec<u32> = Vec.filled(rows.len(), 0)
+    for i in 0..rows.len() {
+        sources[next[rows[i]].to_u64()] = i.to_u32()
+        next[rows[i]] += 1
+    }
+    let out = room(mut g, count, by.cols)?
+    let (first, list) = (upload_ids(mut g, starts)?, upload_ids(mut g, sources)?)
+    run(mut g, .Untake, [by.cols.to_u32()], [by, first, list, out], table(by.cols, count))?
+    out
+}
+
+// ---- parameters
+
+/// A model's weights on the GPU. A `bloodtorch.Param` finds the same weight here as in the `bloodtorch.Params` they came from.
+pub struct Params {
+    priv values: Vec<Array>
+    priv tables: Vec<bool>
+}
+
+/// Copies every weight to the GPU.
+pub fn Params.new(mut g: Gpu, from: bloodtorch.Params<f32>) -> Params needs { Sys } fails { Error } {
+    let (values, tables): (Vec<Array>, Vec<bool>) = ([], [])
+    for i in 0..from.len() {
+        let x = from.value(from.at(i))
+        values.push(g.keep(x.as_slice(), x.shape()[x.rank() - 1])?)
+        tables.push(from.tables[i])
+    }
+    Params { values, tables }
+}
+
+pub fn Params.value(p: Params, of: bloodtorch.Param) -> Array { p.values[of.id] }
+
+/// Copies every weight back, after training.
+pub fn Params.read_into(p: Params, mut g: Gpu, mut to: bloodtorch.Params<f32>) needs { Sys } fails { Error, bloodtorch.Error } {
+    for i in 0..p.values.len() {
+        let xs = g.read(p.values[i])?
+        let shape = to.value(to.at(i)).shape().to_vec()
+        to.set(to.at(i), bloodtorch.Tensor.from_vec(move xs, shape)?)?
+    }
+}
+
+/// A new tape that starts with every weight. They aren't copied.
+pub fn Params.to_tape(p: Params) -> Tape { Tape { nodes: [Node { value, op: .Leaf } for value in p.values], picks: [] } }
+
+/// Where a tape made by `Params.to_tape` keeps this weight.
+pub fn Tape.param(t: Tape, p: bloodtorch.Param) -> Var { Var { id: p.id } }
+
+/// The vectors of a table's rows `ids`, like `nn.Embedding`. A tape can only use each table once.
+pub fn Tape.embed(mut t: Tape, mut g: Gpu, table: bloodtorch.Param, ids: [u64]) -> Var needs { Sys } fails { Error } {
+    for p in t.picks { assert p.param != table }
+    let bags: Vec<Vec<u64>> = [ids.to_vec()]
+    let rows = bloodtorch.nn.distinct(mut bags)
+    let used = g.take(t.nodes[table.id].value, rows)?
+    let values = t.push(used, .Leaf)
+    t.picks.push(Pick { param: table, rows, values })
+    t.take(mut g, values, bags[0].clone())?
+}
+
+/// `optim.Adam` for the GPU. It steps the weights where they are.
+pub struct Adam {
+    priv options: bloodtorch.optim.Adam.Options
+    priv steps: u64
+    priv mean: Vec<Array>
+    priv square: Vec<Array>
+}
+
+pub fn Adam.new(mut g: Gpu, params: Params, options: bloodtorch.optim.Adam.Options) -> Adam needs { Sys } fails { Error } {
+    let (mean, square): (Vec<Array>, Vec<Array>) = ([], [])
+    for x in params.values {
+        mean.push(g.keep_zeros(x.rows, x.cols)?)
+        square.push(g.keep_zeros(x.rows, x.cols)?)
+    }
+    Adam { options, steps: 0, mean, square }
+}
+
+/// Changes the rate from the next step on.
+pub fn Adam.set_rate(mut o: Adam, rate: f64) { o.options.rate = rate }
+
+/// Moves every weight that has a gradient one step downhill. In a table, that means only the rows the tape used.
+pub fn Adam.step(mut o: Adam, mut g: Gpu, params: Params, grads: Grads) needs { Sys } fails { Error } {
+    o.steps += 1
+    let n = o.steps.to_f64()
+    let settings: Vec<u32> = [0]
+    // Both averages start at zero, so early ones are too small by these factors.
+    let rate = -o.options.rate / (1.0 - std.f64.pow(o.options.beta1, n))
+    let unbias = 1.0 / (1.0 - std.f64.pow(o.options.beta2, n)).sqrt()
+    for x in [o.options.beta1, 1.0 - o.options.beta1, o.options.beta2, 1.0 - o.options.beta2, rate, unbias, o.options.epsilon] { settings.push(x.to_f32().to_bits()) }
+    for i in 0..params.values.len() {
+        if params.tables[i] { continue }
+        let .Some(by) = grads.each[i] else { continue }
+        let x = params.values[i]
+        run(mut g, .Adam, settings, [x, by, o.mean[i], o.square[i]], line(x.rows * x.cols))?
+    }
+    for p in grads.picks {
+        let .Some(by) = grads.get(p.values) else { continue }
+        let i = p.param.id
+        settings[0] = by.cols.to_u32()
+        let small = [r.to_u32() for r in p.rows]
+        let rows = upload_ids(mut g, small)?
+        run(mut g, .AdamRows, settings, [params.values[i], by, o.mean[i], o.square[i], rows], table(by.cols, by.rows))?
+    }
+}

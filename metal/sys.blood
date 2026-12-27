@@ -1,0 +1,49 @@
+namespace metal
+
+/// An Objective-C object.
+@derive(Copy)
+@repr(transparent)
+pub struct Obj { priv raw: u64 }
+
+/// Metal's `MTLSize`: how many threads to run, in up to three directions.
+@derive(Copy)
+@repr(C)
+pub struct Size { x: u64, y: u64, z: u64 }
+
+/// The parts of Metal and Metal Performance Shaders that `Gpu` calls. Provide it once, in `main` or a test.
+pub extern service Sys {
+    priv fn device() -> Option<Obj> = "MTLCreateSystemDefaultDevice"
+    priv fn copy_out(@ptr mut to: [f32], from: std.ffi.MutPtr<u8>, bytes: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "memcpy"
+    priv fn push_pool() -> Obj = "objc_autoreleasePoolPush"
+    priv fn pop_pool(pool: Obj) = "objc_autoreleasePoolPop"
+    @objc_class("NSString") priv fn string_class() -> Obj
+    @objc_class("MPSMatrixDescriptor") priv fn layout_class() -> Obj
+    @objc_class("MPSMatrix") priv fn matrix_class() -> Obj
+    @objc_class("MPSMatrixMultiplication") priv fn product_class() -> Obj
+    @objc("alloc") priv fn alloc(class: Obj) -> Obj
+    @objc("release") priv fn release(o: Obj)
+    @objc("initWithBytes:length:encoding:") priv fn init_string(o: Obj, @ptr text: [u8], bytes: u64, encoding: u64) -> Option<Obj>
+    @objc("newLibraryWithSource:options:error:") priv fn library(device: Obj, source: Obj, options: Option<Obj>, error: Option<std.ffi.Ptr<u8>>) -> Option<Obj>
+    @objc("newFunctionWithName:") priv fn function(library: Obj, name: Obj) -> Option<Obj>
+    @objc("newComputePipelineStateWithFunction:error:") priv fn pipeline(device: Obj, function: Obj, error: Option<std.ffi.Ptr<u8>>) -> Option<Obj>
+    @objc("threadExecutionWidth") priv fn lanes(pipeline: Obj) -> u64
+    @objc("newCommandQueue") priv fn queue(device: Obj) -> Option<Obj>
+    @objc("newBufferWithLength:options:") priv fn buffer(device: Obj, bytes: u64, options: u64) -> Option<Obj>
+    @objc("newBufferWithBytes:length:options:") priv fn buffer_of(device: Obj, @ptr xs: [f32], bytes: u64, options: u64) -> Option<Obj>
+    @objc("newBufferWithBytes:length:options:") priv fn buffer_of_ids(device: Obj, @ptr xs: [u32], bytes: u64, options: u64) -> Option<Obj>
+    @objc("contents") priv fn contents(buffer: Obj) -> std.ffi.MutPtr<u8>
+    @objc("commandBuffer") priv fn commands(queue: Obj) -> Option<Obj>
+    @objc("computeCommandEncoder") priv fn encoder(commands: Obj) -> Option<Obj>
+    @objc("setComputePipelineState:") priv fn set_pipeline(encoder: Obj, pipeline: Obj)
+    @objc("setBuffer:offset:atIndex:") priv fn set_buffer(encoder: Obj, buffer: Obj, offset: u64, index: u64)
+    @objc("setBytes:length:atIndex:") priv fn set_bytes(encoder: Obj, @ptr bytes: [u8], length: u64, index: u64)
+    @objc("dispatchThreads:threadsPerThreadgroup:") priv fn dispatch(encoder: Obj, move threads: Size, move group: Size)
+    @objc("endEncoding") priv fn end_encoding(encoder: Obj)
+    @objc("commit") priv fn commit(commands: Obj)
+    @objc("waitUntilCompleted") priv fn wait(commands: Obj)
+    @objc("status") priv fn status(commands: Obj) -> u64
+    @objc("matrixDescriptorWithRows:columns:matrices:rowBytes:matrixBytes:dataType:") priv fn layout(class: Obj, rows: u64, columns: u64, matrices: u64, row_bytes: u64, matrix_bytes: u64, kind: u32) -> Obj
+    @objc("initWithBuffer:offset:descriptor:") priv fn init_matrix(o: Obj, buffer: Obj, offset: u64, layout: Obj) -> Obj
+    @objc("initWithDevice:transposeLeft:transposeRight:resultRows:resultColumns:interiorColumns:alpha:beta:") priv fn init_product(o: Obj, device: Obj, turn_left: bool, turn_right: bool, rows: u64, columns: u64, inner: u64, alpha: f64, beta: f64) -> Obj
+    @objc("encodeToCommandBuffer:leftMatrix:rightMatrix:resultMatrix:") priv fn encode_product(product: Obj, commands: Obj, left: Obj, right: Obj, out: Obj)
+}

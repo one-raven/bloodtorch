@@ -1,6 +1,6 @@
 # bloodtorch
 
-A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/blood) language. It trains classifiers, including a pre-trained language model on labels of your own, and runs other language models, all on a Mac's CPU, and its results are tested against PyTorch's own. It's a learning project, so expect breaking changes.
+A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/blood) language. It trains classifiers, including a pre-trained language model on labels of your own, and runs other language models, on a Mac's CPU or GPU, and its results are tested against PyTorch's own. It's a learning project, so expect breaking changes.
 
 ## What it can do
 
@@ -13,7 +13,11 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
 | [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Up to 5 questions can share one read of a text |
 
-On this Mac's CPU, MNIST, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. Teaching DistilBERT takes 20% less time than in PyTorch on the CPU, though PyTorch can also use the GPU. Blood uses at most 4 threads. [The timings](docs/threads.md) also show where PyTorch still wins, and [PLAN.md](PLAN.md) lists what's missing.
+On this Mac's CPU, MNIST, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. Teaching DistilBERT takes 20% less time than in PyTorch on the CPU, using at most 4 threads.
+
+GLiDE and DistilBERT can also use the Mac's GPU, which is 3 to 17 times faster than the CPU. There, teaching takes half as long as in PyTorch, and running the models takes about 10% longer. [Using the GPU](docs/gpu.md) has the numbers.
+
+[The CPU timings](docs/threads.md) also show where PyTorch still wins, and [PLAN.md](PLAN.md) lists what's missing.
 
 ## Try it
 
@@ -37,5 +41,6 @@ blood build news.main -o ./news-classifier
 - [The decision model](docs/decide.md): one model for any question, and how far to trust it
 - [Running GLiDE](docs/glide.md): a stronger decision model, and what's different inside
 - [Using several threads](docs/threads.md): what it's worth splitting up, and timings against PyTorch
+- [Using the GPU](docs/gpu.md): what it speeds up, timings against PyTorch, and how it works
 - [Choosing a stronger decision model](docs/decide-models.md): four newer models on the same tests
 - [Classifier models](docs/classifier-models.md): the main kinds, including Jev and Clef, and when to use each

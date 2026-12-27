@@ -22,10 +22,10 @@ The library parts are `nn.Attention`, `nn.LayerNorm`, `gelu` and `safetensors.de
 Yes. `tools/verify_sentiment.py` compares it with Hugging Face's version on 872 film-review sentences, the standard test for this model, and 20 awkward texts with things like Korean, emoji and stray accents:
 
 - All 892 split into exactly the same tokens.
-- The scores differ by at most 0.000015.
+- The scores differ by at most 0.000017.
 - It gets 794 of the 872 sentences right (91.06%). The model's authors report 91.3%.
 
-All 892 texts take 5.2 seconds, about 6 ms each. PyTorch takes 5.5 seconds on one thread, and longer on more ([more timings](threads.md)). These texts are short, and both run one at a time. PyTorch could go faster by running several at once, which this example can't do.
+All 892 texts take about 0.3 seconds on the GPU, which reads many at once. [Using the GPU](gpu.md) compares that with PyTorch. With `--cpu` they run one at a time and take 5.2 seconds, against 5.5 for PyTorch on one thread, and longer on more ([more timings](threads.md)).
 
 ## Limits
 

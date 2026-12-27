@@ -1,0 +1,85 @@
+namespace distilbert
+
+/// DistilBERT on the GPU or the CPU. It can't be used again after an error.
+pub struct Runner { priv place: Place }
+
+priv enum Place {
+    Cpu { model: Model, adam: Option<bloodtorch.optim.Adam<f32>> }
+    Gpu { gpu: metal.Gpu, model: OnGpu }
+    /// While a call has the model, and after an error.
+    Away
+}
+
+/// Uses the GPU if there is one. `metal.unless` finds it.
+pub fn Runner.new(move model: Model, move gpu: Option<metal.Gpu>) -> Runner needs { metal.Sys } fails { metal.Error } {
+    match move gpu {
+        .None => Runner { place: .Cpu { model, adam: .None } }
+        .Some(found) => {
+            let g = move found
+            let placed = OnGpu.new(mut g, move model)?
+            Runner { place: .Gpu { gpu: g, model: placed } }
+        }
+    }
+}
+
+/// A row with a score for each answer, for each text, before softmax. A GPU reads many at once, so give it all of them.
+pub fn Runner.infer(mut r: Runner, texts: [Vec<u64>]) -> bloodtorch.Tensor<f32> needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } {
+    match move std.mem.replace(mut r.place, .Away) {
+        .Cpu { model, adam } => {
+            let out: Vec<f32> = []
+            for text in texts {
+                for x in model.infer(text)?.as_slice() { out.push(x) }
+            }
+            let answers = model.answers()
+            r.place = .Cpu { model, adam }
+            bloodtorch.Tensor.from_vec(move out, [texts.len(), answers])?
+        }
+        .Gpu { gpu, model } => {
+            let g = move gpu
+            let out = model.infer(mut g, texts)?
+            r.place = .Gpu { gpu: g, model }
+            out
+        }
+        .Away => fail metal.Error.Lost
+    }
+}
+
+/// Learns from one batch: `labels` holds the right answer for each text. Returns the loss from before the step. The first
+/// call sets up Adam with `options`, and later ones only take its rate.
+pub fn Runner.learn(mut r: Runner, options: bloodtorch.optim.Adam.Options, texts: [Vec<u64>], labels: [i64]) -> f64 needs { metal.Sys, blas.Blas, std.tasks.Tasks } fails { metal.Error, bloodtorch.Error, blas.Error } requires texts.len() > 0 && labels.len() == texts.len() {
+    match move std.mem.replace(mut r.place, .Away) {
+        .Cpu { model, adam } => {
+            let m = move model
+            let a = if move adam is .Some(a) { move a } else { m.adam(options) }
+            a.set_rate(options.rate)
+            let loss = m.learn(mut a, texts, labels)?
+            r.place = .Cpu { model: m, adam: .Some(move a) }
+            loss
+        }
+        .Gpu { gpu, model } => {
+            let (g, m) = (move gpu, move model)
+            let loss = m.learn(mut g, options, texts, labels)?
+            r.place = .Gpu { gpu: g, model: m }
+            loss
+        }
+        .Away => fail metal.Error.Lost
+    }
+}
+
+/// The weights as a safetensors file, with whatever it learned.
+pub fn Runner.encode(mut r: Runner) -> std.bytes.Bytes needs { metal.Sys } fails { metal.Error, bloodtorch.Error } {
+    match move std.mem.replace(mut r.place, .Away) {
+        .Cpu { model, adam } => {
+            let out = model.encode()
+            r.place = .Cpu { model, adam }
+            out
+        }
+        .Gpu { gpu, model } => {
+            let (g, m) = (move gpu, move model)
+            let out = m.encode(mut g)?
+            r.place = .Gpu { gpu: g, model: m }
+            out
+        }
+        .Away => fail metal.Error.Lost
+    }
+}

@@ -1,0 +1,315 @@
+/// Checks the GPU against `bloodtorch` on the CPU, which has its own tests against PyTorch.
+namespace metal
+
+priv fn random(mut rng: std.rand.Rng, rows: u64, cols: u64) -> bloodtorch.Tensor<f32> { bloodtorch.Tensor.randn<f32>(mut rng, [rows, cols]) }
+
+priv fn send(mut g: metal.Gpu, x: bloodtorch.Tensor<f32>) -> metal.Array needs { metal.Sys } fails { metal.Error } { g.upload(x.as_slice(), x.shape()[x.rank() - 1])? }
+
+/// How far the furthest number is from the one wanted, as a share of the largest one wanted.
+priv fn gap(got: [f32], want: [f32]) -> f64 needs { std.r#test.Asserts } {
+    assert got.len() == want.len() && want.len() > 0
+    let (most, size): (f64, f64) = (0.0, 0.000_000_001)
+    for i in 0..got.len() {
+        assert !std.f32.is_nan(got[i])
+        most = std.num.max(most, (got[i].to_f64() - want[i].to_f64()).abs())
+        size = std.num.max(size, want[i].to_f64().abs())
+    }
+    most / size
+}
+
+test "products match the CPU, turned or not, one or many at a time" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let rng = std.rand.seeded(1)
+        for (m, k, n) in [(1u64, 5u64, 3u64), (7, 33, 40), (65, 64, 31)] {
+            let (a, b) = (random(mut rng, m, k), random(mut rng, k, n))
+            let want = a.matmul(b)?
+            let (a2, b2) = (a.view().transpose(0, 1)?.to_tensor(), b.view().transpose(0, 1)?.to_tensor())
+            for (x, turn_x) in [(send(mut g, a)?, false), (send(mut g, a2)?, true)] {
+                for (y, turn_y) in [(send(mut g, b)?, false), (send(mut g, b2)?, true)] {
+                    let out = g.product(metal.Factor { of: x, turned: turn_x }, metal.Factor { of: y, turned: turn_y }, 1)?
+                    assert out.rows == m && out.cols == n
+                    assert gap(g.read(out)?, want.as_slice()) < 0.000_002
+                }
+            }
+        }
+        let (a, b) = (random(mut rng, 12, 5), random(mut rng, 15, 4))
+        let want = a.view().reshape([3, 4, 5])?.matmul(b.view().reshape([3, 5, 4])?)?
+        let (x, y) = (send(mut g, a)?, send(mut g, b)?)
+        let out = g.product(metal.Factor { of: x }, metal.Factor { of: y }, 3)?
+        assert gap(g.read(out)?, want.as_slice()) < 0.000_002
+        g.close()?
+    }
+}
+
+test "wide products that don't fill their last squares are right every time" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let rng = std.rand.seeded(4)
+        // Teams of threads that overwrite what others still read got about half of these wrong, and narrow ones right.
+        for (rows, cols) in [(45u64, 3072u64), (12, 5120)] {
+            let (a, b) = (random(mut rng, rows, 16), random(mut rng, 16, cols))
+            let want = a.matmul(b)?
+            let (x, y) = (send(mut g, a)?, send(mut g, b)?)
+            for _ in 0..20 {
+                let out = g.product(metal.Factor { of: x }, metal.Factor { of: y }, 1)?
+                assert gap(g.read(out)?, want.as_slice()) < 0.000_002
+            }
+            g.finish()?
+        }
+        g.close()?
+    }
+}
+
+test "products big enough for Apple's kernel match smaller ones from ours" {
+    provide { metal.Sys, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let rng = std.rand.seeded(5)
+        let (m, k, n) = (640u64, 800u64, 600u64)
+        assert m * k * n > OWN && m * k * n / 2 <= OWN
+        let (a, b) = (random(mut rng, m, k), random(mut rng, k, n))
+        let half = m * k / 2
+        let (top, bottom) = (g.upload(a.as_slice()[0..half], k)?, g.upload(a.as_slice()[half..m * k], k)?)
+        let y = send(mut g, b)?
+        let want: Vec<f32> = []
+        for part in [top, bottom] {
+            let out = g.product(metal.Factor { of: part }, metal.Factor { of: y }, 1)?
+            for w in g.read(out)? { want.push(w) }
+        }
+        let (a2, b2) = (a.view().transpose(0, 1)?.to_tensor(), b.view().transpose(0, 1)?.to_tensor())
+        for (x, turn_x) in [(send(mut g, a)?, false), (send(mut g, a2)?, true)] {
+            for (z, turn_z) in [(y, false), (send(mut g, b2)?, true)] {
+                let out = g.product(metal.Factor { of: x, turned: turn_x }, metal.Factor { of: z, turned: turn_z }, 1)?
+                assert gap(g.read(out)?, want) < 0.000_005
+            }
+        }
+        // Two at a time: the halves of `a`, the second with `b` turned negative.
+        let twice = b.as_slice().to_vec()
+        for x in b.as_slice() { twice.push(-x) }
+        let (all, both) = (send(mut g, a)?, g.upload(twice, n)?)
+        for i in want.len() / 2..want.len() { want[i] = -want[i] }
+        let one = g.product(metal.Factor { of: all }, metal.Factor { of: both }, 2)?
+        assert gap(g.read(one)?, want) < 0.000_005
+        g.close()?
+    }
+}
+
+test "rewinding uses the same memory again" {
+    provide { metal.Sys } {
+        let g = metal.Gpu.open()?
+        let start = g.mark()
+        for _ in 0..5 {
+            // More than one chunk holds.
+            for _ in 0..3 { let _ = room(mut g, CHUNK / 8, 1)? }
+            g.rewind(start)
+        }
+        assert g.scratch.chunks.len() == 2
+        g.close()?
+    }
+}
+
+test "the steps between products match the CPU" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let rng = std.rand.seeded(2)
+        // Rows of 31, 32, 33 and 100 numbers, because teams of 32 threads share each row.
+        for cols in [31u64, 32, 33, 100] {
+            let (a, b, row, bias) = (random(mut rng, 9, cols), random(mut rng, 9, cols), random(mut rng, 1, cols), random(mut rng, 1, cols))
+            let (x, y, r, c) = (send(mut g, a)?, send(mut g, b)?, send(mut g, row)?, send(mut g, bias)?)
+            let sum = g.add(x, y)?
+            assert gap(g.read(sum)?, a.add(b)?.as_slice()) < 0.000_001
+            let sum = g.add(x, r)?
+            assert gap(g.read(sum)?, a.add(row)?.as_slice()) < 0.000_001
+            g.add_here(sum, y)?
+            assert gap(g.read(sum)?, a.add(row)?.add(b)?.as_slice()) < 0.000_001
+            let out = g.gelu(x)?
+            assert gap(g.read(out)?, a.gelu().as_slice()) < 0.000_001
+            let out = g.relu(x)?
+            assert g.read(out)? == a.relu().into_vec()
+            let out = g.take(x, [8, 0, 8, 3])?
+            assert g.read(out)? == a.view().index_select(0, [8, 0, 8, 3])?.into_vec()
+            let out = g.normalize(x, 0.1, r, .Some(c))?
+            assert gap(g.read(out)?, a.view().layer_norm(0.1, row.as_slice(), bias.as_slice())?.as_slice()) < 0.000_002
+            let out = g.normalize(x, 0.1, r, .None)?
+            assert gap(g.read(out)?, a.view().layer_norm(0.1, row.as_slice(), [])?.as_slice()) < 0.000_002
+        }
+        let a = random(mut rng, 9, 70)
+        let x = send(mut g, a)?
+        let out = g.gate(x)?
+        let want = a.view().slice(1, 0, 35, 1)?.to_tensor().gelu().mul(a.view().slice(1, 35, 70, 1)?.to_tensor())?
+        assert out.cols == 35
+        assert gap(g.read(out)?, want.as_slice()) < 0.000_001
+        g.close()?
+    }
+}
+
+test "attention sees what it does on the CPU, with a window, parts, and more words than one block" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let rng = std.rand.seeded(3)
+        let (heads, size) = (2u64, 6u64)
+        let alone: Vec<u64> = []
+        for (words, start, ends) in [(40u64, 40u64, alone.clone()), (40, 15, [22, 23, 40]), (600, 600, alone.clone()), (600, 505, [550, 600])] {
+            for window in [Option<u64>.None, .Some(4), .Some(30)] {
+                let parts = bloodtorch.nn.Parts { start, ends: ends.clone() }
+                let x = random(mut rng, words, heads * size * 3)
+                let turns = bloodtorch.nn.Rotary.new<f32>(words, size, 100.0)?
+                let turned = x.view().to_tensor()
+                turns.turn_rows(mut turned, heads * size * 2, parts.places())
+                let all = turned.view().reshape([words.to_i64(), 3, heads.to_i64(), size.to_i64()])?
+                let (q, k, v) = (all.select(1, 0)?.transpose(0, 1)?, all.select(1, 1)?.transpose(0, 1)?, all.select(1, 2)?.transpose(0, 1)?)
+                let want = bloodtorch.nn.attend_parts(q, k, v, window, parts)?
+                let sight = g.see_parts(parts, words, window)?
+                let turn = g.turn(turns, parts.places())?
+                let sent = send(mut g, x)?
+                let out = g.attend(sent, heads, sight, .Some(turn))?
+                assert gap(g.read(out)?, want.as_slice()) < 0.000_003
+                g.finish()?
+            }
+        }
+        g.close()?
+    }
+}
+
+test "rewinding doesn't disturb work that's already lined up" {
+    provide { metal.Sys, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let one = g.upload([1.0, 2.0, 3.0], 3)?
+        let total = g.add(one, one)?
+        // More rounds than fit in one batch.
+        for _ in 0..100 {
+            let start = g.mark()
+            let more = g.add(total, one)?
+            g.add_here(total, more)?
+            g.rewind(start)
+            // Takes the place `more` had.
+            let other = g.add(one, one)?
+            g.add_here(total, other)?
+            let undo = g.product(metal.Factor { of: total, turned: true }, metal.Factor { of: one }, 1)?
+            let _ = g.gelu(undo)?
+            g.rewind(start)
+            let small = g.upload([0.25], 1)?
+            let kept = g.product(metal.Factor { of: small }, metal.Factor { of: total }, 1)?
+            let zero = g.product(metal.Factor { of: small }, metal.Factor { of: one }, 1)?
+            // total = (2 * total + 3 * one) / 4 + one / 4 = total / 2 + one
+            let next = g.add(kept, zero)?
+            let blank = g.product(metal.Factor { of: g.upload([0.0], 1)? }, metal.Factor { of: total }, 1)?
+            let _ = blank
+            total = next
+        }
+        // Settles where total = total / 2 + one.
+        assert gap(g.read(total)?, [2.0, 4.0, 6.0]) < 0.000_001
+        g.close()?
+    }
+}
+
+/// A small model that uses every step on the tape, with a table, and texts of 5, 1 and 9 words.
+priv struct Small {
+    params: bloodtorch.Params<f32>
+    table: bloodtorch.Param
+    places: bloodtorch.Param
+    norm: bloodtorch.nn.LayerNorm
+    attention: bloodtorch.nn.Attention
+    wide: bloodtorch.nn.Linear
+    scores: bloodtorch.nn.Linear
+}
+
+const LENGTHS: [u64; 3] = [5, 1, 9]
+const CLASSES: [i64; 3] = [2, 0, 1]
+
+priv fn Small.new() -> Small {
+    let rng = std.rand.seeded(4)
+    let p = bloodtorch.Params.new<f32>()
+    let table = p.add_table("table", random(mut rng, 20, 36))
+    let places = p.add("places", random(mut rng, 9, 36))
+    let norm = bloodtorch.nn.LayerNorm { weight: p.add("w", random(mut rng, 1, 36).reshape([36]) ?? random(mut rng, 1, 1)), bias: p.add("b", random(mut rng, 1, 36).reshape([36]) ?? random(mut rng, 1, 1)), epsilon: 0.01 }
+    let attention = bloodtorch.nn.Attention {
+        query: bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "q", 36, 36)
+        key: bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "k", 36, 36)
+        value: bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "v", 36, 36)
+        out: bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "o", 36, 36)
+        heads: 3
+    }
+    let wide = bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "wide", 36, 50)
+    let scores = bloodtorch.nn.Linear.new<f32>(mut p, mut rng, "scores", 50, 3)
+    Small { params: p, table, places, norm, attention, wide, scores }
+}
+
+/// Which words of the table and which places the 15 words use. Some come up more than once.
+priv fn words() -> (Vec<u64>, Vec<u64>) { ([3, 7, 3, 3, 19, 7, 0, 1, 2, 3, 4, 5, 6, 7, 7], [0, 1, 2, 3, 4, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]) }
+
+test "training steps match the CPU, for every kind of layer" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let m = Small.new()
+        let (ids, places) = words()
+        let options = bloodtorch.optim.Adam.Options { rate: 0.01 }
+        let adam = bloodtorch.optim.Adam.new(m.params, options)
+        let ours = metal.Params.new(mut g, m.params)?
+        let stepper = metal.Adam.new(mut g, ours, options)?
+        let start = [m.params.value(m.params.at(i)).view().to_tensor() for i in 0..m.params.len()]
+        for step in 0u64..4 {
+            let t = m.params.to_tape()
+            let x = bloodtorch.nn.Embedding { table: m.table }.forward(mut t, m.params, ids)?
+            let p = t.index_select(m.places.var(), places.clone())?
+            let sum = t.add(x, p)?
+            let even = m.norm.forward(mut t, sum)?
+            let mixed = m.attention.forward(mut t, even, LENGTHS)?
+            let sum = t.add(mixed, even)?
+            let wide = m.wide.forward(mut t, sum)?
+            let bent = t.gelu(wide)
+            let first = t.index_select(bent, [0, 5, 6])?
+            let flat = t.relu(first)
+            let scores = m.scores.forward(mut t, flat)?
+            let loss = t.cross_entropy(scores, CLASSES)?
+            let grads = t.backward(loss)?
+
+            let u = ours.to_tape()
+            let sight = g.see_texts(LENGTHS)?
+            let x = u.embed(mut g, m.table, ids)?
+            let p = u.take(mut g, u.param(m.places), places.clone())?
+            let sum = u.add(mut g, x, p)?
+            let even = u.normalize(mut g, m.norm, sum)?
+            let mixed = u.attention(mut g, m.attention, even, sight)?
+            let sum = u.add(mut g, mixed, even)?
+            let wide = u.linear(mut g, m.wide, sum)?
+            let bent = u.gelu(mut g, wide)?
+            let first = u.take(mut g, bent, [0, 5, 6])?
+            let flat = u.relu(mut g, first)?
+            let scores2 = u.linear(mut g, m.scores, flat)?
+            let losses = u.cross_entropy(mut g, scores2, CLASSES)?
+            assert gap(g.read(u.value(scores2))?, t.value(scores).as_slice()) < 0.000_01
+            let each = g.read(u.value(losses))?
+            assert ((each[0] + each[1] + each[2]).to_f64() / 3.0 - t.value(loss).item()?.to_f64()).abs() < 0.000_01
+            let vars = [u.param(m.params.at(i)) for i in 0..m.params.len()]
+            let found = u.backward(mut g, losses)?
+            if step == 0 {
+                for i in 0..m.params.len() {
+                    let param = m.params.at(i)
+                    if param == m.table { continue }
+                    let (.Some(want), .Some(got)) = (grads.get_view(param.var()), found.get(vars[i])) else { assert false; return }
+                    if param == m.attention.key.bias {
+                        // Moving every key alike changes no weight, so this gradient is zero but for rounding.
+                        assert gap(g.read(got)?, want.as_slice()) * want.abs().max([], .Drop)?.item()?.to_f64() < 0.000_000_1
+                        continue
+                    }
+                    assert gap(g.read(got)?, want.as_slice()) < 0.000_005
+                }
+            }
+            adam.step(mut m.params, grads)
+            stepper.step(mut g, ours, found)?
+            g.finish()?
+        }
+        let back = Small.new().params
+        ours.read_into(mut g, mut back)?
+        for i in 0..back.len() {
+            // Adam blows up the rounding in a gradient of zero.
+            if back.at(i) == m.attention.key.bias { continue }
+            let (got, want) = (back.value(back.at(i)), m.params.value(m.params.at(i)))
+            // Compares how far each weight moved, so standing still can't pass.
+            assert got.shape() == want.shape()
+            assert gap(got.sub(start[i])?.as_slice(), want.sub(start[i])?.as_slice()) < 0.01
+        }
+        g.close()?
+    }
+}
