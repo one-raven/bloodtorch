@@ -40,7 +40,19 @@ GLiDE can [sort a file](glide.md#try-it) without any examples: `./ask-model sort
 
 With all 77 labels, a taught model came close to GLiDE at 20 examples of each (85.5%), passed it at 30 (88.0%), and was clearly ahead at 50 (90.1%).
 
-So try GLiDE first. Teach a model when you have 30 to 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
+**How many examples you need depends on what the labels are about.** Topics have telltale words, and opinions don't. These are averages over 5 sets, on texts that weren't used to teach:
+
+| Examples of each label | News stories, 4 topics | Film reviews, positive or negative |
+|---|---|---|
+| 5 | 75.3% | 56.3% |
+| 10 | 81.2% | 61.5% |
+| 20 | 84.3% | 69.3% |
+| 50 | 86.7% | 71.6% |
+| GLiDE, with none | 82.2% of 500 | 93.6% of 872 |
+
+For film reviews, 100 labelled examples were nowhere near GLiDE with none. Guessing gets 50% there.
+
+So try GLiDE first. Teach a model when you have 30 to 50 examples of each label and they are topics, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
 
 You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model), or combine its labels with yours.
 
@@ -76,7 +88,11 @@ The number of passes matters when there are few examples. With the 100 above, th
 
 It helps most when there are very few examples, and stops mattering when there are plenty. Single sets moved by up to 5 points either way, so don't expect the average every time.
 
-Two other ideas were tried and left out: a correction from the nearest examples, which changed accuracy by less than a point, and counting the names six times, which did no better than three.
+These were tried and left out:
+
+- **Counting the names six times** did no better than three.
+- **A correction from the nearest examples** changed accuracy by less than a point.
+- **Starting from a DistilBERT trained for search**, [`msmarco-distilbert-base-tas-b`](https://huggingface.co/sentence-transformers/msmarco-distilbert-base-tas-b). It was up to 3 points better on bank messages, but up to 3 worse on news, and from 4 better to 4 worse on film reviews.
 
 ## How far to trust it
 
