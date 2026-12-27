@@ -24,7 +24,7 @@ On an M4 Max:
 
 DistilBERT gains most because the GPU version reads many texts at once.
 
-**For a single short question, the CPU is quicker** if you count starting the program: `ask` takes 0.52 seconds with the GPU and 0.42 without, because it has to compile the GPU's programs and copy the weights over. The GPU pays off from the third question or so. `ask` also needs more memory: 2.9 GB at its peak for a short question, against 2.1. For the longest texts it's 4.3 against 2.7, because attention needs room to work in.
+**For a single short question, the CPU is quicker** if you count starting the program: `ask` takes 0.25 seconds with the GPU and 0.16 without, because it has to compile the GPU's programs and copy the weights over. The GPU pays off from the third question or so. `ask` also needs more memory: 2.6 GB at its peak for a short question, against 1.6. For the longest texts it's 4.1 against 2.3, because attention needs room to work in.
 
 ## Against PyTorch on the same GPU
 

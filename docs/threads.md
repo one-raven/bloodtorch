@@ -42,7 +42,7 @@ Microseconds for a million `f32`, the middle of 300 runs:
 | transposed copy | 387 | 140 | 315 | 97 | **89** |
 | `softmax` | 567 | 195 | 1,025 | 278 | **133** |
 
-With 4 threads each, Blood is faster at `exp`, `sum` and `softmax`, and slower at the other five. Run `./ops-times` (from `blood build ops.main -o ./ops-times`) and `tools/bench_ops.py` to repeat this.
+With 4 threads each, Blood is faster at `exp`, `sum` and `softmax`, and slower at the other five. Much of what's left of that gap is Blood clearing memory. It fills every new array with zeros, on one thread, and an ordinary package can't ask it not to. For a million `f32` that's about 20 of the 50 microseconds. The same additions into memory that's already there take 26, against PyTorch's 33. Run `./ops-times` (from `blood build ops.main -o ./ops-times`) and `tools/bench_ops.py` to repeat this.
 
 ## How it works
 
@@ -61,6 +61,21 @@ GLiDE's time for the same 20 questions:
 | Milliseconds | 1,545 | 1,390 | 1,320 | 1,285 | 1,260 |
 
 Two threads already beat PyTorch's best. Going from 4 to 6 saves only 2% more and keeps two more cores busy.
+
+## Loading a model
+
+GLiDE's file holds its weights at half size (BF16), so each number has to be widened to an `f32`. [`safetensors.open`](../bloodtorch/safetensors.blood) reads one tensor at a time. Up to 4 threads each read and widen their own part of it, 262,144 numbers at a time.
+
+One short question to `ask`, counting starting the program, the middle of 9 runs:
+
+| | One thread, a whole tensor at a time | Now |
+|---|---|---|
+| CPU | 0.45 s, 2.1 GB | 0.16 s, 1.6 GB |
+| GPU | 0.54 s, 2.9 GB | 0.25 s, 2.6 GB |
+
+The small reads are what save the memory, because the program never holds a whole tensor twice. If the disk fails partway, the threads finish and then `open` fails, so you never get a model with gaps in it.
+
+These runs had the file in the Mac's memory already. The first run after a restart also has to wait for the disk.
 
 ## What helped besides threads
 

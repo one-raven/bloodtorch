@@ -72,7 +72,7 @@ pub fn Known.save(move k: Known, dir: str) needs { std.sys.Fs } fails { std.sys.
 }
 
 /// Reads what `save` wrote.
-pub fn Known.open(dir: str) -> Known needs { std.sys.Fs } fails { std.sys.IoError, DataError, bloodtorch.safetensors.Error, bloodtorch.Error } {
+pub fn Known.open(dir: str) -> Known needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, DataError, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let path = std.path.join(dir, "examples.safetensors")
     if !std.sys.Fs.exists(path)? { fail .OldModel { dir: dir.clone() } }
     let params = bloodtorch.safetensors.open(path)?

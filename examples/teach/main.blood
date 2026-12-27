@@ -24,7 +24,7 @@ priv fn read_tokenizer() -> distilbert.Tokenizer needs { std.sys.Fs } fails { st
 }
 
 /// Reads what `train` wrote.
-priv fn Sorter.open(dir: str, cpu: bool) -> Sorter needs { std.sys.Fs, metal.Sys } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
+priv fn Sorter.open(dir: str, cpu: bool) -> Sorter needs { std.sys.Fs, metal.Sys, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let weights = bloodtorch.safetensors.open(std.path.join(dir, "model.safetensors"))?
     Sorter {
         model: distilbert.Runner.new(distilbert.Model.new(move weights)?, metal.unless(cpu)?)?
@@ -35,7 +35,7 @@ priv fn Sorter.open(dir: str, cpu: bool) -> Sorter needs { std.sys.Fs, metal.Sys
 }
 
 /// The pre-trained model, ready to learn `labels` answers.
-priv fn start(mut rng: std.rand.Rng, labels: u64, cpu: bool) -> distilbert.Runner needs { std.sys.Fs, metal.Sys } fails { std.sys.IoError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
+priv fn start(mut rng: std.rand.Rng, labels: u64, cpu: bool) -> distilbert.Runner needs { std.sys.Fs, metal.Sys, std.tasks.Tasks } fails { std.sys.IoError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let base = bloodtorch.safetensors.open(std.path.join(BASE, "model.safetensors"))?
     distilbert.Runner.new(distilbert.Model.untrained(move base, mut rng, labels)?, metal.unless(cpu)?)?
 }

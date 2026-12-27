@@ -63,7 +63,7 @@ pub fn to_bf16(x: f32) -> u16 {
 }
 
 /// Fills in every parameter from a file with the same names and shapes.
-pub fn decode_into(mut params: bloodtorch.Params<f32>, bytes: [u8]) fails { Error } {
+pub fn decode_into(mut params: bloodtorch.Params<f32>, bytes: [u8]) needs { std.tasks.Tasks } fails { Error } {
     let file = File.open(bytes)?
     for i in 0..params.values.len() {
         let name = params.names[i].clone()
@@ -75,7 +75,7 @@ pub fn decode_into(mut params: bloodtorch.Params<f32>, bytes: [u8]) fails { Erro
 }
 
 /// Every tensor in a file's bytes, for a model that only runs. Find them with `Params.named`. `open` needs less memory.
-pub fn decode(bytes: [u8]) -> bloodtorch.Params<f32> fails { Error } {
+pub fn decode(bytes: [u8]) -> bloodtorch.Params<f32> needs { std.tasks.Tasks } fails { Error } {
     let file = File.open(bytes)?
     let params = bloodtorch.Params.new<f32>()
     for e in entries(file.header)? {
@@ -86,7 +86,7 @@ pub fn decode(bytes: [u8]) -> bloodtorch.Params<f32> fails { Error } {
 }
 
 /// `decode` for a file on disk. It reads one tensor at a time, so it never holds the whole file as well as the model.
-pub fn open(path: str) -> bloodtorch.Params<f32> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn open(path: str) -> bloodtorch.Params<f32> needs { std.sys.Fs, std.tasks.Tasks } fails { Error, std.sys.IoError } {
     let size = std.sys.Fs.stat(path)?.len
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -98,7 +98,7 @@ pub fn open(path: str) -> bloodtorch.Params<f32> needs { std.sys.Fs } fails { Er
     let params = bloodtorch.Params.new<f32>()
     for e in entries(std.json.Cursor.new(json))? {
         if e.end > size - data { fail .Malformed }
-        let _ = params.add(e.name, e.widen(std.sys.Fs.read_exact_at(fd, data + e.start, e.end - e.start)?)?)
+        let _ = params.add(e.name, e.load(fd, data + e.start)?)
     }
     params
 }
@@ -132,7 +132,7 @@ priv fn File.open(bytes: [u8]) -> File from { bytes } fails { Error } {
 }
 
 /// The tensor that a header entry describes.
-priv fn File.read(f: File, entry: std.json.Cursor, name: str) -> bloodtorch.Tensor<f32> fails { Error } {
+priv fn File.read(f: File, entry: std.json.Cursor, name: str) -> bloodtorch.Tensor<f32> needs { std.tasks.Tasks } fails { Error } {
     let e = Entry.parse(entry, name)?
     if e.end > f.data.len() { fail .Malformed }
     e.widen(f.data[e.start..e.end])?
@@ -151,13 +151,52 @@ priv fn Entry.parse(entry: std.json.Cursor, name: str) -> Entry fails { Error } 
     Entry { name: name.clone(), shape, half, start, end }
 }
 
+/// How many numbers take one thread about 10 microseconds to widen.
+const WIDENED: u64 = 50_000
+
 /// The tensor in these bytes.
-priv fn Entry.widen(e: Entry, bytes: [u8]) -> bloodtorch.Tensor<f32> fails { Error } {
-    let values = if e.half {
-        // BF16 is an `f32` without its last 16 bits.
-        [std.f32.from_bits(std.bytes.load_u16_le(bytes, k * 2).to_u32() << 16u32) for k in 0..bytes.len() / 2]
-    } else {
-        [std.f32.from_bits(std.bytes.load_u32_le(bytes, k * 4)) for k in 0..bytes.len() / 4]
+priv fn Entry.widen(e: Entry, bytes: [u8]) -> bloodtorch.Tensor<f32> needs { std.tasks.Tasks } fails { Error } {
+    let width: u64 = if e.half { 2 } else { 4 }
+    let values: Vec<f32> = Vec.filled(bytes.len() / width, 0.0)
+    let size = bloodtorch.threads.share(values.len(), 1, WIDENED)
+    std.tasks.par_for_chunks_mut(mut values, size) { i, mut to =>
+        let from = bytes[i * size * width..(i * size + to.len()) * width]
+        if width == 2 { widen_half(from, mut to) } else { widen_whole(from, mut to) }
     }
     try { bloodtorch.Tensor.from_vec(move values, e.shape)? } catch { _ => fail Error.Malformed }
 }
+
+/// How many numbers a thread reads from the file at a time. They stay in its cache until they're widened.
+const READ: u64 = 262_144
+
+/// `widen` for a tensor that starts `at` bytes into a file. Each thread reads its own part.
+priv fn Entry.load(e: Entry, fd: std.os.Fd, at: u64) -> bloodtorch.Tensor<f32> needs { std.sys.Fs, std.tasks.Tasks } fails { Error, std.sys.IoError } {
+    let width: u64 = if e.half { 2 } else { 4 }
+    let values: Vec<f32> = Vec.filled((e.end - e.start) / width, 0.0)
+    let size = bloodtorch.threads.share(values.len(), 1, WIDENED)
+    let problem = std.sync.Mutex.new(Option<std.sys.IoError>.None)
+    std.tasks.par_for_chunks_mut(mut values, size) { i, mut to => load_part(fd, at + i * size * width, width, mut to, problem) }
+    if std.sync.Mutex.into_inner(move problem) is .Some(error) { fail error }
+    try { bloodtorch.Tensor.from_vec(move values, e.shape)? } catch { _ => fail Error.Malformed }
+}
+
+/// Fills `to` with the numbers that start `at` bytes into the file. A thread can't fail, so it leaves any problem for later.
+priv fn load_part(fd: std.os.Fd, at: u64, width: u64, mut to: [f32], problem: std.sync.Mutex<Option<std.sys.IoError>>) needs { std.sys.Fs } {
+    let done: u64 = 0
+    while done < to.len() {
+        let end = std.num.min(done + READ, to.len())
+        let from = try { std.sys.Fs.read_exact_at(fd, at + done * width, (end - done) * width)? } catch {
+            error => {
+                problem.with { mut p => p = .Some(error) }
+                return
+            }
+        }
+        if width == 2 { widen_half(from, mut to[done..end]) } else { widen_whole(from, mut to[done..end]) }
+        done = end
+    }
+}
+
+/// BF16 is an `f32` without its last 16 bits.
+priv fn widen_half(from: [u8], mut to: [f32]) -> () from {} { for k in 0..to.len() { to[k] = std.f32.from_bits(std.bytes.load_u16_le(from, k * 2).to_u32() << 16u32) } }
+
+priv fn widen_whole(from: [u8], mut to: [f32]) -> () from {} { for k in 0..to.len() { to[k] = std.f32.from_bits(std.bytes.load_u32_le(from, k * 4)) } }
