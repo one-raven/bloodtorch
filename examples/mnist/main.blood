@@ -58,6 +58,16 @@ priv fn shrink(mut t: bloodtorch.Tape<f32>, filters: bloodtorch.nn.Conv2d, x: bl
     t.relu(strongest)
 }
 
+/// Bends each image a little, differently every time, so the model learns that a tilted digit is still the same digit.
+priv fn bend_all(images: bloodtorch.Tensor<f32>, mut rng: std.rand.Rng) -> bloodtorch.Tensor<f32> fails { bloodtorch.Error } {
+    let xs = images.as_slice()
+    let out = Vec.with_capacity<f32>(xs.len())
+    for i in 0..xs.len() / 784 {
+        for x in bent(xs[i * 784..(i + 1) * 784], Bend.random(mut rng), center(0.0)) { out.push(x) }
+    }
+    bloodtorch.Tensor.from_vec(move out, images.shape().to_vec())?
+}
+
 /// How many digits the model gets right.
 pub fn Classifier.count_correct(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset) -> u64 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let right: u64 = 0
@@ -129,7 +139,9 @@ pub fn main() -> u8 fails { DataError, std.sys.IoError, image.Error, bloodtorch.
                 let picks = order[b * BATCH..(b + 1) * BATCH]
                 let labels = [train.labels[i] for i in picks]
                 let t = params.to_tape()
-                let x = t.constant(train.images.view().index_select(0, picks)?)
+                let images = train.images.view().index_select(0, picks)?
+                if filters { images = bend_all(images, mut rng)? }
+                let x = t.constant(move images)
                 let scores = model.forward(mut t, x)?
                 let loss = t.cross_entropy(scores, labels)?
                 if filters { adam.set_rate(FILTER_RATE * (1.0 - ((epoch - 1) * batches + b).to_f64() / (EPOCHS * batches).to_f64())) }

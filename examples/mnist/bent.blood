@@ -1,0 +1,55 @@
+namespace mnist
+
+/// How to move a digit about its middle.
+@derive(Copy)
+pub struct Bend {
+    /// Clockwise, in degrees.
+    pub turn: f64 = 0.0
+    /// 1 keeps its size, and 2 makes it twice as large.
+    pub size: f64 = 1.0
+    /// In pixels.
+    pub right: f64 = 0.0
+    pub down: f64 = 0.0
+}
+
+/// A small change that leaves a digit readable. These limits did best of the two tried on held-back training images.
+pub fn Bend.random(mut rng: std.rand.Rng) -> Bend {
+    Bend {
+        turn: between(mut rng, 15.0)
+        size: 1.0 + between(mut rng, 0.15)
+        right: between(mut rng, 2.0)
+        down: between(mut rng, 2.0)
+    }
+}
+
+/// A number from `-limit` to `limit`.
+priv fn between(mut rng: std.rand.Rng, limit: f64) -> f64 { (rng.unit_f32().to_f64() * 2.0 - 1.0) * limit }
+
+/// Bends one image of 28 x 28. What comes in from outside is `empty`.
+pub fn bent(image: [f32], b: Bend, empty: f32) -> Vec<f32> requires image.len() == 784 && b.size > 0.0 {
+    let angle = b.turn * 3.141592653589793 / 180.0
+    let (cos, sin) = (angle.cos() / b.size, angle.sin() / b.size)
+    let out: Vec<f32> = []
+    for row in 0..28 {
+        for col in 0..28 {
+            // Works backwards: where in the old image this pixel comes from.
+            let (x, y) = (col.to_f64() - 13.5 - b.right, row.to_f64() - 13.5 - b.down)
+            out.push(blend(image, 13.5 + cos * x + sin * y, 13.5 - sin * x + cos * y, empty))
+        }
+    }
+    out
+}
+
+/// The image at a point between pixels, from the four around it.
+priv fn blend(image: [f32], x: f64, y: f64, empty: f32) -> f32 requires image.len() == 784 {
+    let (left, top) = (x.floor(), y.floor())
+    let (across, down) = ((x - left).to_f32(), (y - top).to_f32())
+    let (c, r) = (left.to_i64(), top.to_i64())
+    let above = pixel(image, r, c, empty) * (1.0 - across) + pixel(image, r, c + 1, empty) * across
+    let below = pixel(image, r + 1, c, empty) * (1.0 - across) + pixel(image, r + 1, c + 1, empty) * across
+    above * (1.0 - down) + below * down
+}
+
+priv fn pixel(image: [f32], row: i64, col: i64, empty: f32) -> f32 requires image.len() == 784 {
+    if row < 0 || row > 27 || col < 0 || col > 27 { empty } else { image[(row * 28 + col).to_u64()] }
+}

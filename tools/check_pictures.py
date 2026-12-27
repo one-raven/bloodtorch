@@ -1,9 +1,10 @@
-"""Checks `mnist read` on pictures. Needs ./mnist-train, filters.safetensors and MNIST in data/. Takes about 2 minutes.
+"""Checks `mnist read` on pictures. Needs ./mnist-train, filters.safetensors and MNIST in data/. Takes about 3 minutes.
 
     uv run --no-project --with pillow python tools/check_pictures.py
 
-It enlarges 300 of MNIST's test digits, puts each somewhere on a bigger page, and saves that in three styles: dark on white
-paper, light on a dark board, and a rough imitation of a photo, with uneven light, a faint pen, blur, noise and JPEG.
+It enlarges 300 of MNIST's test digits, puts each somewhere on a bigger page, and saves that in four styles: dark on white
+paper, light on a dark board, a rough imitation of a photo, with uneven light, a faint pen, blur, noise and JPEG, and that
+photo with the digit tilted by up to 25 degrees.
 """
 import glob, gzip, random, re, subprocess, tempfile
 
@@ -23,14 +24,17 @@ def main():
     labels = gzip.open("data/t10k-labels-idx1-ubyte.gz").read()[8:]
     rnd = random.Random(7)
     picks = rnd.sample(range(10000), 300)
-    for style, end in (("paper", "png"), ("board", "png"), ("photo", "jpg")):
+    for style, end in (("paper", "png"), ("board", "png"), ("photo", "jpg"), ("tilted", "jpg")):
         with tempfile.TemporaryDirectory() as tmp:
             for i in picks:
                 side = rnd.randint(150, 700)
                 digit = Image.frombytes("L", (28, 28), pixels[i * 784 : (i + 1) * 784]).resize((side, side), Image.BICUBIC)
+                if style == "tilted":
+                    digit = digit.rotate(rnd.uniform(-25, 25), Image.BICUBIC, expand=True)
+                    side = digit.width
                 page = Image.new("L", (side + rnd.randint(50, 600), side + rnd.randint(50, 600)))
                 page.paste(digit, (rnd.randint(0, page.width - side), rnd.randint(0, page.height - side)))
-                out = {"paper": lambda: page.point(lambda v: 255 - v), "board": lambda: page.point(lambda v: 40 + v * 200 // 255), "photo": lambda: photo(page, rnd)}[style]()
+                out = {"paper": lambda: page.point(lambda v: 255 - v), "board": lambda: page.point(lambda v: 40 + v * 200 // 255), "photo": lambda: photo(page, rnd), "tilted": lambda: photo(page, rnd)}[style]()
                 out.save(f"{tmp}/{i}_{labels[i]}.{end}")
             said = subprocess.run(["./mnist-train", "read", *sorted(glob.glob(f"{tmp}/*"))], check=True, capture_output=True, text=True).stdout
         answers = re.findall(r"_(\d)\.\w+: (\w)", said)

@@ -6,7 +6,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 
 | Example | What it does | Result |
 |---|---|---|
-| [`examples/mnist`](examples/mnist) | Reads handwritten digits, with or without filters ([how it works](docs/digits.md)) | 99.28% of test images right with filters, 97.74% without. Reads digits from your own pictures |
+| [`examples/mnist`](examples/mnist) | Reads handwritten digits, with or without filters ([how it works](docs/digits.md)) | 99.39% of test images right with filters, 97.74% without. Reads digits from your own pictures |
 | [`examples/news`](examples/news) | Sorts news stories into four topics ([how it works](docs/news-classifier.md)) | 92.24% of test stories right |
 | [`examples/sentiment`](examples/sentiment) | Runs DistilBERT to tell positive text from negative ([how it works](docs/sentiment.md)) | 91.06% of test sentences right, with the same scores as PyTorch |
 | [`examples/teach`](examples/teach) | Teaches DistilBERT to sort text into your own labels ([how it works](docs/teach.md)) | 92.47% of bank messages right, with 77 labels. With 5 labels and 100 examples, 97.5%. Says when a text isn't like anything it learned, and finds examples that may be labelled wrong |

@@ -1,6 +1,6 @@
 # Reading digits with filters
 
-`examples/mnist` has two models that read handwritten digits. The plain one treats an image as a list of 784 numbers. The other slides small **filters** over it, which is called **convolution**, and makes a third as many mistakes with half the weights.
+`examples/mnist` has two models that read handwritten digits. The plain one treats an image as a list of 784 numbers. The other slides small **filters** over it, which is called **convolution**, and makes about a quarter as many mistakes with half the weights.
 
 ```sh
 tools/fetch_mnist.sh
@@ -13,7 +13,7 @@ blood build mnist.main -o ./mnist-train
 | | Weights | Right, of 10,000 test images | Time for each of 5 passes |
 |---|---|---|---|
 | Plain | 101,770 | 9,774 (97.74%) | 0.1 s |
-| Filters | 50,186 | 9,928 (99.28%) | 2.8 s |
+| Filters | 50,186 | 9,939 (99.39%) | 2.9 s |
 
 ## How it works
 
@@ -30,6 +30,20 @@ The library parts are `nn.Conv2d` and `Tape.max_pool2d`. They take images as `im
 ### Why convolution is a matrix product
 
 Every place in the image needs the same sum with different pixels. So `bloodtorch/images.blood` writes out all the patches side by side as one big matrix, multiplies it by the filters once, and leaves the hard work to Apple's matrix code. To work backwards, it adds each patch's gradient back where the patch came from.
+
+## Bending the training images
+
+MNIST's digits are all centred and about the same size, and yours may lean. So with `--filters`, every training image is bent a little each time it's used: turned by up to 15 degrees, resized by up to 15%, and moved by up to 2 pixels. The model never sees quite the same image twice, and learns that a tilted 4 is still a 4. This is called **augmentation**, and `bent.blood` does it in about 0.1 seconds a pass.
+
+These were compared in PyTorch on 5,000 held-back training images, three runs each. The bent ones were turned by up to 20 degrees:
+
+| Trained on | Held-back images right | The same images, bent |
+|---|---|---|
+| MNIST as it is | 99.1 to 99.3% | 93.6 to 94.3% |
+| Up to 10 degrees, 10% and 1 pixel | 99.2 to 99.3% | 96.9 to 97.2% |
+| Up to 15 degrees, 15% and 2 pixels | 99.1 to 99.3% | 98.4% |
+
+Ten passes instead of five got the last row to 99.4 to 99.5% and 98.9%, for twice the time.
 
 ## Reading your own pictures
 
@@ -50,13 +64,14 @@ The model has only seen MNIST's tidy images, so [`picture.blood`](../examples/mn
 
 `tools/check_pictures.py` tests it with 300 MNIST test digits, enlarged and placed anywhere on a bigger page:
 
-| | Right |
-|---|---|
-| Dark on white | 292 of 300 (97%) |
-| Light on a dark board | 293 of 300 (98%) |
-| A rough imitation of a photo: uneven light, faint pen, blur, noise and JPEG | 292 of 300 (97%) |
+| | Trained on MNIST as it is | Trained on bent images |
+|---|---|---|
+| Dark on white | 292 of 300 | 297 of 300 (99%) |
+| Light on a dark board | 293 of 300 | 297 of 300 (99%) |
+| A rough imitation of a photo: uneven light, faint pen, blur, noise and JPEG | 292 of 300 | 297 of 300 (99%) |
+| The same, tilted by up to 25 degrees | 285 of 300 | 295 of 300 (98%) |
 
-Before steps 1 to 3 were added, the imitation photos got 93. It hasn't been tried on real photos of real handwriting, which could well do worse.
+Before steps 1 to 3 were added, the first imitation photos got 93. It hasn't been tried on real photos of real handwriting, which could well do worse.
 
 ## Choosing the settings
 
@@ -72,9 +87,9 @@ Before steps 1 to 3 were added, the imitation photos got 93. It hasn't been trie
 
 ## Does it match PyTorch?
 
-PyTorch gets the same 9,928 from the weights Blood wrote, and `blood test` checks the results and gradients of both operations against PyTorch's.
+PyTorch gets the same 9,939 from the weights Blood wrote, and `blood test` checks the results and gradients of both operations against PyTorch's.
 
-The time for one pass over the training images, on an M4 Max. PyTorch has two ways to lay out images in memory, and this is the faster one for it:
+The time for one pass over the training images, on an M4 Max, without bending them on either side. PyTorch has two ways to lay out images in memory, and this is the faster one for it:
 
 | Blood, up to 4 threads | PyTorch, 1 | PyTorch, 4 | PyTorch, 6 | PyTorch, 12 |
 |---|---|---|---|---|

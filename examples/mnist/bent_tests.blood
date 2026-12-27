@@ -1,0 +1,46 @@
+namespace mnist.bent_tests
+
+/// An image of zeros with a few pixels lit, given by row, column and brightness.
+priv fn dots(lit: [(u64, u64, f32)]) -> Vec<f32> {
+    let image: Vec<f32> = Vec.filled(784, 0.0)
+    for (row, col, x) in lit { image[row * 28 + col] = x }
+    image
+}
+
+priv fn same(a: [f32], b: [f32]) -> bool {
+    for i in 0..784 { if (a[i] - b[i]).abs() > 0.0001 { return false } }
+    a.len() == b.len()
+}
+
+test "a digit turns clockwise, moves right and down, and grows from the middle" {
+    let image = dots([(3, 5, 1.0), (20, 24, 0.5)])
+    assert same(mnist.bent(image, mnist.Bend {}, 0.0), image)
+    assert same(mnist.bent(image, mnist.Bend { right: 2.0, down: 1.0 }, 0.0), dots([(4, 7, 1.0), (21, 26, 0.5)]))
+    // The top left goes to the top right.
+    assert same(mnist.bent(image, mnist.Bend { turn: 90.0 }, 0.0), dots([(5, 24, 1.0), (24, 7, 0.5)]))
+    // A square of four around the middle becomes half as wide, so each keeps its place next to the middle.
+    let square = dots([(12, 12, 1.0), (12, 15, 1.0), (15, 12, 1.0), (15, 15, 1.0)])
+    let small = mnist.bent(square, mnist.Bend { size: 1.0 / 3.0 }, 0.0)
+    assert same(small, dots([(13, 13, 1.0), (13, 14, 1.0), (14, 13, 1.0), (14, 14, 1.0)]))
+}
+
+test "between pixels it's a mix, and outside it's empty" {
+    let half = mnist.bent(dots([(10, 10, 1.0)]), mnist.Bend { right: 0.25 }, 0.0)
+    assert same(half, dots([(10, 10, 0.75), (10, 11, 0.25)]))
+    let moved = mnist.bent(dots([]), mnist.Bend { down: 1.0 }, -0.4)
+    for col in 0..28 { assert moved[col] == -0.4 && moved[28 + col] == 0.0 }
+}
+
+test "random bends stay small and go both ways" {
+    let rng = std.rand.seeded(3)
+    let (low, high) = (mnist.Bend {}, mnist.Bend {})
+    for _ in 0..1000 {
+        let b = mnist.Bend.random(mut rng)
+        low = mnist.Bend { turn: std.num.min(low.turn, b.turn), size: std.num.min(low.size, b.size), right: std.num.min(low.right, b.right), down: std.num.min(low.down, b.down) }
+        high = mnist.Bend { turn: std.num.max(high.turn, b.turn), size: std.num.max(high.size, b.size), right: std.num.max(high.right, b.right), down: std.num.max(high.down, b.down) }
+    }
+    assert low.turn >= -15.0 && low.turn < -14.0 && high.turn <= 15.0 && high.turn > 14.0
+    assert low.size >= 0.85 && low.size < 0.86 && high.size <= 1.15 && high.size > 1.14
+    assert low.right >= -2.0 && low.right < -1.9 && high.right <= 2.0 && high.right > 1.9
+    assert low.down >= -2.0 && low.down < -1.9 && high.down <= 2.0 && high.down > 1.9
+}
