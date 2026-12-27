@@ -11,7 +11,7 @@ blood build teach.main -o ./teach-model
 ./teach-model classify data/teach/banking "I think someone stole my card"
 ```
 
-To use your own examples, put them in a CSV file with a header row, then a text and its label on each row:
+To use your own examples, [label them with some help from GLiDE](label.md), or put them in a CSV file with a header row, then a text and its label on each row:
 
 ```csv
 text,label

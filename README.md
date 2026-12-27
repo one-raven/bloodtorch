@@ -10,6 +10,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/news`](examples/news) | Sorts news stories into four topics ([how it works](docs/news-classifier.md)) | 92.24% of test stories right |
 | [`examples/sentiment`](examples/sentiment) | Runs DistilBERT to tell positive text from negative ([how it works](docs/sentiment.md)) | 91.06% of test sentences right, with the same scores as PyTorch |
 | [`examples/teach`](examples/teach) | Teaches DistilBERT to sort text into your own labels ([how it works](docs/teach.md)) | 92.47% of bank messages right, with 77 labels. With 5 labels and 100 examples, 97.5% |
+| [`examples/label`](examples/label) | Helps you label your own texts for `teach`, with suggestions from GLiDE ([how it works](docs/label.md)) | Saves after every answer. Hides some suggestions, to check you aren't just agreeing |
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
 | [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Up to 5 questions can share one read of a text |
 
@@ -38,6 +39,7 @@ blood build news.main -o ./news-classifier
 - [The news classifier](docs/news-classifier.md): how text becomes numbers, and why training is fast
 - [Running DistilBERT](docs/sentiment.md): tokenizers, attention, and checking a real language model against PyTorch
 - [Teaching DistilBERT your own labels](docs/teach.md): fine-tuning, and how many examples it needs
+- [Labelling your own texts](docs/label.md): making examples to teach with, and not copying a model's mistakes
 - [The decision model](docs/decide.md): one model for any question, and how far to trust it
 - [Running GLiDE](docs/glide.md): a stronger decision model, and what's different inside
 - [Using several threads](docs/threads.md): what it's worth splitting up, and timings against PyTorch

@@ -64,7 +64,7 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 243 tests, 173 of them generated from PyTorch's answers
+blood test                 # 254 tests, 173 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
@@ -90,6 +90,8 @@ tools/fetch_glide.sh
 blood build ask.main -o ./ask-model
 ./ask-model choose "My card was charged twice" "What is this message about?" billing shipping "a bug in the app"
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
+blood build label.main -o ./label-texts
+./label-texts data/messages.txt data/examples.csv billing shipping bug   # label your own texts for teach-model
 tools/fetch_chances.sh
 python3 tools/check_chances.py   # how far to trust GLiDE's percentages
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/try_shared_read.py   # several questions in one read; add `blood` to check Blood's
