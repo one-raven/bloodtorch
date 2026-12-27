@@ -15,7 +15,17 @@ def blood(*command):
     return subprocess.run(command, capture_output=True, text=True, check=True)
 
 
-def best(run, times=3):
+def warm(program, command, lines):
+    """Blood's time for `lines` once the GPU is warm, and for the first time in a new process, in milliseconds. PyTorch gets a run
+    that doesn't count, so this gives Blood the lines twice and takes away the time for once."""
+    def fastest(copies):
+        rows_file.write_text("".join(line + "\n" for line in lines) * copies, encoding="utf8")
+        return min(int(blood(program, command, str(rows_file)).stderr.split()[0]) for _ in range(4))
+    first = fastest(1)
+    return fastest(2) - first, first
+
+
+def best(run, times=4):
     """The fastest of a few runs in milliseconds, after one that doesn't count."""
     run()
     took = []
@@ -31,9 +41,8 @@ def glide():
     from glide import Glide
     stories = random.Random(1).sample(list(csv.reader(open("data/news-test.csv", encoding="utf8", newline=""))), 100)
     topics = ["World", "Sports", "Business", "Sci/Tech"]
-    rows_file.write_text("".join(json.dumps(dict(text=f"{s[1]} {s[2]}", question="What is this text about?", options=topics)) + "\n" for s in stories))
-    ours = min(int(blood("./ask-model", "file", str(rows_file)).stderr.split()[0]) for _ in range(3))
-    print(f"GLiDE, 100 questions one at a time: Blood {ours} ms", flush=True)
+    ours, first = warm("./ask-model", "file", [json.dumps(dict(text=f"{s[1]} {s[2]}", question="What is this text about?", options=topics)) for s in stories])
+    print(f"GLiDE, 100 questions one at a time: Blood {ours} ms, or {first} in a new process", flush=True)
     question = {"q": {"type": "choice", "instructions": "What is this text about?", "criteria": dict.fromkeys(topics)}}
     model = Glide.from_pretrained("data/glide", device="mps", dtype=torch.float32)
     print(f"  PyTorch: {best(lambda: [model.decide(f'{s[1]} {s[2]}', question) for s in stories]):.0f} ms", flush=True)
@@ -44,9 +53,8 @@ def sentiment():
     folder = "data/sentiment"
     tokenizer, model = AutoTokenizer.from_pretrained(folder), AutoModelForSequenceClassification.from_pretrained(folder).eval().to(GPU)
     texts = [line.split("\t")[0] for line in pathlib.Path(folder, "test.tsv").read_text(encoding="utf8").splitlines()[1:]]
-    rows_file.write_text("".join(t + "\n" for t in texts), encoding="utf8")
-    ours = min(int(blood("./sentiment-classifier", "lines", str(rows_file)).stderr.split()[0]) for _ in range(5))
-    print(f"DistilBERT, {len(texts)} sentences: Blood {ours} ms", flush=True)
+    ours, first = warm("./sentiment-classifier", "lines", texts)
+    print(f"DistilBERT, {len(texts)} sentences: Blood {ours} ms, or {first} in a new process", flush=True)
     # Sorted by length, so that little time goes on padding.
     ordered = sorted(texts, key=len)
 

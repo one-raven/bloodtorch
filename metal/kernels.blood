@@ -44,67 +44,6 @@ kernel void gate(constant uint &half_cols [[buffer(0)]], device const float *x [
     out[at.y * half_cols + at.x] = row[at.x] * below(row[at.x]) * row[half_cols + at.x];
 }
 
-struct Multiply { uint rows, cols, inner; uint a_down, a_across, a_next; uint b_down, b_across, b_next; };
-
-// The size of the squares, in numbers, and of each team's quarter, in 8 x 8 matrices.
-constant uint TALL = 32;
-constant uint WIDE = 32;
-constant uint DOWN = TALL / 16;
-constant uint ALONG = WIDE / 16;
-constant uint STEP = 16;
-
-// The matrix product. Each group of 128 threads works out a square of TALL x WIDE numbers. It copies the pieces of both
-// matrices that it needs into the group's own fast memory, 16 columns of `a` at a time. Then each team of 32 threads
-// works on a quarter of the square, with instructions that multiply 8 x 8 matrices. `down` and `across` say how far apart
-// neighbours are, so either matrix can be turned, and `next` where the following pair of matrices begins.
-kernel void multiply(constant Multiply &s [[buffer(0)]], device const float *a [[buffer(1)]], device const float *b [[buffer(2)]], device float *out [[buffer(3)]],
-                     uint3 group [[threadgroup_position_in_grid]], uint thread_id [[thread_index_in_threadgroup]], uint team [[simdgroup_index_in_threadgroup]]) {
-    threadgroup float left[TALL * STEP];
-    threadgroup float right[STEP * WIDE];
-    a += group.z * s.a_next;
-    b += group.z * s.b_next;
-    out += group.z * s.rows * s.cols;
-    uint top = group.y * TALL, first = group.x * WIDE;
-    uint2 corner = uint2(team % 2 * WIDE / 2, team / 2 * TALL / 2);
-    simdgroup_float8x8 sums[DOWN][ALONG];
-    for (uint i = 0; i < DOWN; i++) for (uint j = 0; j < ALONG; j++) sums[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-    for (uint k = 0; k < s.inner; k += STEP) {
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint e = thread_id; e < TALL * STEP; e += 128) {
-            uint i = top + e / STEP, j = k + e % STEP;
-            left[e] = i < s.rows && j < s.inner ? a[i * s.a_down + j * s.a_across] : 0.0f;
-        }
-        for (uint e = thread_id; e < WIDE * STEP; e += 128) {
-            uint i = k + e / WIDE, j = first + e % WIDE;
-            right[e] = i < s.inner && j < s.cols ? b[i * s.b_down + j * s.b_across] : 0.0f;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint m = 0; m < STEP; m += 8) {
-            simdgroup_float8x8 x[DOWN], y[ALONG];
-            for (uint i = 0; i < DOWN; i++) simdgroup_load(x[i], left + (corner.y + i * 8) * STEP + m, STEP);
-            for (uint j = 0; j < ALONG; j++) simdgroup_load(y[j], right + m * WIDE + corner.x + j * 8, WIDE);
-            for (uint i = 0; i < DOWN; i++) for (uint j = 0; j < ALONG; j++) simdgroup_multiply_accumulate(sums[i][j], x[i], y[j], sums[i][j]);
-        }
-    }
-    // The spare room below is in `left`, which other teams may still be reading.
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    top += corner.y;
-    first += corner.x;
-    for (uint i = 0; i < DOWN; i++) for (uint j = 0; j < ALONG; j++) {
-        uint r = top + i * 8, c = first + j * 8;
-        if (r + 8 <= s.rows && c + 8 <= s.cols) {
-            simdgroup_store(sums[i][j], out + r * s.cols + c, s.cols);
-        } else {
-            // Past the edge of the result: put it somewhere safe, and copy the part that counts.
-            threadgroup float *spare = left + team * 64;
-            simdgroup_store(sums[i][j], spare, 8);
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-            for (uint e = thread_id % LANES; e < 64; e += LANES) if (r + e / 8 < s.rows && c + e % 8 < s.cols) out[(r + e / 8) * s.cols + c + e % 8] = spare[e];
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-        }
-    }
-}
-
 struct Normalize { uint cols; uint biased; float epsilon; };
 struct Spread { float mean; float scale; };
 

@@ -4,15 +4,7 @@ namespace metal
 @derive(Copy)
 pub struct Factor { pub of: Array, pub turned: bool = false }
 
-/// How many rows and columns of the result each group of the `multiply` kernel works out, and with how many threads.
-const SQUAD: u64 = 128
-const TALL: u64 = 32
-const WIDE: u64 = 32
-/// The most multiplications to give our own `multiply` kernel. Apple's is faster above about this, but setting it up takes
-/// the GPU some 60 microseconds. docs/gpu.md has the timings.
-const OWN: u64 = 300_000_000
-
-/// The matrix product. With `count` above 1, each array holds that many matrices, one after the other.
+/// The matrix product, by Apple's kernel. With `count` above 1, each array holds that many matrices, one after the other.
 pub fn Gpu.product(mut g: Gpu, a: Factor, b: Factor, count: u64) -> Array needs { Sys } fails { Error }
     requires count > 0 && a.of.rows % count == 0 && b.of.rows % count == 0
 {
@@ -22,15 +14,6 @@ pub fn Gpu.product(mut g: Gpu, a: Factor, b: Factor, count: u64) -> Array needs 
     assert inner == other
     let out = room(mut g, rows * count, cols)?
     if rows * cols == 0 { return out }
-    if rows * cols * inner * count <= OWN {
-        let (a_step, b_step) = (a.of.cols.to_u32(), b.of.cols.to_u32())
-        let (a_down, a_across) = if a.turned { (1u32, a_step) } else { (a_step, 1u32) }
-        let (b_down, b_across) = if b.turned { (1u32, b_step) } else { (b_step, 1u32) }
-        let settings = [rows.to_u32(), cols.to_u32(), inner.to_u32(), a_down, a_across, a_rows.to_u32() * a_step, b_down, b_across, b_rows.to_u32() * b_step]
-        let groups = Size { x: (cols + WIDE - 1) / WIDE * SQUAD, y: (rows + TALL - 1) / TALL, z: count }
-        run(mut g, .Multiply, settings, [a.of, b.of, out], (groups, Size { x: SQUAD, y: 1, z: 1 }))?
-        return out
-    }
     let c = line_up(mut g)?
     // Apple's products bring their own encoder.
     if g.encoder is .Some(e) { Sys.end_encoding(e) }
@@ -118,6 +101,8 @@ priv struct Block { from: u64, to: u64, first: u64, last: u64 }
 
 /// The most words to work out at a time. Memory grows with this, and not with the square of the text's length.
 const BLOCK: u64 = 512
+/// The same for texts laid end to end, which can't see each other. It's smaller because comparing words from different texts is wasted work.
+const TEXTS_BLOCK: u64 = 256
 
 /// For texts laid end to end, with `lengths` words each. Words only see their own text.
 pub fn Gpu.see_texts(mut g: Gpu, lengths: [u64]) -> Sight needs { Sys } fails { Error } {
@@ -125,7 +110,7 @@ pub fn Gpu.see_texts(mut g: Gpu, lengths: [u64]) -> Sight needs { Sys } fails { 
     let blocks: Vec<Block> = []
     let (from, at): (u64, u64) = (0, 0)
     for n in lengths {
-        if at > from && at + n - from > BLOCK {
+        if at > from && at + n - from > TEXTS_BLOCK {
             blocks.push(Block { from, to: at, first: from, last: at })
             from = at
         }

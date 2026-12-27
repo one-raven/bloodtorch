@@ -1,7 +1,7 @@
 namespace distilbert
 
 /// How many words to read at once. More at a time is faster, until memory runs short.
-const WORDS: u64 = 4096
+const WORDS: u64 = 8192
 
 /// A `Model` whose weights are on the GPU.
 pub struct OnGpu {

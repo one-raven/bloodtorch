@@ -6,7 +6,7 @@
 tools/fetch_teach.sh    # DistilBERT (268 MB, Apache 2.0) and BANKING77 (CC BY 4.0)
 blood build teach.main -o ./teach-model
 
-./teach-model train data/teach/banking-train.csv data/teach/banking    # about 25 seconds
+./teach-model train data/teach/banking-train.csv data/teach/banking    # about 22 seconds
 ./teach-model check data/teach/banking-test.csv data/teach/banking
 ./teach-model classify data/teach/banking "I think someone stole my card"
 ```
@@ -67,7 +67,7 @@ Milliseconds for one step of 32 bank messages, the middle of 20, on an M4 Max's 
 
 That's 20% less time than PyTorch's best on the CPU. Part of the gain is from not padding, so it would shrink if every text were the same length.
 
-On this Mac's GPU, which `teach` uses unless you put `--cpu` first, a step takes 26 ms, against 52 for PyTorch. All 10,003 examples take about 25 seconds. [Using the GPU](gpu.md) has more.
+On this Mac's GPU, which `teach` uses unless you put `--cpu` first, a step takes 22 ms, against 52 for PyTorch. All 10,003 examples take about 22 seconds. [Using the GPU](gpu.md) has more.
 
 ## Limits
 

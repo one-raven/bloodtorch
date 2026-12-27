@@ -42,58 +42,6 @@ test "products match the CPU, turned or not, one or many at a time" {
     }
 }
 
-test "wide products that don't fill their last squares are right every time" {
-    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
-        let g = metal.Gpu.open()?
-        let rng = std.rand.seeded(4)
-        // Teams of threads that overwrite what others still read got about half of these wrong, and narrow ones right.
-        for (rows, cols) in [(45u64, 3072u64), (12, 5120)] {
-            let (a, b) = (random(mut rng, rows, 16), random(mut rng, 16, cols))
-            let want = a.matmul(b)?
-            let (x, y) = (send(mut g, a)?, send(mut g, b)?)
-            for _ in 0..20 {
-                let out = g.product(metal.Factor { of: x }, metal.Factor { of: y }, 1)?
-                assert gap(g.read(out)?, want.as_slice()) < 0.000_002
-            }
-            g.finish()?
-        }
-        g.close()?
-    }
-}
-
-test "products big enough for Apple's kernel match smaller ones from ours" {
-    provide { metal.Sys, std.tasks.PoolTasks } {
-        let g = metal.Gpu.open()?
-        let rng = std.rand.seeded(5)
-        let (m, k, n) = (640u64, 800u64, 600u64)
-        assert m * k * n > OWN && m * k * n / 2 <= OWN
-        let (a, b) = (random(mut rng, m, k), random(mut rng, k, n))
-        let half = m * k / 2
-        let (top, bottom) = (g.upload(a.as_slice()[0..half], k)?, g.upload(a.as_slice()[half..m * k], k)?)
-        let y = send(mut g, b)?
-        let want: Vec<f32> = []
-        for part in [top, bottom] {
-            let out = g.product(metal.Factor { of: part }, metal.Factor { of: y }, 1)?
-            for w in g.read(out)? { want.push(w) }
-        }
-        let (a2, b2) = (a.view().transpose(0, 1)?.to_tensor(), b.view().transpose(0, 1)?.to_tensor())
-        for (x, turn_x) in [(send(mut g, a)?, false), (send(mut g, a2)?, true)] {
-            for (z, turn_z) in [(y, false), (send(mut g, b2)?, true)] {
-                let out = g.product(metal.Factor { of: x, turned: turn_x }, metal.Factor { of: z, turned: turn_z }, 1)?
-                assert gap(g.read(out)?, want) < 0.000_005
-            }
-        }
-        // Two at a time: the halves of `a`, the second with `b` turned negative.
-        let twice = b.as_slice().to_vec()
-        for x in b.as_slice() { twice.push(-x) }
-        let (all, both) = (send(mut g, a)?, g.upload(twice, n)?)
-        for i in want.len() / 2..want.len() { want[i] = -want[i] }
-        let one = g.product(metal.Factor { of: all }, metal.Factor { of: both }, 2)?
-        assert gap(g.read(one)?, want) < 0.000_005
-        g.close()?
-    }
-}
-
 test "rewinding uses the same memory again" {
     provide { metal.Sys } {
         let g = metal.Gpu.open()?
@@ -309,6 +257,39 @@ test "training steps match the CPU, for every kind of layer" {
             // Compares how far each weight moved, so standing still can't pass.
             assert got.shape() == want.shape()
             assert gap(got.sub(start[i])?.as_slice(), want.sub(start[i])?.as_slice()) < 0.01
+        }
+        g.close()?
+    }
+}
+
+test "attention over texts that fill more than one block matches the CPU, both ways" {
+    provide { metal.Sys, blas.Ref, std.tasks.PoolTasks } {
+        let g = metal.Gpu.open()?
+        let m = Small.new()
+        let lengths = [200u64, 100, 30]
+        assert lengths[0] + lengths[1] > TEXTS_BLOCK
+        let x = m.params.add("x", random(mut std.rand.seeded(6), 330, 36))
+        // One word from each text, so every block has a gradient.
+        let picks = [150u64, 299, 300]
+
+        let t = m.params.to_tape()
+        let mixed = m.attention.forward(mut t, x.var(), lengths)?
+        let some = t.index_select(mixed, picks.to_vec())?
+        let loss = t.cross_entropy(some, CLASSES)?
+        let grads = t.backward(loss)?
+
+        let ours = metal.Params.new(mut g, m.params)?
+        let u = ours.to_tape()
+        let sight = g.see_texts(lengths)?
+        let mixed2 = u.attention(mut g, m.attention, u.param(x), sight)?
+        let some2 = u.take(mut g, mixed2, picks.to_vec())?
+        let losses = u.cross_entropy(mut g, some2, CLASSES)?
+        assert gap(g.read(u.value(mixed2))?, t.value(mixed).as_slice()) < 0.000_005
+        let vars = [u.param(p) for p in [x, m.attention.query.weight, m.attention.key.weight, m.attention.value.weight]]
+        let found = u.backward(mut g, losses)?
+        for (want, got) in [(grads.get_view(x.var()), found.get(vars[0])), (grads.get_view(m.attention.query.weight.var()), found.get(vars[1])), (grads.get_view(m.attention.key.weight.var()), found.get(vars[2])), (grads.get_view(m.attention.value.weight.var()), found.get(vars[3]))] {
+            let (.Some(w), .Some(o)) = (want, got) else { assert false; return }
+            assert gap(g.read(o)?, w.as_slice()) < 0.000_01
         }
         g.close()?
     }

@@ -15,15 +15,15 @@ On an M4 Max:
 
 | | Blood, CPU | Blood, GPU | |
 |---|---|---|---|
-| GLiDE, a question about a news story | 62 ms | 18 ms | 3.4 times faster |
+| GLiDE, a question about a news story | 62 ms | 15 ms | 4 times faster |
 | GLiDE, the longest text it takes | 11.8 s | 1.3 s | 9 times |
-| DistilBERT, 892 texts | 5.2 s | 0.3 s | about 17 times |
-| Teaching DistilBERT, a step of 32 messages | 164 ms | 26 ms | 6 times |
-| Teaching it all 77 bank labels | 2.5 minutes | 25 seconds | 6 times |
+| DistilBERT, 892 texts | 5.2 s | 0.3 s | about 18 times |
+| Teaching DistilBERT, a step of 32 messages | 164 ms | 22 ms | 7 times |
+| Teaching it all 77 bank labels | 2.5 minutes | 22 seconds | 7 times |
 
 DistilBERT gains most because the GPU version reads many texts at once.
 
-**For a single short question, the CPU is quicker** if you count starting the program: `ask` takes 0.55 seconds with the GPU and 0.44 without, because it has to compile the GPU's programs and copy the weights over. The GPU pays off from the third question or so. `ask` also needs more memory while it starts: 4.3 GB at its peak, against 2.7.
+**For a single short question, the CPU is quicker** if you count starting the program: `ask` takes 0.52 seconds with the GPU and 0.42 without, because it has to compile the GPU's programs and copy the weights over. The GPU pays off from the third question or so. `ask` also needs more memory while it starts: 4.6 GB at its peak, against 2.7.
 
 ## Against PyTorch on the same GPU
 
@@ -31,11 +31,15 @@ DistilBERT gains most because the GPU version reads many texts at once.
 
 | | Blood | PyTorch 2.16.0 |
 |---|---|---|
-| GLiDE, 100 questions one at a time | 1,847 ms | **1,662 ms** |
-| DistilBERT, 872 sentences | 294 ms | **266 ms** (256 at a time, its best) |
-| Teaching, a step of 32 messages | **26 ms** | 52 ms |
+| GLiDE, 100 questions one at a time | **1,500 ms** | 1,662 ms |
+| DistilBERT, 872 sentences | **243 ms** | 257 ms (128 at a time, its best) |
+| Teaching, a step of 32 messages | **22 ms** | 52 ms |
 
-PyTorch is about 10% faster at running the models. Blood takes half the time to teach one. Part of that is that Blood doesn't pad short texts to the length of the longest, and only updates the vectors of words that a batch uses. PyTorch updates all 30,522.
+Blood takes 10% less time for GLiDE, 5% less for DistilBERT and 58% less for teaching. PyTorch's times vary from run to run, by up to 15% for GLiDE, so these are its best from five runs of the script against Blood's slower of two. The 5% is small enough that a different Mac or version could turn it around.
+
+These are for a GPU that's already warmed up. In a new process, Blood's first run takes about 50 ms longer. PyTorch gets a run that isn't counted, too.
+
+Part of the gain in teaching is that Blood doesn't pad short texts to the length of the longest, and only updates the vectors of words that a batch uses. PyTorch updates all 30,522.
 
 ## Does it match PyTorch?
 
@@ -44,11 +48,11 @@ Yes, as closely as the CPU version does. Differences are the largest found:
 | | GPU | CPU |
 |---|---|---|
 | GLiDE's chances, 886 questions | 0.000003 | 0.000003 |
-| DistilBERT's scores, 892 texts | 0.000017 | 0.000015 |
+| DistilBERT's scores, 892 texts | 0.000014 | 0.000015 |
 | Loss over 20 steps of teaching | 0.0002 | 0.0002 |
 | Weights after them, as a share of how far they moved | 1.4% | 1.4% |
 
-Accuracy is the same on every set. The model taught on the GPU gets 2,850 of 3,080 bank messages right, and the one taught on the CPU got 2,848.
+Accuracy is the same on every set. The model taught on the GPU gets 2,850 of 3,080 bank messages right, give or take one from run to run, and the one taught on the CPU got 2,848.
 
 `tools/verify_glide.py`, `verify_sentiment.py` and `verify_teach.py` check both the GPU and the CPU.
 
@@ -63,18 +67,15 @@ The [`metal`](../metal) package talks to Metal, Apple's interface to the GPU, st
 
 `distilbert.Runner` and `glide.Runner` hold a model wherever it runs, so a program is written once for both.
 
-**Matrix products** take most of the time, and there are two ways to do them. Apple's is fast for big ones, but costs the GPU about 60 microseconds to set up. Ours starts at once. So products under 300 million multiplications use ours and the rest use Apple's:
+**Matrix products** take most of the time, so Apple's own kernel does them. The first version here used one of ours for all but the biggest, because Apple's looked slow to start. That was a mistake in the timing: it counted the CPU's work to set up each product, which in a real model happens while the GPU is busy with earlier ones. On the GPU alone, Apple's kernel is about twice as fast at every size we tried. Dropping ours made GLiDE about 30% faster on a short text.
 
-| Product, in microseconds | Apple's | Ours |
-|---|---|---|
-| 16 of 150 x 64 x 150 | 73 | **16** |
-| 16 x 768 x 768 | 86 | **58** |
-| 150 x 1024 x 1024 | 168 | **94** |
-| 480 x 768 x 768 | 103 | 101 |
-| 150 x 1024 x 3072 | **154** | 193 |
-| 300 x 1024 x 5120 | **306** | 550 |
+**Three smaller things** helped as well:
 
-**A bug worth knowing about.** GPU threads run at the same time, so one can overwrite memory that another is still reading. An early version of our matrix product did that at the edges of wide results. Answers were off by up to 3 percentage points on some lengths of text, and looked perfectly believable. Only comparing with the CPU showed it. If you add a kernel that shares memory between threads, put a `threadgroup_barrier` between one use and the next, and test it at sizes that don't divide by 32.
+- Sending work 8 operations at a time instead of 64, so the GPU starts sooner.
+- Reading up to 8,192 words of short texts at once instead of 4,096.
+- Comparing at most 256 words with each other when they come from different texts, instead of 512. Words from different texts can't see each other, so most of those comparisons are thrown away.
+
+**A bug worth knowing about.** GPU threads run at the same time, so one can overwrite memory that another is still reading. Our old matrix kernel did that at the edges of wide results. One answer came out as 92.4% instead of 89.5%, which looks perfectly believable. Only comparing with the CPU showed it. If you add a kernel that shares memory between threads, put a `threadgroup_barrier` between one use and the next, and test it with wide arrays whose sizes don't divide by 32.
 
 ## Limits
 

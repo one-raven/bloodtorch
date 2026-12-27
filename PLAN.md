@@ -57,14 +57,14 @@ Matrix products use Accelerate in both. Blood's own `blas.Ref` is about 500x slo
 
 A closure is only built into a loop, where SIMD can reach it, if the function taking it is `@inline`, calls it from one place, and has no `from {}` on the closure's type.
 
-On the GPU, against PyTorch on the same one: teaching DistilBERT takes 26 ms a step against 52, GLiDE takes 11% longer and DistilBERT 11% longer. [docs/gpu.md](docs/gpu.md) has the details. Closing that gap, and moving MNIST and the news classifier over, are not done.
+On the GPU, against PyTorch on the same one: teaching DistilBERT takes 22 ms a step against 52, GLiDE takes 10% less time and DistilBERT 5% less. [docs/gpu.md](docs/gpu.md) has the details. MNIST and the news classifier don't use the GPU yet.
 
 Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantization, ONNX, Python bindings.
 
 ## Commands
 
 ```sh
-blood test                 # 244 tests, 173 of them generated from PyTorch's answers
+blood test                 # 243 tests, 173 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
@@ -79,7 +79,7 @@ blood build sentiment.main -o ./sentiment-classifier
 uv run --no-project --with torch --with transformers python tools/verify_sentiment.py
 tools/fetch_teach.sh
 blood build teach.main -o ./teach-model
-./teach-model train data/teach/banking-train.csv data/teach/banking   # about 25 seconds, or 2.5 minutes with --cpu
+./teach-model train data/teach/banking-train.csv data/teach/banking   # about 22 seconds, or 2.5 minutes with --cpu
 ./teach-model check data/teach/banking-test.csv data/teach/banking
 uv run --no-project --with torch --with transformers==5.17.0 --with safetensors --with numpy python tools/verify_teach.py   # about a minute
 tools/fetch_decide.sh

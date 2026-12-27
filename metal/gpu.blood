@@ -26,10 +26,10 @@ pub struct Array {
 
 /// One of the programs in `SOURCE`.
 @derive(Copy, Eq)
-priv enum Kernel { Add, Take, Gelu, Relu, Gate, Normalize, Split, SplitTurned, Join, Weigh, GeluBack, ReluBack, SumRows, NormalizeBack, WeighBack, Untake, CrossEntropy, Adam, AdamRows, Clear, Copy, Multiply }
+priv enum Kernel { Add, Take, Gelu, Relu, Gate, Normalize, Split, SplitTurned, Join, Weigh, GeluBack, ReluBack, SumRows, NormalizeBack, WeighBack, Untake, CrossEntropy, Adam, AdamRows, Clear, Copy }
 
 /// In the order of `Kernel`.
-const NAMES: [str; 22] = ["add", "take", "gelu", "relu", "gate", "normalize_rows", "split_heads", "split_turned", "join_heads", "weigh", "gelu_back", "relu_back", "sum_rows", "normalize_back", "weigh_back", "untake", "cross_entropy", "adam", "adam_rows", "clear", "copy", "multiply"]
+const NAMES: [str; 21] = ["add", "take", "gelu", "relu", "gate", "normalize_rows", "split_heads", "split_turned", "join_heads", "weigh", "gelu_back", "relu_back", "sum_rows", "normalize_back", "weigh_back", "untake", "cross_entropy", "adam", "adam_rows", "clear", "copy"]
 
 /// How many threads one instruction runs on.
 const LANES: u64 = 32
@@ -74,8 +74,8 @@ pub struct Gpu {
     priv waiting: u64
 }
 
-/// How many operations to line up before sending them, so the GPU starts while the CPU lines up more.
-const BATCH: u64 = 64
+/// How many operations to line up before sending them. The GPU starts on them while the CPU lines up more, so with a small number it hardly waits.
+const BATCH: u64 = 8
 
 pub fn Gpu.open() -> Gpu needs { Sys } fails { Error } {
     let pool = Sys.push_pool()
@@ -292,6 +292,5 @@ priv fn Kernel.place(k: Kernel) -> u64 {
         .AdamRows => 18
         .Clear => 19
         .Copy => 20
-        .Multiply => 21
     }
 }
