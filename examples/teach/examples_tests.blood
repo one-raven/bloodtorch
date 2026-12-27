@@ -28,10 +28,14 @@ test "a bad row or an unknown label is an error that names its row" {
     assert unknown == teach.DataError.NewLabel { row: 3, label: "c" }
 }
 
-test "few examples get more passes, and many get three" {
-    assert teach.default_passes(1) == 200
-    assert teach.default_passes(3) == 67
-    assert teach.default_passes(282) == 3
+test "few examples or many labels get more passes, and otherwise it's three" {
+    assert teach.default_passes(1, 2) == 200
+    assert teach.default_passes(3, 5) == 67
+    assert teach.default_passes(282, 77) == 3
+    // From 26 labels, how many there are decides it.
+    assert teach.default_passes(10, 25) == 20
+    assert teach.default_passes(10, 26) == 21
+    assert teach.default_passes(66, 77) == 10
 }
 
 test "sorting writes each text with its likeliest label" {

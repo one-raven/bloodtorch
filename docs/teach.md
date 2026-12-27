@@ -36,11 +36,11 @@ GLiDE can [sort a file](glide.md#try-it) without any examples: `./ask-model sort
 | Labels | GLiDE, no examples | Taught model | Time for all of them |
 |---|---|---|---|
 | 5 that are easy to tell apart | 197 of 200 (98.5%) | 195 of 200 (97.5%) with 100 examples | GLiDE: 2 seconds |
-| All 77 | 2,658 of 3,080 (86.3%) | 2,266 (73.6%) with 770 examples, 2,848 (92.5%) with 10,003 | GLiDE: 229 seconds. Taught: 0.8 |
+| All 77 | 2,658 of 3,080 (86.3%) | 2,286 (74.2%) with 770 examples, 2,849 (92.5%) with 10,003 | GLiDE: 229 seconds. Taught: 0.8 |
 
-With all 77 labels, a taught model drew level with GLiDE at about 30 examples of each (85.5%) and passed it at 50 (87.4%).
+With all 77 labels, a taught model just passed GLiDE at about 30 examples of each (86.9%), and was clearly ahead at 50 (89.3%).
 
-So try GLiDE first. Teach a model when you have about 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
+So try GLiDE first. Teach a model when you have 30 to 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
 
 You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model).
 
@@ -51,48 +51,50 @@ BANKING77 is 13,083 messages to a bank, each with one of 77 reasons for writing.
 | Labels | Examples | Passes | Test messages right |
 |---|---|---|---|
 | 5 that are easy to tell apart | 100 (20 each) | 67 | 195 of 200 (97.5%) |
-| All 77 | 770 (10 each) | 10 | 2,266 of 3,080 (73.6%) |
-| All 77 | 10,003 (35 to 187 each) | 3 | 2,848 of 3,080 (92.5%) |
+| All 77 | 770 (10 each) | 28 | 2,286 of 3,080 (74.2%) |
+| All 77 | 1,540 (20 each) | 14 | 2,565 of 3,080 (83.3%) |
+| All 77 | 2,310 (30 each) | 10 | 2,678 of 3,080 (86.9%) |
+| All 77 | 3,826 (up to 50 each) | 6 | 2,749 of 3,080 (89.3%) |
+| All 77 | 10,003 (35 to 187 each) | 3 | 2,849 of 3,080 (92.5%) |
 
 [The dataset's authors](https://arxiv.org/abs/2003.04807) report 93.7% with all the examples and 83.4% with 10 per label, for BERT, which is about twice the size.
 
-The number of passes matters when there are few examples. With the 100 above, three passes only got 81.5% right. So `train` does at least 3 passes and at least 200 steps of 32 examples. To choose for yourself, add a number: `./teach-model train examples.csv out 20`.
+The number of passes matters when there are few examples. With the 100 above, three passes only got 81.5% right. Many labels need more too: with 20 examples of each of the 77, five passes got 79.9% and fourteen got 83.3%. So `train` does at least 3 passes, at least 200 steps of 32 examples, and at least 8 steps for each label. That's where accuracy levelled off on training messages that weren't used. To choose for yourself, add a number: `./teach-model train examples.csv out 20`.
 
 ## How far to trust it
 
-There are two ways to be wrong, and each needs its own check. `tools/check_teach.py` measures both on BANKING77's test messages, in about 35 seconds.
+There are two ways to be wrong, and each needs its own check. `tools/check_teach.py` measures both on BANKING77's test messages, in about a minute.
 
 **It picks the wrong one of your labels.** The percentage covers this:
 
 | It said | Right, with 77 labels and 770 examples | Right, with 77 labels and 10,003 examples |
 |---|---|---|
-| Under 50% | 34% | 32% |
-| 50 to 70% | 49% | 57% |
-| 70 to 90% | 74% | 77% |
-| 90 to 99% | 94% | 98% |
-| 99% or more | 100% (426 of 427) | 100% (1,026 of 1,029) |
+| Under 50% | 36% | 38% |
+| 50 to 70% | 51% | 64% |
+| 70 to 90% | 75% | 84% |
+| 90% or more | 95% | 99% |
 
-These come from a correction that `train` makes at the end. A model taught with few examples per label is too modest: with 770, it said 47% on average and was right 73% of the time. So `train` finds the number that, multiplied into the scores, makes the percentages fit the held-back examples best. It saves the model with that built in. This is called **temperature scaling**, and it never changes which label comes first.
+So a stated 90% is about right, and lower ones are close too. This is the average gap between what the model said and how often it was right, over 18 sets of bank messages:
 
-It was tried on 18 sets of bank messages. This is the average gap between what the model said and how often it was right, on test messages:
+| Labels | Examples of each | Said, on average | Right | Gap |
+|---|---|---|---|---|
+| 5 | 20 | 98.2% | 94.0% | 4.4% |
+| 10 | 20 | 95.3% | 92.5% | 3.7% |
+| 20 | 20 | 88.3% | 89.0% | 3.5% |
+| 77 | 10 | 78.4% | 75.6% | 3.6% |
+| 77 | 30 | 87.7% | 86.9% | 2.5% |
+| 77 | all | 91.4% | 92.6% | 1.9% |
 
-| Labels | Examples of each | Gap before | Gap after |
-|---|---|---|---|
-| 5 | 20 | 4.4% | 4.0% |
-| 10 | 20 | 3.7% | 3.2% |
-| 20 | 20 | 3.5% | 3.7% |
-| 77 | 10 | 26.6% | 4.0% |
-| 77 | 30 | 25.7% | 1.6% |
-| 77 | all | 1.9% | 1.1% |
+Too little training spoils this. When `train` stopped after 200 steps whatever the number of labels, the model with 77 labels and 10 examples of each said 47% on average and was right 73% of the time.
 
-So it matters most with many labels and few examples of each, and does little otherwise. With 100 examples only 10 are held back, and they can all be right by luck. The best fit to those is to be sure of everything, which made the gap worse (6.5%). To avoid that, `train` stays close to no change unless there's enough evidence. `CAUTION` in `sharpness.blood` sets how close, and was chosen on these same 18 sets.
+The usual fix for percentages that are off is **temperature scaling**: multiply the scores by a number chosen to fit the held-back examples. It was tried here and left out. With enough training it closed the gap by less than one point, and with only 10 held-back examples it needed care not to make things worse.
 
-**The text doesn't fit any of your labels.** The percentage doesn't cover this, because it only compares your labels with each other. The model taught with 100 examples was at least 90% sure about 41% of the messages on subjects it had never seen. So `train` also keeps what the model makes of each example, as 768 numbers. A new text is **familiar** if its numbers point in nearly the same direction as those of some example. How near is set by the held-back examples: 90% of them have to count as familiar.
+**The text doesn't fit any of your labels.** The percentage doesn't cover this, because it only compares your labels with each other. The model taught with 100 examples was at least 90% sure about half the messages on subjects it had never seen. So `train` also keeps what the model makes of each example, as 768 numbers. A new text is **familiar** if its numbers point in nearly the same direction as those of some example. How near is set by the held-back examples: 90% of them have to count as familiar.
 
 | Taught with | Familiar: messages that fit a label | Familiar: other bank messages | Familiar: news stories |
 |---|---|---|---|
 | 5 labels, 100 examples | 93.5% | 23.7% | 0.8% |
-| 77 labels, 770 examples | 92.0% | | 1.7% |
+| 77 labels, 770 examples | 93.8% | | 2.0% |
 | 77 labels, 10,003 examples | 90.1% | | 0.2% |
 
 So it's good at spotting texts about something else entirely, and only fair at near misses. It also marks about 1 in 10 good texts as unfamiliar, but those deserve a look too: with all 77 labels, 96% of familiar messages were labelled right, and 59% of unfamiliar ones.

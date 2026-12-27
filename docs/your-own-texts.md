@@ -42,12 +42,12 @@ Both work. On new bank messages that no model had seen:
 |---|---|---|---|---|
 | 5, easy to tell apart | 566 | 98.5% | 98.0% | 98.0% |
 | 10, in 3 different sets | 1,000 | 94.5 to 97.8% | 93.5 to 97.0% | 96.3 to 98.3% |
-| All 77 | 3,000 | 86.3% | 79.0% | 83.2% |
+| All 77 | 3,000 | 86.3% | 83.5% | 88.1% |
 | All 77 | 9,999 | 86.3% | 86.3% | 91.8% |
 
 So with enough texts, the fast model gets as good as GLiDE but no better, because it learns GLiDE's mistakes too. In exchange, it labels 3,080 messages in 0.8 seconds, where GLiDE takes 229 with 77 labels. To beat GLiDE, it needs correct labels.
 
-Don't throw away the texts GLiDE was unsure about. With 3,000 texts, keeping only those with a chance of 0.7 or more made the taught model worse: 73.6% instead of 79.0%.
+Don't throw away the texts GLiDE was unsure about. With 3,000 texts, keeping only those with a chance of 0.7 or more made the taught model slightly worse: 82.4% instead of 83.5%.
 
 GLiDE may have seen some of these public messages in training, so your numbers could be lower. That's what step 2 is for.
 
@@ -71,8 +71,8 @@ If you taught a model with **your own** labels, it and GLiDE make different mist
 |---|---|---|---|---|
 | 5, with 20 | 98.5% | 99.5% | 98.5% | 98.5% |
 | 10, with 20, in 3 different sets | 94.5 to 97.8% | 91.0 to 91.8% | 98.4 to 99.7% | 98.5 to 99.8% |
-| 77, with 10 | 86.3% | 71.8% | 94.9% | 96.3% |
-| 77, with 30 | 86.3% | 82.7% | 95.2% | 96.1% |
+| 77, with 10 | 86.3% | 73.3% | 94.9% | 96.3% |
+| 77, with 30 | 86.3% | 83.4% | 95.8% | 96.5% |
 
 This doesn't work with a model taught from GLiDE's labels, because it repeats GLiDE's mistakes. With all 77 labels, that pair agreed on more, but only 91% of it was right.
 

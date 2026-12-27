@@ -30,18 +30,14 @@ priv fn norm(mut p: bloodtorch.Params<f32>, mut rng: std.rand.Rng, name: str) {
     let _ = p.add("$name.bias", bloodtorch.Tensor.randn<f32>(mut rng, [12]))
 }
 
-test "a sharper file gives larger scores, and leaves the model alone" {
+test "a saved model reads back with the same scores" {
     provide { std.tasks.PoolTasks, blas.Ref } {
         let m = tiny()?
         let text: Vec<u64> = [2, 0, 4, 1]
-        let before = m.read(text)?.scores
-        let file = m.encode(false, 2.5)?
-        let after = m.read(text)?.scores
-        let sharper = distilbert.Model.new(bloodtorch.safetensors.decode(file.view_of())?)?.read(text)?.scores
-        assert before.as_slice() == after.as_slice()
-        for i in 0..3 {
-            assert before.as_slice()[i].abs() > 0.01
-            assert (sharper.as_slice()[i] - before.as_slice()[i] * 2.5).abs() < 0.0001
-        }
+        let scores = m.read(text)?.scores
+        let file = m.encode(false)
+        let back = distilbert.Model.new(bloodtorch.safetensors.decode(file.view_of())?)?
+        assert back.read(text)?.scores.as_slice() == scores.as_slice()
+        assert scores.as_slice()[0] != scores.as_slice()[1]
     }
 }

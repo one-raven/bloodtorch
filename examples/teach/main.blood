@@ -3,9 +3,10 @@ namespace teach
 /// Where tools/fetch_teach.sh puts the DistilBERT to start from.
 const BASE: str = "data/teach"
 const BATCH: u64 = 32
-/// The fewest passes over the examples, and the fewest steps, to train for.
+/// The fewest passes over the examples, the fewest steps, and the fewest steps for each label, to train for.
 const PASSES: u64 = 3
 const STEPS: u64 = 200
+const STEPS_PER_LABEL: u64 = 8
 /// Twice the usual 0.00005, which did slightly better on held-back bank messages.
 const RATE: f64 = 0.0001
 /// How many parts `review` splits the examples into. Each part is labelled by a model taught on the others.
@@ -37,8 +38,11 @@ priv fn start(mut rng: std.rand.Rng, labels: u64, cpu: bool) -> distilbert.Runne
     distilbert.Runner.new(distilbert.Model.untrained(move base, mut rng, labels)?, metal.unless(cpu)?)?
 }
 
-/// A few passes over many examples are enough, but a few examples need more, or it barely learns.
-pub fn default_passes(batches: u64) -> u64 requires batches > 0 { std.num.max(PASSES, (STEPS + batches - 1) / batches) }
+/// A few passes over many examples are enough, but a few examples need more, or it barely learns. So do many labels.
+pub fn default_passes(batches: u64, labels: u64) -> u64 requires batches > 0 {
+    let steps = std.num.max(STEPS, STEPS_PER_LABEL * labels)
+    std.num.max(PASSES, (steps + batches - 1) / batches)
+}
 
 /// Teaches the labels in a CSV file and writes the model to `dir`. One example in ten is kept back to check progress.
 priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
@@ -57,7 +61,7 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
     let held_back = shuffled[0..kept].to_vec()
     let order = shuffled[kept..shuffled.len()].to_vec()
     let batches = (order.len() + BATCH - 1) / BATCH
-    let epochs = passes ?? default_passes(batches)
+    let epochs = passes ?? default_passes(batches, names.len())
     std.sys.Stdio.write_out("${names.len()} labels, ${order.len()} training examples, $kept held back\n")?
     std.sys.Fs.make_dir_all(dir)?
     for epoch in 1..=epochs {
@@ -68,14 +72,11 @@ priv fn train(path: str, dir: str, passes: Option<u64>, cpu: bool) needs { std.s
         let right = count_right(mut model, texts, answers, held_back)?
         std.sys.Stdio.write_out("epoch $epoch: loss ${std.text.fmt_f64_fixed(loss, 3)}, $right of $kept held-back examples right, $seconds s\n")?
     }
+    std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode(true)?.into_vec())?
     std.sys.Fs.write(std.path.join(dir, "labels.txt"), std.bytes.of_str(std.text.join(names, "\n")))?
     let (old, new) = ([texts[i].clone() for i in order], [texts[i].clone() for i in held_back])
     let learned = model.read(old)?
     let unseen = model.read(new)?
-    let wanted = [answers[i] for i in held_back]
-    let sharper = sharpness(unseen.scores.as_slice(), wanted)
-    std.sys.Stdio.write_out("scores multiplied by ${std.text.fmt_f64_fixed(sharper, 2)}, so the percentages fit the held-back examples\n")?
-    std.sys.Fs.write(std.path.join(dir, "model.safetensors"), model.encode(true, sharper.to_f32())?.into_vec())?
     Known.new(examples.pick(order), move learned.gists, move unseen.gists)?.save(dir)?
 }
 
@@ -111,7 +112,7 @@ priv fn review(path: str, to: str, cpu: bool) needs { std.sys.Fs, std.sys.Stdio,
     for part in 0..PARTS {
         let (order, held_back) = split(shuffled, part, PARTS)
         let model = start(mut rng, names.len(), cpu)?
-        let epochs = default_passes((order.len() + BATCH - 1) / BATCH)
+        let epochs = default_passes((order.len() + BATCH - 1) / BATCH, names.len())
         for done in 0..epochs {
             rng.shuffle(mut order)
             one_pass(mut model, texts, answers, order, done, epochs)?
@@ -223,13 +224,13 @@ priv fn trace(path: str, dir: str, steps: u64, cpu: bool) needs { std.sys.Fs, st
     let texts = [tokenizer.encode(text) for text in examples.texts]
     let model = start(mut std.rand.seeded(1), names.len(), cpu)?
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.Fs.write(std.path.join(dir, "start.safetensors"), model.encode(false, 1.0)?.into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "start.safetensors"), model.encode(false)?.into_vec())?
     for b in 0..steps {
         let began = std.perf.now_ns()
         let loss = model.learn(bloodtorch.optim.Adam.Options { rate: RATE }, texts[b * BATCH..(b + 1) * BATCH], answers[b * BATCH..(b + 1) * BATCH])?
         std.sys.Stdio.write_out("$loss\t${(std.perf.now_ns() - began).to_f64() / 1_000_000.0}\n")?
     }
-    std.sys.Fs.write(std.path.join(dir, "end.safetensors"), model.encode(false, 1.0)?.into_vec())?
+    std.sys.Fs.write(std.path.join(dir, "end.safetensors"), model.encode(false)?.into_vec())?
 }
 
 priv fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 2)}%" }
