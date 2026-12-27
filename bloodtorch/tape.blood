@@ -51,6 +51,9 @@ priv enum Op<T> {
     EmbeddingBag { table: Var, bags: Vec<Vec<u64>> }
     IndexSelect { x: Var, rows: Vec<u64> }
     Gelu { x: Var }
+    /// `patches` holds the ones that `shape` cuts from `x`.
+    Conv2d { x: Var, weight: Var, bias: Var, shape: Patches, patches: Tensor<T> }
+    MaxPool { x: Var, patches: Patches }
     LayerNorm { x: Var, weight: Var, bias: Var, epsilon: f64 }
     /// `weights` holds how much each word drew from each other one, for each text.
     Attend { q: Var, k: Var, v: Var, heads: u64, weights: Vec<Tensor<T>> }
@@ -82,6 +85,8 @@ priv fn Tape.tracks<T>(t: Tape<T>, op: Op<T>) -> bool {
         .EmbeddingBag { table, .. } => t.nodes[table.id].tracked
         .IndexSelect { x, .. } => t.nodes[x.id].tracked
         .Gelu { x } => t.nodes[x.id].tracked
+        .Conv2d { x, weight, bias, .. } => t.nodes[x.id].tracked || t.nodes[weight.id].tracked || t.nodes[bias.id].tracked
+        .MaxPool { x, .. } => t.nodes[x.id].tracked
         .LayerNorm { x, weight, bias, .. } => t.nodes[x.id].tracked || t.nodes[weight.id].tracked || t.nodes[bias.id].tracked
         .Attend { q, k, v, .. } => t.nodes[q.id].tracked || t.nodes[k.id].tracked || t.nodes[v.id].tracked
     }
@@ -237,6 +242,22 @@ pub fn Tape.gelu<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs 
     t.push(move out, .Gelu { x })
 }
 
+/// `Tensor.conv2d`: slides each filter in `weight` over the images.
+pub fn Tape.conv2d<T: Element + Num + Precision>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, stride: u64, padding: u64) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+    let images = t.value(x).shape().to_vec()
+    let p = filters(images, t.value(weight).shape(), t.value(bias).shape(), stride, padding)?
+    let g = grid_of(p, images)?
+    let patches = unfold(t.value(x), p, g)
+    let out = slide(patches, t.value(weight), t.value(bias), g)?
+    t.push(move out, .Conv2d { x, weight, bias, shape: p, patches })
+}
+
+/// The largest number in each patch, `size` wide with one every `stride` places.
+pub fn Tape.max_pool2d<T: Element + Num>(mut t: Tape<T>, x: Var, size: u64, stride: u64) -> Var needs { std.tasks.Tasks } fails { Error } {
+    let out = t.value(x).max_pool2d(size, stride)?
+    t.push(move out, .MaxPool { x, patches: Patches { size, stride } })
+}
+
 /// `View.layer_norm`, with a `weight` and `bias` as long as each run.
 pub fn Tape.layer_norm<T: Element + Num + Float>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, epsilon: f64) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).view().layer_norm(epsilon, t.value(weight).as_slice(), t.value(bias).as_slice())?
@@ -369,6 +390,14 @@ priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g
             grads.accumulate(t, x, move back)?
         }
         .Gelu { x } => grads.accumulate(t, x, g.mul(t.value(x).view().gelu_slope())?)?
+        .Conv2d { x, weight, bias, shape, patches } => {
+            let (by_patches, by_weight, by_bias) = slide_back(patches, t.value(weight), g, t.nodes[x.id].tracked)?
+            let images = t.value(x).shape()
+            if move by_patches is .Some(pull) { grads.accumulate(t, x, fold(move pull, shape, grid_of(shape, images)?, images[0]))? }
+            grads.accumulate(t, weight, move by_weight)?
+            grads.accumulate(t, bias, move by_bias)?
+        }
+        .MaxPool { x, patches } => grads.accumulate(t, x, unpool(t.value(x), patches, out, g)?)?
         .LayerNorm { x, weight, bias, epsilon } => {
             let (by_x, by_weight, by_bias) = layer_norm_back(t.value(x), epsilon, t.value(weight), g)?
             grads.accumulate(t, x, move by_x)?

@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. GLiDE and DistilBERT also run on a Mac's GPU.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, or 99.28% with convolution, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. GLiDE and DistilBERT also run on a Mac's GPU.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
 
@@ -36,15 +36,15 @@ Done:
 - `Tensor<T>` owns its elements and `View<T>` borrows them with strides. `f32`, `f64`, `i64` and `bool`.
 - 112 differently named public functions, of about 150 planned
 - Reverse-mode autograd: `Tape`
-- `nn.Linear`, `nn.EmbeddingBag`, cross-entropy and MSE losses, SGD with momentum, Adam
+- `nn.Linear`, `nn.Conv2d`, max pooling, `nn.EmbeddingBag`, cross-entropy and MSE losses, SGD with momentum, Adam
 - `nn.Attention`, `nn.LayerNorm`, `nn.Embedding` and `gelu`, for running and training models
 - `nn.Rotary` and attention over a window, for running models but not yet for training them
 - Weights in the safetensors format, and reading BF16 ones. PyTorch gets the same score, 9,774 of 10,000, from the file Blood writes.
 
 Not done:
 
-- The other operators: convolution, pooling, sorting, integer division, einsum and more
-- Other layers: dropout, convolution
+- The other operators: sorting, integer division, einsum and more
+- Other layers: dropout, batch norm
 - Threads for the operators that need them less: `index_select`, `EmbeddingBag`, SGD and most reductions
 
 ### Speed
@@ -64,9 +64,11 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 261 tests, 173 of them generated from PyTorch's answers
+blood test                 # 284 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
+./mnist-train --filters data   # the one with convolution
+uv run --no-project --with torch --with safetensors --with numpy python tools/verify_filters.py
 uv run --no-project --with torch python tools/reference.py    # regenerate the PyTorch tests
 uv run --no-project --with torch --with safetensors --with numpy python tools/verify_mnist.py
 tools/fetch_news.sh

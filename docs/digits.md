@@ -1,0 +1,68 @@
+# Reading digits with filters
+
+`examples/mnist` has two models that read handwritten digits. The plain one treats an image as a list of 784 numbers. The other slides small **filters** over it, which is called **convolution**, and makes a third as many mistakes with half the weights.
+
+```sh
+tools/fetch_mnist.sh
+blood build mnist.main -o ./mnist-train
+./mnist-train data              # the plain model
+./mnist-train --filters data    # the one with filters
+```
+
+| | Weights | Right, of 10,000 test images | Time for each of 5 passes |
+|---|---|---|---|
+| Plain | 101,770 | 9,774 (97.74%) | 0.1 s |
+| Filters | 50,186 | 9,928 (99.28%) | 2.8 s |
+
+## How it works
+
+To the plain model, two neighbouring pixels are no more related than two in opposite corners. If a digit moves a little, it has to learn it again.
+
+1. **A filter is 3 x 3 weights.** It's laid over every place in the image in turn, multiplied with the 9 pixels there and added up. So one filter might give large numbers wherever there's a vertical edge. The same 9 weights are used everywhere, which is why there are so few.
+2. **The first layer has 32 filters**, and turns one image into 32: where each filter found its pattern.
+3. **Pooling keeps the largest number in each 2 x 2 square**, which halves the height and width. A pattern still counts if it moves by a pixel.
+4. **The second layer has 64 filters**, each looking at all 32 images at once. They find patterns of patterns, such as a corner or a loop. Pooling again leaves 64 images of 7 x 7.
+5. **An ordinary linear layer** turns those 3,136 numbers into a score for each digit.
+
+The library parts are `nn.Conv2d` and `Tape.max_pool2d`. They take images as `images x channels x height x width` and keep weights the way PyTorch does, so either can load the other's.
+
+### Why convolution is a matrix product
+
+Every place in the image needs the same sum with different pixels. So `bloodtorch/images.blood` writes out all the patches side by side as one big matrix, multiplies it by the filters once, and leaves the hard work to Apple's matrix code. To work backwards, it adds each patch's gradient back where the patch came from.
+
+## Choosing the settings
+
+5,000 training images were held back to compare settings in PyTorch, so the test images stayed out of it:
+
+| Filters in each layer | Learning rate | Held-back images right, twice |
+|---|---|---|
+| 16 and 32 | 0.001 throughout | 98.40%, 98.54% |
+| 16 and 32 | 0.001, falling to zero | 98.80%, 98.82% |
+| 16 and 32 | 0.003, falling to zero | 98.92%, 98.96% |
+| 32 and 64 | 0.001, falling to zero | 99.06%, 99.06% |
+| 32 and 64 | 0.002, falling to zero | 99.12%, 99.14% |
+
+## Does it match PyTorch?
+
+PyTorch gets the same 9,928 from the weights Blood wrote, and `blood test` checks the results and gradients of both operations against PyTorch's.
+
+The time for one pass over the training images, on an M4 Max. PyTorch has two ways to lay out images in memory, and this is the faster one for it:
+
+| Blood, up to 4 threads | PyTorch, 1 | PyTorch, 4 | PyTorch, 6 | PyTorch, 12 |
+|---|---|---|---|---|
+| 2.75 s | 6.32 s | 2.98 s | 2.84 s | **2.67 s** |
+
+So Blood takes 8% less time with the same number of threads, and PyTorch wins by 3% if it uses 12. `tools/verify_filters.py` measures this.
+
+These made the most difference to Blood's time:
+
+- **One matrix product for the whole batch**, instead of one for each image.
+- **Copying whole images, not rows.** With padding that keeps the size, the numbers at one place in every patch are just the image, shifted.
+- **Pooling without branches.** Which of four numbers is largest is hard to predict, and a wrong guess costs more than the comparison.
+- **Pooling before `relu`**, which gives the same answer on a quarter of the numbers. PyTorch's times include this too.
+
+## Limits
+
+- **It only knows digits like MNIST's**: 28 x 28, centred, light on dark. It always picks one, even for a letter.
+- **Filters are square**, and pooling takes no padding.
+- **It doesn't use the GPU.**

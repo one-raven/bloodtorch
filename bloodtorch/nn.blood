@@ -50,6 +50,50 @@ pub fn Linear.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precisio
     out
 }
 
+/// Filters that slide over images, with PyTorch's weight layout (`outputs x inputs x size x size`) and starting values.
+@derive(Copy)
+pub struct Conv2d {
+    pub weight: bloodtorch.Param
+    pub bias: bloodtorch.Param
+    pub stride: u64
+    pub padding: u64
+}
+
+/// `size` is how wide the filters are, `stride` how far they move each time, and `padding` how many zeros go round the image.
+@derive(Copy)
+pub struct Conv2d.Options {
+    pub size: u64
+    pub stride: u64 = 1
+    pub padding: u64 = 0
+}
+
+/// Adds the layer's parameters as `name.weight` and `name.bias`.
+pub fn Conv2d.new<T: bloodtorch.Element + bloodtorch.Num>(
+    mut params: bloodtorch.Params<T>,
+    mut rng: std.rand.Rng,
+    name: str,
+    inputs: u64,
+    outputs: u64,
+    options: Conv2d.Options,
+) -> Conv2d {
+    let bound = 1.0 / (inputs * options.size * options.size).to_f64().sqrt()
+    let weight = uniform<T>(mut rng, [outputs, inputs, options.size, options.size], bound)
+    let bias = uniform<T>(mut rng, [outputs], bound)
+    Conv2d {
+        weight: params.add("$name.weight", move weight)
+        bias: params.add("$name.bias", move bias)
+        stride: options.stride
+        padding: options.padding
+    }
+}
+
+/// Runs the layer on a tape. `x` is `images x inputs x height x width`.
+pub fn Conv2d.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precision>(
+    c: Conv2d,
+    mut t: bloodtorch.Tape<T>,
+    x: bloodtorch.Var,
+) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } { t.conv2d(x, c.weight.var(), c.bias.var(), c.stride, c.padding)? }
+
 /// Rescales each vector to a mean of 0 and a variance of 1, then by a learned weight and bias.
 @derive(Copy)
 pub struct LayerNorm {

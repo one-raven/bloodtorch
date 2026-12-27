@@ -334,6 +334,24 @@ tests.append(f'''test "attention over three texts matches PyTorch" {{
     }}
 }}''')
 
+for name, a, b in [("nothing to add up", (2, 0), (0, 3)), ("no rows", (0, 3), (3, 2)), ("an empty batch", (0, 2, 3), (3, 4))]:
+    case(f"matmul with {name}", "a.matmul(b)?", torch.ones(a) @ torch.ones(b), a=torch.ones(a), b=torch.ones(b))
+
+# Images: filters and pooling, on sides of different lengths so a mix-up shows.
+F2 = torch.nn.functional
+# Numbers within 1, because these sums are long enough for `f32` rounding to show otherwise.
+images = rand(2, 3, 5, 6, lo=-1, hi=1)
+for size, stride, padding in [(3, 1, 1), (2, 2, 0), (3, 2, 2), (2, 3, 1)]:
+    label = f"size {size}, stride {stride}, padding {padding}"
+    filters = dict(weight=rand(4, 3, size, size, lo=-1, hi=1), bias=rand(4))
+    case(f"conv2d with {label}", f"x.conv2d(weight, bias, {stride}, {padding})?", F2.conv2d(images, **filters, stride=stride, padding=padding), x=images, **filters)
+    grad(f"conv2d with {label}", f"t.conv2d(x, weight, bias, {stride}, {padding})?", lambda x, weight, bias: F2.conv2d(x, weight, bias, stride=stride, padding=padding), x=images, **filters)
+for size, stride in [(2, 2), (3, 1), (2, 3)]:
+    case(f"max_pool2d with size {size} and stride {stride}", f"x.max_pool2d({size}, {stride})?", F2.max_pool2d(images, size, stride), x=images)
+    grad(f"max_pool2d with size {size} and stride {stride}", f"t.max_pool2d(x, {size}, {stride})?", lambda x: F2.max_pool2d(x, size, stride), x=images)
+# Whole numbers, so several in a patch are the largest.
+grad("max_pool2d with ties", "t.max_pool2d(x, 3, 1)?", lambda x: F2.max_pool2d(x, 3, 1), x=torch.randint(0, 3, (1, 2, 5, 6)).float())
+
 HEAD = f'''// Written by tools/reference.py from PyTorch {torch.__version__}. Edit that file, not this one.
 namespace bloodtorch.reference_tests
 

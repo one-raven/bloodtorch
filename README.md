@@ -6,7 +6,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 
 | Example | What it does | Result |
 |---|---|---|
-| [`examples/mnist`](examples/mnist) | Reads handwritten digits | 97.74% of test images right |
+| [`examples/mnist`](examples/mnist) | Reads handwritten digits, with or without filters ([how it works](docs/digits.md)) | 99.28% of test images right with filters, 97.74% without |
 | [`examples/news`](examples/news) | Sorts news stories into four topics ([how it works](docs/news-classifier.md)) | 92.24% of test stories right |
 | [`examples/sentiment`](examples/sentiment) | Runs DistilBERT to tell positive text from negative ([how it works](docs/sentiment.md)) | 91.06% of test sentences right, with the same scores as PyTorch |
 | [`examples/teach`](examples/teach) | Teaches DistilBERT to sort text into your own labels ([how it works](docs/teach.md)) | 92.47% of bank messages right, with 77 labels. With 5 labels and 100 examples, 97.5%. Says when a text isn't like anything it learned |
@@ -36,6 +36,7 @@ blood build news.main -o ./news-classifier
 ## Learn how it works
 
 - [Training a model](docs/training.md): tensors, tapes, parameters and optimizers, for people new to machine learning
+- [Reading digits with filters](docs/digits.md): what convolution is, and how it becomes a matrix product
 - [The news classifier](docs/news-classifier.md): how text becomes numbers, and why training is fast
 - [Running DistilBERT](docs/sentiment.md): tokenizers, attention, and checking a real language model against PyTorch
 - [Teaching DistilBERT your own labels](docs/teach.md): fine-tuning, and how many examples it needs

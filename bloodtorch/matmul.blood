@@ -101,13 +101,15 @@ pub fn View.matmul<T: Element + Num + Precision>(a: View<T>, b: View<T>) -> Tens
     let (ra, rb) = (a.shape.len(), b.shape.len())
     let (m, k, n) = (a.shape[ra - 2], a.shape[ra - 1], b.shape[rb - 1])
     if b.shape[rb - 2] != k { fail Error.MatMul { left: a.shape.clone(), right: b.shape.clone() } }
-    let .Some(left) = a.reading() else { return a.to_tensor().view().matmul(b)? }
-    let .Some(right) = b.reading() else { return a.matmul(b.to_tensor().view())? }
-
     let batch = layout.broadcast(a.shape[0..ra - 2], b.shape[0..rb - 2])?
     let shape = batch.clone()
     shape.push(m)
     shape.push(n)
+    // With nothing to add up, every total is zero. BLAS has no way to read an empty matrix.
+    if k == 0 || layout.len(shape) == 0 { return Tensor.zeros(shape) }
+    let .Some(left) = a.reading() else { return a.to_tensor().view().matmul(b)? }
+    let .Some(right) = b.reading() else { return a.matmul(b.to_tensor().view())? }
+
     let starts: Vec<layout.Row> = []
     // Each batch index is a row of one matrix.
     let (down, across) = (batch_strides(a, batch), batch_strides(b, batch))

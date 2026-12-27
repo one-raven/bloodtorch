@@ -2,51 +2,91 @@ namespace mnist
 
 const BATCH: u64 = 64
 const EPOCHS: u64 = 5
+/// How far the filters move in the first step. Held-back training images did best with this, shrinking to nothing by the end.
+const FILTER_RATE: f64 = 0.002
 
-/// 784 pixels, 128 hidden units, 10 scores: one for each digit.
-@derive(Copy)
-pub struct Classifier {
-    priv hidden: bloodtorch.nn.Linear
-    priv scores: bloodtorch.nn.Linear
+/// How many test images to read at once. All 10,000 together would need gigabytes for the filters' patches.
+const READING: u64 = 500
+
+/// What turns pixels into a score for each digit.
+pub enum Classifier {
+    /// 784 pixels, 128 hidden units, 10 scores. It doesn't know which pixels are next to each other.
+    Plain { hidden: bloodtorch.nn.Linear, scores: bloodtorch.nn.Linear }
+    /// Two rounds of small filters that slide over the image, each halving its size, then 10 scores.
+    Filters { first: bloodtorch.nn.Conv2d, second: bloodtorch.nn.Conv2d, scores: bloodtorch.nn.Linear }
 }
 
-pub fn Classifier.new(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng) -> Classifier {
-    Classifier {
+pub fn Classifier.plain(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng) -> Classifier {
+    .Plain {
         hidden: bloodtorch.nn.Linear.new(mut params, mut rng, "hidden", 784, 128)
         scores: bloodtorch.nn.Linear.new(mut params, mut rng, "scores", 128, 10)
     }
 }
 
+pub fn Classifier.filters(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng) -> Classifier {
+    let options = bloodtorch.nn.Conv2d.Options { size: 3, padding: 1 }
+    .Filters {
+        first: bloodtorch.nn.Conv2d.new(mut params, mut rng, "first", 1, 32, options)
+        second: bloodtorch.nn.Conv2d.new(mut params, mut rng, "second", 32, 64, options)
+        scores: bloodtorch.nn.Linear.new(mut params, mut rng, "scores", 64 * 7 * 7, 10)
+    }
+}
+
+/// `x` has a row of 784 pixels for each image.
 pub fn Classifier.forward(c: Classifier, mut t: bloodtorch.Tape<f32>, x: bloodtorch.Var) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
-    let h = c.hidden.forward(mut t, x)?
-    let on = t.relu(h)
-    c.scores.forward(mut t, on)?
+    match c {
+        .Plain { hidden, scores } => {
+            let h = hidden.forward(mut t, x)?
+            let on = t.relu(h)
+            scores.forward(mut t, on)?
+        }
+        .Filters { first, second, scores } => {
+            let image = t.reshape(x, [-1, 1, 28, 28])?
+            let small = shrink(mut t, first, image)?
+            let smaller = shrink(mut t, second, small)?
+            let flat = t.reshape(smaller, [-1, 64 * 7 * 7])?
+            scores.forward(mut t, flat)?
+        }
+    }
+}
+
+/// Runs the filters, then keeps the strongest answer in each 2 x 2 square, if it's above zero. Doing it in that order gives the
+/// same result as `relu` first, with a quarter of the work.
+priv fn shrink(mut t: bloodtorch.Tape<f32>, filters: bloodtorch.nn.Conv2d, x: bloodtorch.Var) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let found = filters.forward(mut t, x)?
+    let strongest = t.max_pool2d(found, 2, 2)?
+    t.relu(strongest)
 }
 
 /// How many digits the model gets right.
 pub fn Classifier.count_correct(c: Classifier, params: bloodtorch.Params<f32>, data: Dataset) -> u64 needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
-    let t = params.to_tape()
-    let x = t.constant(data.images.view().to_tensor())
-    let scores = c.forward(mut t, x)?
-    let guesses = t.value(scores).argmax([1], .Drop)?
     let right: u64 = 0
-    for i in 0..data.labels.len() {
-        if guesses.as_slice()[i] == data.labels[i] { right += 1 }
+    let from: u64 = 0
+    while from < data.labels.len() {
+        let to = std.num.min(from + READING, data.labels.len())
+        let t = params.to_tape()
+        let x = t.constant(data.images.view().slice(0, from, to, 1)?.to_tensor())
+        let scores = c.forward(mut t, x)?
+        let guesses = t.value(scores).argmax([1], .Drop)?
+        for i in from..to { if guesses.as_slice()[i - from] == data.labels[i] { right += 1 } }
+        from = to
     }
     right
 }
 
-/// `mnist [DATA_DIR]` trains on MNIST, reports accuracy and writes `mnist.safetensors`.
+/// `mnist [--filters] [DATA_DIR]` trains on MNIST, reports accuracy and writes `mnist.safetensors`, or `filters.safetensors`.
 pub fn main() -> u8 fails { DataError, std.sys.IoError, bloodtorch.Error, blas.Error } {
     provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live } {
         let args = std.os.args()
+        let filters = args.len() > 0 && args[0] == "--filters"
+        if filters { args = args[1..args.len()].to_vec() }
         let dir = if args.len() > 0 { args[0].clone() } else { "data" }
         let train = Dataset.open(dir, "train")?
         let held_out = Dataset.open(dir, "t10k")?
 
         let rng = std.rand.seeded(1)
         let params = bloodtorch.Params.new<f32>()
-        let model = Classifier.new(mut params, mut rng)
+        let model = if filters { Classifier.filters(mut params, mut rng) } else { Classifier.plain(mut params, mut rng) }
         let adam = bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options {})
         std.sys.Stdio.write_out("${params.element_count()} weights, ${train.labels.len()} training images\n")?
 
@@ -63,6 +103,7 @@ pub fn main() -> u8 fails { DataError, std.sys.IoError, bloodtorch.Error, blas.E
                 let x = t.constant(train.images.view().index_select(0, picks)?)
                 let scores = model.forward(mut t, x)?
                 let loss = t.cross_entropy(scores, labels)?
+                if filters { adam.set_rate(FILTER_RATE * (1.0 - ((epoch - 1) * batches + b).to_f64() / (EPOCHS * batches).to_f64())) }
                 adam.step(mut params, t.backward(loss)?)
                 total += t.value(loss).item()?.to_f64()
             }
@@ -70,7 +111,7 @@ pub fn main() -> u8 fails { DataError, std.sys.IoError, bloodtorch.Error, blas.E
             let right = model.count_correct(params, held_out)?
             std.sys.Stdio.write_out("epoch $epoch: loss ${total / batches.to_f64()}, $right of ${held_out.labels.len()} test images right, $ms ms\n")?
         }
-        std.sys.Fs.write("mnist.safetensors", bloodtorch.safetensors.encode(params).into_vec())?
+        std.sys.Fs.write(if filters { "filters.safetensors" } else { "mnist.safetensors" }, bloodtorch.safetensors.encode(params).into_vec())?
     }
     0
 }
