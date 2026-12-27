@@ -14,7 +14,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
 | [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Sorts whole files with no training. Up to 5 questions can share one read of a text |
 
-On this Mac's CPU, MNIST, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. Teaching DistilBERT takes 20% less time than in PyTorch on the CPU, using at most 4 threads.
+On this Mac's CPU, MNIST without filters, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. With filters, MNIST is 8% faster with 4 threads on each side, but PyTorch with 12 is 3% faster than that. Teaching DistilBERT takes 20% less time than in PyTorch on the CPU, using at most 4 threads.
 
 GLiDE and DistilBERT can also use the Mac's GPU, which is 4 to 18 times faster than the CPU. There, teaching takes less than half as long as in PyTorch on the same GPU, and running the models takes 5% to 10% less time. [Using the GPU](docs/gpu.md) has the numbers.
 
@@ -32,6 +32,8 @@ blood build news.main -o ./news-classifier
 ./news-classifier train    # about 2 seconds
 ./news-classifier classify "Striker scores twice as United win the cup final"
 ```
+
+To sort texts of your own, follow [Sorting your own texts, start to finish](docs/your-own-texts.md).
 
 ## Learn how it works
 

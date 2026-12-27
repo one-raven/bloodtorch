@@ -26,7 +26,7 @@ pub fn Examples.open(path: str) -> Examples needs { std.sys.Fs } fails { std.sys
 
 /// `Examples.open` for the bytes of a file. `path` is only for errors.
 pub fn Examples.parse(path: str, bytes: [u8]) -> Examples fails { DataError } {
-    let rows = try { tables.records(path, bytes)? } catch { tables.Error.BadRow { path, row } => fail DataError.BadRow { path, row } }
+    let rows = try { tables.records(path, bytes)? } catch { tables.Error.BadRow { row, .. } => fail DataError.BadRow { path: path.clone(), row } }
     let out = Examples { texts: [], labels: [] }
     if rows.len() == 0 { return out }
     let (texts, labels): (Option<u64>, Option<u64>) = (.None, .None)

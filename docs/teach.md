@@ -21,6 +21,10 @@ text,label
 "The app closes when I open settings",bug
 ```
 
+More columns are fine if two of them are called `text` and `label`, so it can also learn from [what GLiDE's `sort` writes](glide.md#try-it).
+
+`check` says how many labels in a file the model gets right, and which ones it mixes up most. If two labels often swap, they may need more examples, or to be one label.
+
 `sort` reads a file with a text on each line, or a `.csv` file with a column called `text`. It writes a CSV file with each text, its label, the chance of that from 0 to 1, and whether the text is `familiar`: like the examples it learned from ([more below](#how-far-to-trust-it)).
 
 `train` writes the model to the folder you name: about 134 MB, and 3 KB for each example, along with a copy of the examples. It keeps one example in ten back and shows how many of those it gets right after each pass. Nothing leaves your computer. This repo is public and git ignores `data/`, so that's a safe place for private examples and for models taught with them.
@@ -37,6 +41,8 @@ GLiDE can [sort a file](glide.md#try-it) without any examples: `./ask-model sort
 With all 77 labels, a taught model drew level with GLiDE at about 30 examples of each (85.5%) and passed it at 50 (87.4%).
 
 So try GLiDE first. Teach a model when you have about 50 examples of each label, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
+
+You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model).
 
 ## How many examples does it need?
 

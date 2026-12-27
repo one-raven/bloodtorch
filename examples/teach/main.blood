@@ -139,15 +139,22 @@ priv fn count_right(mut m: distilbert.Runner, texts: [Vec<u64>], answers: [i64],
     right
 }
 
-/// Says how many of a CSV file's examples the model gets right.
+/// Says how many of a CSV file's examples the model gets right, and which labels it mixes up.
 priv fn check(path: str, dir: str, cpu: bool) needs { std.sys.Fs, std.sys.Stdio, metal.Sys, blas.Blas, std.tasks.Tasks } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
     let s = Sorter.open(dir, cpu)?
     let examples = Examples.open(path)?
     let texts = [s.tokenizer.encode(text) for text in examples.texts]
     let answers = examples.answers(s.names)?
-    let everything = [i for i in 0..texts.len()]
-    let right = count_right(mut s.model, texts, answers, everything)?
+    let guesses: Vec<Sorted> = []
+    if texts.len() > 0 {
+        let chances = s.model.infer(texts)?.softmax(1)?
+        guesses = likeliest(chances.as_slice(), s.names.len())
+    }
+    let right = texts.len() - doubtful(answers, guesses).len()
     std.sys.Stdio.write_out("$right of ${texts.len()} right (${percent(right.to_f64() / std.num.max(texts.len(), 1).to_f64())})\n")?
+    let mixed = mixups(answers, guesses, s.names.len())
+    if mixed.len() > 0 { std.sys.Stdio.write_out("Most often mixed up:\n")? }
+    for m in mixed[0..std.num.min(mixed.len(), 5)] { std.sys.Stdio.write_out("  ${s.names[m.right]} was called ${s.names[m.said]}: ${m.count}\n")? }
 }
 
 /// Prints the likeliest labels for a text, at most 3.

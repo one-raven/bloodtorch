@@ -15,6 +15,19 @@ pub fn doubtful(answers: [i64], guesses: [Sorted]) -> Vec<u64> requires answers.
     out
 }
 
+/// How many examples with one label were given another.
+@derive(Eq, Show)
+pub struct Mixup { pub count: u64, pub right: u64, pub said: u64 }
+
+/// Which of `labels` labels were mistaken for which, most often first.
+pub fn mixups(answers: [i64], guesses: [Sorted], labels: u64) -> Vec<Mixup> requires answers.len() == guesses.len() {
+    let counts: Vec<u64> = Vec.filled(labels * labels, 0)
+    for i in doubtful(answers, guesses) { counts[answers[i].to_u64() * labels + guesses[i].label] += 1 }
+    let out = [Mixup { count: counts[i], right: i / labels, said: i % labels } for i in 0..counts.len() if counts[i] > 0]
+    out.sort_by { a, b => b.count.cmp(a.count) }
+    out
+}
+
 /// Rows count the header as row 1, as a spreadsheet does.
 pub fn encode_doubts(e: Examples, names: [str], doubts: [u64], guesses: [Sorted]) -> std.bytes.Bytes requires e.texts.len() == guesses.len() {
     let out = std.bytes.Bytes.new()

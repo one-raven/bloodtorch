@@ -25,3 +25,9 @@ test "only disagreements are doubtful, and the surest comes first" {
     assert rows == [["row", "text", "label", "suggested", "chance"], ["4", "three", "b", "a", "0.9000"], ["2", "Hi, you", "a", "b", "0.6000"]]
     assert teach.is_doubts(bytes.view_of()) && !teach.is_doubts(std.bytes.of_str("text,label\n").view_of())
 }
+
+test "mix-ups are counted by label, and the most common comes first" {
+    let said = [teach.Sorted { label: 1, chance: 0.5 }, teach.Sorted { label: 0, chance: 0.5 }, teach.Sorted { label: 0, chance: 0.5 }, teach.Sorted { label: 2, chance: 0.5 }]
+    // The right labels are 0, 2, 2 and 2, so 2 was called 0 twice, 0 was called 1 once, and the last is right.
+    assert teach.mixups([0, 2, 2, 2], said, 3) == [teach.Mixup { count: 2, right: 2, said: 0 }, teach.Mixup { count: 1, right: 0, said: 1 }]
+}
