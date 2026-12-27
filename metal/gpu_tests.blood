@@ -294,3 +294,19 @@ test "attention over texts that fill more than one block matches the CPU, both w
         g.close()?
     }
 }
+
+test "moving a model to the GPU keeps every weight and frees the originals" {
+    provide { metal.Sys } {
+        let g = metal.Gpu.open()?
+        let (kept, moved) = (Small.new(), Small.new())
+        let ours = metal.Params.take(mut g, mut moved.params)?
+        assert moved.params.len() == kept.params.len() && moved.params.element_count() == 0
+        for i in 0..kept.params.len() {
+            let want = kept.params.value(kept.params.at(i))
+            let got = ours.value(kept.params.at(i))
+            assert got.rows * got.cols == want.len()
+            assert g.read(got)? == want.as_slice()
+        }
+        g.close()?
+    }
+}

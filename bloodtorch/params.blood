@@ -104,5 +104,8 @@ pub fn Params.set<T: Element>(mut p: Params<T>, of: Param, move value: Tensor<T>
     p.values[of.id] = move value
 }
 
+/// Frees a parameter's values, for when they've been copied somewhere else. It keeps its name and place, with nothing in it.
+pub fn Params.clear<T: Element + Num>(mut p: Params<T>, of: Param) { p.values[of.id] = Tensor.zeros<T>([0]) }
+
 /// A parameter's elements, to change in place.
 pub fn Params.as_mut_slice<T>(mut p: Params<T>, of: Param) -> [T] from { p } { p.values[of.id].data.view_of_mut() }

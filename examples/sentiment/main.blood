@@ -34,8 +34,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, distilbert.VocabErro
             return 2
         }
         let tokenizer = distilbert.Tokenizer.new(std.sys.Fs.read_text(std.path.join(DIR, "vocab.txt"))?)?
-        let weights = std.sys.Fs.read(std.path.join(DIR, "model.safetensors"))?
-        let model = distilbert.Runner.new(distilbert.Model.new(bloodtorch.safetensors.decode(weights)?)?, metal.unless(cpu)?)?
+        let weights = bloodtorch.safetensors.open(std.path.join(DIR, "model.safetensors"))?
+        let model = distilbert.Runner.new(distilbert.Model.new(move weights)?, metal.unless(cpu)?)?
         if args[0] == "classify" {
             classify(mut model, tokenizer, args[1])?
         } else {

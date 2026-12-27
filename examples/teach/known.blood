@@ -75,7 +75,7 @@ pub fn Known.save(move k: Known, dir: str) needs { std.sys.Fs } fails { std.sys.
 pub fn Known.open(dir: str) -> Known needs { std.sys.Fs } fails { std.sys.IoError, DataError, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let path = std.path.join(dir, "examples.safetensors")
     if !std.sys.Fs.exists(path)? { fail .OldModel { dir: dir.clone() } }
-    let params = bloodtorch.safetensors.decode(std.sys.Fs.read(path)?)?
+    let params = bloodtorch.safetensors.open(path)?
     let gists = params.value(params.named("gists")?).view().to_vec()
     let shape = params.value(params.named("gists")?).shape().to_vec()
     let examples = Examples.open(std.path.join(dir, "examples.csv"))?

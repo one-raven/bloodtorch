@@ -74,18 +74,49 @@ pub fn decode_into(mut params: bloodtorch.Params<f32>, bytes: [u8]) fails { Erro
     }
 }
 
-/// Every tensor in a file, for a model that only runs. Find them with `Params.named`.
+/// Every tensor in a file's bytes, for a model that only runs. Find them with `Params.named`. `open` needs less memory.
 pub fn decode(bytes: [u8]) -> bloodtorch.Params<f32> fails { Error } {
     let file = File.open(bytes)?
     let params = bloodtorch.Params.new<f32>()
-    let fields = file.header
+    for e in entries(file.header)? {
+        if e.end > file.data.len() { fail .Malformed }
+        let _ = params.add(e.name, e.widen(file.data[e.start..e.end])?)
+    }
+    params
+}
+
+/// `decode` for a file on disk. It reads one tensor at a time, so it never holds the whole file as well as the model.
+pub fn open(path: str) -> bloodtorch.Params<f32> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let size = std.sys.Fs.stat(path)?.len
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if size < 8 { fail .Malformed }
+    let header = std.bytes.load_u64_le(std.sys.Fs.read_exact_at(fd, 0, 8)?, 0)
+    if header > size - 8 { fail .Malformed }
+    let json = std.sys.Fs.read_exact_at(fd, 8, header)?
+    let data = 8 + header
+    let params = bloodtorch.Params.new<f32>()
+    for e in entries(std.json.Cursor.new(json))? {
+        if e.end > size - data { fail .Malformed }
+        let _ = params.add(e.name, e.widen(std.sys.Fs.read_exact_at(fd, data + e.start, e.end - e.start)?)?)
+    }
+    params
+}
+
+/// What the header says about one tensor. Its bytes go from `start` to `end`, counted from the end of the header.
+priv struct Entry { name: str, shape: Vec<u64>, half: bool, start: u64, end: u64 }
+
+/// Every tensor in a header, in order.
+priv fn entries(header: std.json.Cursor) -> Vec<Entry> fails { Error } {
+    let out: Vec<Entry> = []
+    let fields = header
     loop {
         let next = try { fields.next_field()? } catch { std.json.Bad { .. } => fail .Malformed }
-        let .Some(field) = next else { return params }
+        let .Some(field) = next else { return out }
         let name = try { field.key_str()? } catch { std.json.Bad { .. } => fail .Malformed }
         // The one entry that isn't a tensor holds notes about the file.
         if name == "__metadata__" { continue }
-        let _ = params.add(name, file.read(field.value, name)?)
+        out.push(Entry.parse(field.value, name)?)
     }
 }
 
@@ -102,6 +133,12 @@ priv fn File.open(bytes: [u8]) -> File from { bytes } fails { Error } {
 
 /// The tensor that a header entry describes.
 priv fn File.read(f: File, entry: std.json.Cursor, name: str) -> bloodtorch.Tensor<f32> fails { Error } {
+    let e = Entry.parse(entry, name)?
+    if e.end > f.data.len() { fail .Malformed }
+    e.widen(f.data[e.start..e.end])?
+}
+
+priv fn Entry.parse(entry: std.json.Cursor, name: str) -> Entry fails { Error } {
     let (dtype, shape, start, end) = try {
         let offsets = entry.field("data_offsets")?
         (entry.field("dtype")?.as_str()?, entry.field("shape")?.decode<Vec<u64>>()?, offsets.index(0)?.as_u64()?, offsets.index(1)?.as_u64()?)
@@ -109,14 +146,18 @@ priv fn File.read(f: File, entry: std.json.Cursor, name: str) -> bloodtorch.Tens
         std.json.Bad { .. } => fail Error.Malformed
     }
     if dtype != "F32" && dtype != "BF16" { fail .Mismatch { name: name.clone() } }
-    let width: u64 = if dtype == "F32" { 4 } else { 2 }
-    if end > f.data.len() || start > end || (end - start) % width != 0 { fail .Malformed }
-    let bytes = f.data[start..end]
-    let values = if width == 4 {
-        [std.f32.from_bits(std.bytes.load_u32_le(bytes, k * 4)) for k in 0..bytes.len() / 4]
-    } else {
+    let half = dtype == "BF16"
+    if start > end || (end - start) % if half { 2 } else { 4 } != 0 { fail .Malformed }
+    Entry { name: name.clone(), shape, half, start, end }
+}
+
+/// The tensor in these bytes.
+priv fn Entry.widen(e: Entry, bytes: [u8]) -> bloodtorch.Tensor<f32> fails { Error } {
+    let values = if e.half {
         // BF16 is an `f32` without its last 16 bits.
         [std.f32.from_bits(std.bytes.load_u16_le(bytes, k * 2).to_u32() << 16u32) for k in 0..bytes.len() / 2]
+    } else {
+        [std.f32.from_bits(std.bytes.load_u32_le(bytes, k * 4)) for k in 0..bytes.len() / 4]
     }
-    try { bloodtorch.Tensor.from_vec(move values, shape)? } catch { _ => fail Error.Malformed }
+    try { bloodtorch.Tensor.from_vec(move values, e.shape)? } catch { _ => fail Error.Malformed }
 }

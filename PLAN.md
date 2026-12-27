@@ -64,7 +64,7 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 288 tests, 191 of them generated from PyTorch's answers
+blood test                 # 291 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution

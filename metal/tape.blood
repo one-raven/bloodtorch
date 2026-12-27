@@ -257,6 +257,18 @@ pub fn Params.new(mut g: Gpu, from: bloodtorch.Params<f32>) -> Params needs { Sy
     Params { values, tables }
 }
 
+/// `new` for a model that won't be needed on the CPU again. It frees each weight once it's copied, so there are never two whole models.
+pub fn Params.take(mut g: Gpu, mut from: bloodtorch.Params<f32>) -> Params needs { Sys } fails { Error } {
+    let (values, tables): (Vec<Array>, Vec<bool>) = ([], [])
+    for i in 0..from.len() {
+        let x = from.value(from.at(i))
+        values.push(g.keep(x.as_slice(), x.shape()[x.rank() - 1])?)
+        tables.push(from.tables[i])
+        from.clear(from.at(i))
+    }
+    Params { values, tables }
+}
+
 pub fn Params.value(p: Params, of: bloodtorch.Param) -> Array { p.values[of.id] }
 
 /// Copies every weight back, after training.

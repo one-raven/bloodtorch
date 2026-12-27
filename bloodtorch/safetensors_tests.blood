@@ -69,3 +69,44 @@ test "a half-size file has every tensor in half the space" {
         }
     }
 }
+
+test "a file opened from disk is the same as its bytes decoded" {
+    provide { std.sys.MemFs } {
+        let a = model(1)
+        for bytes in [bloodtorch.safetensors.encode(a), bloodtorch.safetensors.encode_half(a)] {
+            std.sys.Fs.write("w", bytes.view_of().to_vec())?
+            let (x, y) = (bloodtorch.safetensors.open("w")?, bloodtorch.safetensors.decode(bytes.view_of())?)
+            assert x.len() == 2
+            for name in ["one.weight", "one.bias"] {
+                let (p, q) = (x.value(x.named(name)?), y.value(y.named(name)?))
+                assert p.shape() == q.shape() && p.as_slice() == q.as_slice()
+            }
+        }
+    }
+}
+
+priv fn problem(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let _ = bloodtorch.safetensors.open(path)?
+        "none"
+    } catch {
+        bloodtorch.safetensors.Error.Malformed => "malformed"
+        bloodtorch.safetensors.Error.Missing { .. } => "missing"
+        bloodtorch.safetensors.Error.Mismatch { .. } => "mismatch"
+        std.sys.IoError { .. } => "io"
+    }
+}
+
+test "a file that's cut off or lies about its size isn't opened" {
+    provide { std.sys.MemFs } {
+        let whole = bloodtorch.safetensors.encode(model(1))
+        let huge = std.bytes.Bytes.new()
+        huge.push_u64_le(0xffff_ffff_ffff_ffff)
+        huge.push_str("{}")
+        for bad in [whole.view_of()[0..whole.len() - 1], whole.view_of()[0..20], whole.view_of()[0..7], huge.view_of()] {
+            std.sys.Fs.write("w", bad.to_vec())?
+            assert problem("w") == "malformed"
+        }
+        assert problem("nowhere") == "io"
+    }
+}

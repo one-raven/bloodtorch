@@ -45,8 +45,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, distilbert.VocabErro
             return 2
         }
         let tokenizer = distilbert.Tokenizer.new(std.sys.Fs.read_text(std.path.join(DIR, "vocab.txt"))?)?
-        let weights = std.sys.Fs.read(std.path.join(DIR, "model.safetensors"))?
-        let d = Decider.new(distilbert.Model.new(bloodtorch.safetensors.decode(weights)?)?, move tokenizer)
+        let weights = bloodtorch.safetensors.open(std.path.join(DIR, "model.safetensors"))?
+        let d = Decider.new(distilbert.Model.new(move weights)?, move tokenizer)
         if args[0] == "lines" {
             score_lines(d, std.sys.Fs.read_text(args[1])?)?
         } else if args[0] == "pick" {

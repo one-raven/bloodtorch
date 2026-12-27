@@ -22,9 +22,9 @@ priv fn read_tokenizer() -> distilbert.Tokenizer needs { std.sys.Fs } fails { st
 
 /// Reads what `train` wrote.
 priv fn Sorter.open(dir: str, cpu: bool) -> Sorter needs { std.sys.Fs, metal.Sys } fails { DataError, std.sys.IoError, std.Malformed, distilbert.VocabError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
-    let weights = std.sys.Fs.read(std.path.join(dir, "model.safetensors"))?
+    let weights = bloodtorch.safetensors.open(std.path.join(dir, "model.safetensors"))?
     Sorter {
-        model: distilbert.Runner.new(distilbert.Model.new(bloodtorch.safetensors.decode(weights)?)?, metal.unless(cpu)?)?
+        model: distilbert.Runner.new(distilbert.Model.new(move weights)?, metal.unless(cpu)?)?
         names: std.sys.Fs.read_text(std.path.join(dir, "labels.txt"))?.lines()
         tokenizer: read_tokenizer()?
         known: Known.open(dir)?
@@ -33,8 +33,8 @@ priv fn Sorter.open(dir: str, cpu: bool) -> Sorter needs { std.sys.Fs, metal.Sys
 
 /// The pre-trained model, ready to learn `labels` answers.
 priv fn start(mut rng: std.rand.Rng, labels: u64, cpu: bool) -> distilbert.Runner needs { std.sys.Fs, metal.Sys } fails { std.sys.IoError, metal.Error, bloodtorch.safetensors.Error, bloodtorch.Error } {
-    let base = std.sys.Fs.read(std.path.join(BASE, "model.safetensors"))?
-    distilbert.Runner.new(distilbert.Model.untrained(bloodtorch.safetensors.decode(base)?, mut rng, labels)?, metal.unless(cpu)?)?
+    let base = bloodtorch.safetensors.open(std.path.join(BASE, "model.safetensors"))?
+    distilbert.Runner.new(distilbert.Model.untrained(move base, mut rng, labels)?, metal.unless(cpu)?)?
 }
 
 /// A few passes over many examples are enough, but a few examples need more, or it barely learns.
