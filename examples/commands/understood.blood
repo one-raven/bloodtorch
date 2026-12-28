@@ -61,9 +61,13 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     let (said, but) = r.spec.exception(words(text))
     let heard = hear(r.spec, said, names)
     let left_out = hear(r.spec, but ?? [], names)
-    let t = r.params.to_tape()
-    let scores = r.model.forward(mut t, r.params, [features(std.text.join(heard.said, " "))])?
-    let (label, chance) = best(t.value(scores).softmax(1)?.as_slice())
+    let (label, chance) = r.classify(heard.said)?
+    // The time in "lock the door at ten" has its own rule, so it shouldn't make the rest harder to read.
+    let untimed = without_times(r.spec, heard.said)
+    if untimed.len() > 0 && untimed.len() < heard.said.len() && (chance < SURE || numbers(r.spec, label, heard.rest).0.is_none()) {
+        let (other, sure) = r.classify(untimed)?
+        if sure >= SURE { label = other; chance = sure }
+    }
     let (payload, spare, timed) = numbers(r.spec, label, heard.rest)
     let parts = r.spec.labels[label].split(" ")
     // Without the words that start the exception, because the "not" in "but not the den" isn't about the request.
@@ -75,9 +79,11 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     let is_left = if but_words.len() > 1 && r.spec.keep.contains(but_words[0]) { leaves_alone(hear(r.spec, but_words[1..but_words.len()].to_vec(), names), said) } else { is_clear(left_out, said) }
     if but.is_some() && !is_left && (then == "do" || then == "confirm") && parts[parts.len() - 1] != "ask" { then = "unclear" }
     let is_ask = parts[parts.len() - 1] == "ask"
+    // "all the lights at ten" doesn't say what to do at ten.
+    let bare = without_times(r.spec, said)
     let changes = !is_ask && r.spec.labels[label] != IGNORE && !r.spec.cannot[label]
     if then == "do" && changes && (is_torn(said, names) || is_cut_off(kept) || holds(kept, r.spec.question)) { then = "unclear" }
-    if changes && (then == "do" || then == "confirm") && (is_scrap(r.spec, label, said, heard) || !has_needs(r.spec, label, said)) { then = "unclear" }
+    if changes && (then == "do" || then == "confirm") && (is_scrap(r.spec, label, bare, hear(r.spec, bare, names)) || !has_needs(r.spec, label, said)) { then = "unclear" }
     if timed && then == "do" && !is_ask { then = "confirm" }
     if holds(heard.rest, r.spec.some) && (then == "do" || then == "confirm") && !is_ask { then = "unclear" }
     let unknown = heard.unknown.clone()
@@ -98,6 +104,26 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
         chance: (chance * 100.0).to_u64()
         next: then
     }
+}
+
+priv fn Reader.classify(r: Reader, said: [str]) -> (u64, f64) needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let t = r.params.to_tape()
+    let scores = r.model.forward(mut t, r.params, [features(std.text.join(said.to_vec(), " "))])?
+    best(t.value(scores).softmax(1)?.as_slice())
+}
+
+/// `said` without times on a clock, such as "at ten", and `careful` phrases of several words, such as "every night". A single careful
+/// word can turn a request round, as "dont" does, so those stay.
+pub fn without_times(spec: Spec, said: [str]) -> Vec<str> {
+    let gone = [false for _ in said]
+    for i in 1..said.len() {
+        if !is_number(said, i) || !is_after_time(said, i) { continue }
+        let end = i + 1
+        while end < said.len() && is_number(said, end) { end += 1 }
+        if (end < said.len() && place(UNITS, said[end]).is_some()) || !is_hour(said[i..end]) { continue }
+        for j in i - 1..end { gone[j] = true }
+    }
+    without([said[i].clone() for i in 0..said.len() if !gone[i]], [phrase.clone() for phrase in spec.careful if words(phrase).len() > 1])
 }
 
 /// `said` without the `careful`, `here` and `some` phrases, which each have their own rule.
@@ -210,6 +236,11 @@ pub const HERE: str = "here"
 /// Words that make the number after them a time, as in "at ten".
 const TIMES: [str; 4] = ["at", "around", "after", "before"]
 
+/// Words that make the number before them a value, even in "at ten percent".
+const UNITS: [str; 3] = ["percent", "degrees", "degree"]
+
+priv fn is_after_time(said: [str], at: u64) -> bool { at > 0 && place(TIMES, said[at - 1]).is_some() }
+
 /// Whether `said[i]` is a number or part of one. "2nd" and "7pm" count, and so does "one" in "twenty one" and "at one".
 priv fn is_number(said: [str], i: u64) -> bool {
     let first = std.bytes.of_str(said[i])[0]
@@ -225,7 +256,7 @@ pub fn numbers(spec: Spec, label: u64, said: [str]) -> (Option<str>, Vec<str>, b
         if !is_number(said, i) { continue }
         if runs.len() > 0 && runs[runs.len() - 1].1 == i { runs[runs.len() - 1] = (runs[runs.len() - 1].0, i + 1) } else { runs.push((i, i + 1)) }
     }
-    let is_time = [a > 0 && place(TIMES, said[a - 1]).is_some() for (a, _) in runs]
+    let is_time = [is_after_time(said, a) && !(b < said.len() && place(UNITS, said[b]).is_some()) for (a, b) in runs]
     let plain = [said[i].clone() for i in 0..said.len() if !is_number(said, i)]
     // The value is the first number that isn't a time, or else the first one that can't be on a clock, as in "set the heat at 68".
     let is_clock = [is_time[i] && is_hour(said[runs[i].0..runs[i].1]) for i in 0..runs.len()]
@@ -296,6 +327,11 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
         return [whole]
     }
+    // "but leave the den and the kitchen on" is one exception, though it has an "and" and an "on". Only after a single request, because
+    // it could be about just the last of several.
+    let (first, but) = r.spec.exception(words(text))
+    let is_one = requests(std.text.join(first, " ")).len() == 1
+    if but is .Some(b) { if is_one && b.len() > 0 && r.spec.keep.contains(b[0]) && whole.except.len() > 1 { return [whole] } }
     let kept = r.keeping(text, names)?
     if kept is .Some(u) { if u.next != "unclear" && !is_dangling(r.spec, u) { return [u.clone()] } }
     let (asked, pieces, parts): (Vec<str>, Vec<str>, Vec<Understood>) = (full_requests(r.spec, text, names), requests(text), [])
@@ -338,7 +374,7 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         parts.push(u)
     }
     for i in 0..parts.len() { if (careful || timed) && parts[i].next == "do" && parts[i].intent != "ask" { parts[i].next = "confirm" } }
-    if is_undone(parts) { splits = false; clash = true }
+    if is_undone(parts) || is_spread(parts) { splits = false; clash = true }
     if splits && parts.len() > 1 { return parts }
     for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
     if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
@@ -349,11 +385,23 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     [whole]
 }
 
-/// Whether one of `parts` turns some things on and another turns all of them off, or the other way round, as in "the den on and turn off
-/// the lights". "turn off the lights then turn them on" is no accident.
+/// Whether an exception in one of `parts` could be about an earlier one too, as in "turn off the lights and turn off the fan but leave the
+/// den on". Not if that one names what it's about, or does something else.
+pub fn is_spread(parts: [Understood]) -> bool {
+    for i in 0..parts.len() {
+        for j in i + 1..parts.len() {
+            if parts[j].except.len() > 0 && parts[i].except.len() == 0 && parts[i].names.len() == 0 && parts[i].intent == parts[j].intent { return true }
+        }
+    }
+    false
+}
+
+/// Whether one of `parts` turns some things on and a later one turns all of them off, or the other way round, as in "the den on and turn
+/// off the lights". "turn off the lights then turn on the den lights" makes sense in that order.
 pub fn is_undone(parts: [Understood]) -> bool {
-    for a in parts {
-        for b in parts {
+    for i in 0..parts.len() {
+        for j in i + 1..parts.len() {
+            let (a, b) = (parts[i].clone(), parts[j].clone())
             if a.topic == b.topic && a.names.len() > 0 && b.names.len() == 0 && ((a.intent == "on" && b.intent == "off") || (a.intent == "off" && b.intent == "on")) { return true }
         }
     }
@@ -382,7 +430,7 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         for i in 1..said.len() {
             if i <= from || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) { continue }
             let (left, right) = (r.read(std.text.join(said[from..i].to_vec(), " "), names)?, r.read(std.text.join(said[i..said.len()].to_vec(), " "), names)?)
-            if is_sure(left) && is_sure(right) && !is_bare(r.spec, right) && (left.topic != right.topic || left.intent != right.intent) {
+            if is_sure(left) && is_sure(right) && !is_only_when(r.spec, left, names) && !is_bare(r.spec, right) && (left.topic != right.topic || left.intent != right.intent) {
                 out.push(std.text.join(said[from..i].to_vec(), " "))
                 from = i
             }
@@ -399,6 +447,13 @@ priv fn is_bare(spec: Spec, u: Understood) -> bool {
     if !is_switch(u.text) || u.names.len() > 0 || u.unknown.len() > 0 || holds(said, ["the", "my", "it", "them"]) { return false }
     for (_, kinds) in spec.kinds { if holds(said, kinds) { return false } }
     true
+}
+
+/// Whether `u` has too little to be a request without its time, as "in five minutes" has.
+priv fn is_only_when(spec: Spec, u: Understood, names: [str]) -> bool {
+    let said = words(u.text)
+    let limited = without_limits(spec, said).len() < said.len()
+    if place(spec.labels, "${u.topic} ${u.intent}") is .Some(label) { limited && is_scrap(spec, label, said, hear(spec, said, names)) } else { false }
 }
 
 priv fn is_sure(u: Understood) -> bool { u.next != "ignore" && u.intent != "ask" && u.chance.to_f64() >= SURE * 100.0 }
@@ -508,10 +563,12 @@ pub fn is_mixed(spec: Spec, pieces: [str], names: [str]) -> bool {
 }
 
 /// Whether part of a sentence can stand alone. "the floor lamp", in "turn off the light and the floor lamp", is more of the request
-/// before it, and so is a name with nothing else.
+/// before it, and so is a name with nothing else, unless its kind is on the `alone` list, as a scene's can be.
 pub fn is_request(spec: Spec, part: str, names: [str]) -> bool {
     let said = words(part)
-    said.len() > 0 && said[0] != "the" && said[0] != "my" && hear(spec, said, names).rest.len() > 0
+    if said.len() == 0 || said[0] == "the" || said[0] == "my" { return false }
+    let heard = hear(spec, said, names)
+    heard.rest.len() > 0 || (heard.names.len() == 1 && spec.alone.contains(std.text.join(heard.said, " ")))
 }
 
 /// The requests in `text`, each with all its words. "turn off the lights and the fan" gives "turn off the lights" and "turn off the fan",
