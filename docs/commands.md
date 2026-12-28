@@ -10,11 +10,11 @@ blood build commands.main -o ./commands-model
 ```
 
 ```json
-[{"topic":"lock","intent":"lock","payload":{},"names":[],"all":false,"text":"lock up","chance":99,"next":"do"},
- {"topic":"thermostat","intent":"set","payload":{"degrees":68},"names":["guest bedroom"],"all":false,"text":"set the guest bedroom to 68","chance":97,"next":"do"}]
+[{"topic":"lock","intent":"lock","payload":{},"names":[],"except":[],"unknown":[],"all":false,"text":"lock up","chance":99,"next":"do"},
+ {"topic":"thermostat","intent":"set","payload":{"degrees":68},"names":["guest bedroom"],"except":[],"unknown":[],"all":false,"text":"set the guest bedroom to 68","chance":99,"next":"do"}]
 ```
 
-The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 11 millionths of a second on an M4 Max.
+The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 50 millionths of a second on an M4 Max.
 
 ## What `next` means
 
@@ -26,7 +26,17 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 | `cannot` | It understood, but the home has no way to do this |
 | `ignore` | It isn't a command for the home |
 
-**Keep the `confirm` step.** "Don't unlock the front door" comes out as `unlock`, 92% sure, because the model hardly notices the "don't". Only the rule stops it. The program doesn't control anything itself: that's up to whatever reads its answers.
+**Keep the `confirm` step.** "Don't unlock the front door" comes out as `unlock`, 93% sure, because the model hardly notices the "don't". Only the rule stops it. The program doesn't control anything itself: that's up to whatever reads its answers.
+
+## Exceptions, and things the home doesn't have
+
+"Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
+
+`unknown` lists words that none of your phrases use, and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
+
+## Several requests at once
+
+"Lock up and turn off the lights" gives two answers. "Turn off the lights and the fan" does too, with the verb put back into the second, while "dim the kitchen and living room lights to 30" stays one with two names. If a sentence mixes kinds of things and can't be split cleanly, it's `unclear`. If any part has a `careful` word, every part that would change something needs a yes.
 
 ## Your own commands
 
@@ -45,6 +55,9 @@ In `intents.txt`, a label is a topic and an intent, and `ignore` is for everythi
 frame polite = {please |can you |}*{ now|}
 careful = dont|not|never|minutes
 all = all|every
+except = except|but|but not
+specific = <room>|coffee maker
+kind lights = light|lights|lamp
 
 [lights off] polite
 {turn off|kill} the {<room> |}lights
@@ -61,7 +74,9 @@ unlock the door
 
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
-- **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius.
+- **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
+- **`except`** lists what starts an exception, **`specific`** what a home may not have, and **`kind`** the words for one kind of thing.
+- **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
 - **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.
 - **`@massive 5 iot_hue_lightoff`** also learns from MASSIVE's requests with that intent, 5 times each. `@massive-rest` gives a label to all the ones no other label takes.
@@ -80,11 +95,11 @@ Each real command counts 20 times. With a small `test.csv`, one command either w
 
 Give it the home's own names for rooms, devices and scenes. A new one needs no training. Add what the thing is after an `=`, as in `"Big Bertha=fan"`, and the model reads "fan" where someone wrote the name.
 
-**It never sees the list of what the home has.** "Turn on the pool heater" can come out as the heating, so check that a request makes sense for the home before acting on it.
+**It never sees the list of what the home has.** "Turn on the pool heater" can come out as the heating, with `"unknown":["pool"]`, so check that a request makes sense for the home before acting on it.
 
 ## Running it on a home server
 
-`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON.
+`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change, which takes about 20 ms on a Mac.
 
 It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 0.9 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
 
@@ -94,18 +109,18 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,720 (96.5%) | 127 | 39 |
-| 138 written for this, some of them indirect | 131 | 13 | 2 |
+| 2,818 requests by real people, from MASSIVE | 2,730 (96.9%) | 127 | 37 |
+| 138 written for this, some of them indirect | 129 | 12 | 3 |
 
 - **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 176 of 179 like these, but 43 of 50 written after its phrases were finished. Expect something nearer to that.
+- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 177 of 179 like these, but 42 of 50 written after its phrases were finished. Expect something nearer to that.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 
 ## How it works
 
 1. **Words become numbers.** Each word, each pair of neighbours and each run of 4 letters gets 32 numbers, which training adjusts. The runs of letters are there to help with typos.
 2. **They're averaged**, go through one hidden layer, and a last layer scores the labels.
-3. **Plain code does the rest.** Names are matched and numbers read directly. A sentence is split at "and", "then" and commas if every part makes sense alone.
+3. **Plain code does the rest.** Names are matched and numbers read directly. So are exceptions, and splitting a sentence at "and", "then" and commas.
 
 Training hides 45% of each command, picked at random, so that no single word makes the model sure. Compared with hiding nothing, it got about a quarter fewer wrong without asking on the tests above, and asked about a third more often. That amount was picked on those same tests.
 

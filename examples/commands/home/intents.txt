@@ -15,7 +15,13 @@
 frame polite = <call><start>*<end>
 frame plain = <call>*
 
-careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight
+careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight
+except = except|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
+specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
+kind lights = light|lights|lamp|lamps
+kind lock = lock|locks|door|doors
+kind thermostat = thermostat|temperature|heat|heating|heater|ac|air conditioning
+kind music = music|speaker|speakers|volume|song
 all = all|every|everything|everywhere
 massive-skip = audio_volume_other|music_settings|music_likeness|music_dislikeness|play_podcasts|play_audiobook
 
@@ -81,22 +87,32 @@ turn the <cool> up
 [thermostat down] plain
 {im|i am|we are|its|it is|the <room> is|it feels} {so |too |really |way too |a bit |}{hot|warm|stuffy|boiling|roasting|sweaty|burning up}{| in here| in the <room>| up here}
 {im|we are} {sweating|melting|overheating|dying of heat}{| in here}
-it is like an oven in {here|the <room>}
+it is like a sauna in {here|the <room>}
 
 [thermostat set] polite
 @number degrees 10 95
 @words heat = {"mode":"heat"}
 @words cool = {"mode":"cool"}
 @words auto|eco = {"mode":"auto"}
-set the {thermostat|temperature|temp|<heat>|<cool>} {to|at} <degrees>{| degrees}{| in the <room>}
+set the {thermostat|temperature|temp|<heat>|<cool>} {to|at} <degrees>{| degrees| celsius| degrees celsius}{| in the <room>}
 {make it|set it to|put it at|keep it at|go to} <degrees> degrees{| in the <room>| in here}
-{heat|cool|warm} the <room> to <degrees>{| degrees}
+{heat|cool|warm} the <room> to <degrees>{| degrees| celsius| degrees celsius}
 <degrees> degrees{| in the <room>}
 {thermostat|temperature|temp|heat|<cool>} {to |at |}<degrees>
 set the <room> to <degrees> degrees
 {set|put|make|keep} the <room> {to |at |}<degrees>
 {change|turn} the {thermostat|temperature|temp} to <degrees>
 set the thermostat to {heat|cool|auto|eco}{| mode}
+
+[thermostat set] polite
+{set|put|make|keep|get|change|turn} {the |}<room> {to |at |}<degrees>{| degrees}
+{<room>|the <room>} {to |at |}<degrees>{| degrees}
+
+[lights set] polite
+{set|put|turn|dim|bring|change} the <room> and {the |}<room> {lights|lamps} {to|at} <level>{ percent| percent|}
+
+[thermostat set] polite
+{set|put|change|turn} the {thermostat|temperature|temp|<heat>} to <degrees> {celsius|degrees celsius|degrees}
 
 [thermostat ask] plain
 {what is|whats} the {temperature|temp}{| in the <room>| in here| inside| at home| right now| in the house}

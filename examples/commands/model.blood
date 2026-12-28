@@ -33,13 +33,14 @@ pub fn Model.forward(m: Model, mut t: bloodtorch.Tape<f32>, params: bloodtorch.P
     m.label.forward(mut t, hidden)?
 }
 
-/// A command's words in lower case. Apostrophes go, so "don't" and "dont" are one word.
+/// A command's words in lower case. Apostrophes go, so "don't" and "dont" are one word. "21.5" is one too, so that it isn't read as 21.
 pub fn words(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let word = std.bytes.Bytes.new()
     let bytes = std.bytes.of_str(text.replace("\u{2019}", "'"))
     for i in 0..=bytes.len() {
-        if i < bytes.len() && in_word(bytes[i]) {
+        let is_point = i > 0 && i + 1 < bytes.len() && bytes[i] == '.' && is_digit(bytes[i - 1]) && is_digit(bytes[i + 1])
+        if i < bytes.len() && (is_point || in_word(bytes[i])) {
             word.push_byte(if bytes[i] >= 'A' && bytes[i] <= 'Z' { bytes[i] + 32 } else { bytes[i] })
         } else if i < bytes.len() && bytes[i] == '\'' {
             continue
@@ -50,6 +51,8 @@ pub fn words(text: str) -> Vec<str> {
     }
     out
 }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
 
 /// Letters, digits, and every byte of a character outside ASCII.
 priv fn in_word(b: u8) -> bool {
