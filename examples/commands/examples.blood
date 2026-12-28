@@ -1,0 +1,70 @@
+namespace commands
+
+/// Commands and what they mean. In a test, any of several labels can be right, and a payload can be given too.
+pub struct Examples {
+    pub texts: Vec<str>
+    pub labels: Vec<Vec<i64>>
+    pub payloads: Vec<str>
+}
+
+pub fn Examples.new() -> Examples { Examples { texts: [], labels: [], payloads: [] } }
+
+pub fn Examples.add(mut e: Examples, move text: str, label: u64) {
+    e.texts.push(move text)
+    e.labels.push([label.to_i64()])
+    e.payloads.push("")
+}
+
+/// `count` random commands for every group in `spec`.
+pub fn Examples.add_phrases(mut e: Examples, spec: Spec, count: u64, mut rng: std.rand.Rng) {
+    for g in spec.groups {
+        if g.ways.len() == 0 { continue }
+        for _ in 0..count { e.add(say(g.frame.replace("*", g.ways[rng.below(g.ways.len())]), mut rng), g.label) }
+    }
+}
+
+/// The parts this uses of a line in Amazon's MASSIVE dataset.
+@derive(std.Json)
+struct Line { partition: str, intent: str, utt: str }
+
+/// Adds the MASSIVE commands whose partition is `partition`: `train`, `dev` or `test`. A test has each of them once.
+pub fn Examples.add_massive(mut e: Examples, spec: Spec, path: str, partition: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for row in std.sys.Fs.read_text(path)?.lines() {
+        if row.is_empty() { continue }
+        let line = std.json.decode<Line>(row)?
+        if line.partition != partition || spec.public_skip.contains(line.intent) { continue }
+        let (label, times): (Option<u64>, u64) = (spec.public_rest, 1)
+        for p in spec.public { if p.intent == line.intent { label = .Some(p.label); times = p.times } }
+        if label is .Some(l) {
+            for _ in 0..(if partition == "train" { times } else { 1 }) { e.add(line.utt.clone(), l) }
+        }
+    }
+}
+
+/// Reads a CSV file of `text,label` or `text,label,payload`. `lights on|lights up` means that either is right, and an empty payload
+/// that it doesn't matter.
+pub fn Examples.open(spec: Spec, path: str) -> Examples needs { std.sys.Fs } fails { std.sys.IoError, tables.Error, SpecError } {
+    let e = Examples.new()
+    let rows = tables.records(path, std.sys.Fs.read(path)?)?
+    for r in 1..rows.len() {
+        let bad = SpecError.BadRow { path: path.clone(), row: r + 1 }
+        if rows[r].len() != 2 && rows[r].len() != 3 { fail bad }
+        let labels: Vec<i64> = []
+        for name in rows[r][1].split("|") { if place(spec.labels, name.trim()) is .Some(i) { labels.push(i.to_i64()) } else { fail bad } }
+        e.texts.push(rows[r][0].clone())
+        e.labels.push(labels)
+        e.payloads.push(if rows[r].len() == 3 { rows[r][2].clone() } else { "" })
+    }
+    e
+}
+
+/// Adds the ones in `other` that aren't also in `kept_out`, `times` each, and gives how many it left out.
+pub fn Examples.add_real(mut e: Examples, other: Examples, kept_out: Examples, times: u64) -> u64 {
+    let tests = [std.text.join(words(text), " ") for text in kept_out.texts]
+    let left_out: u64 = 0
+    for i in 0..other.texts.len() {
+        if tests.contains(std.text.join(words(other.texts[i]), " ")) { left_out += 1; continue }
+        for _ in 0..times { e.add(other.texts[i].clone(), other.labels[i][0].to_u64()) }
+    }
+    left_out
+}

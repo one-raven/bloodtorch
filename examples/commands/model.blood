@@ -1,0 +1,90 @@
+namespace commands
+
+/// How many ids `features` can give, and so how many vectors the model learns.
+pub const IDS: u64 = 32_768
+/// How many numbers describe each word.
+const SIZE: u64 = 32
+const HIDDEN: u64 = 64
+
+/// Averages the vectors of a command's features, mixes them in one hidden layer, then scores each label.
+@derive(Copy)
+pub struct Model {
+    priv words: bloodtorch.nn.EmbeddingBag
+    priv mix: bloodtorch.nn.Linear
+    priv label: bloodtorch.nn.Linear
+}
+
+pub fn Model.new(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng, labels: u64) -> Model fails { bloodtorch.Error } {
+    let words = bloodtorch.nn.EmbeddingBag.new(mut params, mut rng, "words", IDS, SIZE)
+    // Small, so that a word the training never used adds next to nothing.
+    params.set(words.table, bloodtorch.nn.uniform<f32>(mut rng, [IDS, SIZE], 1.0 / SIZE.to_f64()))?
+    Model {
+        words: words
+        mix: bloodtorch.nn.Linear.new(mut params, mut rng, "mix", SIZE, HIDDEN)
+        label: bloodtorch.nn.Linear.new(mut params, mut rng, "label", HIDDEN, labels)
+    }
+}
+
+/// The scores of each label, a row for each command.
+pub fn Model.forward(m: Model, mut t: bloodtorch.Tape<f32>, params: bloodtorch.Params<f32>, move commands: Vec<Vec<u64>>) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let mean = m.words.forward(mut t, params, move commands)?
+    let mixed = m.mix.forward(mut t, mean)?
+    let hidden = t.relu(mixed)
+    m.label.forward(mut t, hidden)?
+}
+
+/// A command's words in lower case. Apostrophes go, so "don't" and "dont" are one word.
+pub fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let bytes = std.bytes.of_str(text.replace("\u{2019}", "'"))
+    for i in 0..=bytes.len() {
+        if i < bytes.len() && in_word(bytes[i]) {
+            word.push_byte(if bytes[i] >= 'A' && bytes[i] <= 'Z' { bytes[i] + 32 } else { bytes[i] })
+        } else if i < bytes.len() && bytes[i] == '\'' {
+            continue
+        } else if word.len() > 0 {
+            out.push(try { word.to_str()? } catch { _ => "" })
+            word.clear()
+        }
+    }
+    out
+}
+
+/// Letters, digits, and every byte of a character outside ASCII.
+priv fn in_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128
+}
+
+/// The ids of a command's words, of each pair of neighbours, and of each run of 4 letters in a word, which lets a misspelt word
+/// still look like the right one. Numbers count as one of two words: ones that could be a room's temperature, in Fahrenheit or Celsius, and
+/// the rest.
+pub fn features(text: str) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let before = "^"
+    for word in words(text) {
+        let bytes = std.bytes.of_str(word)
+        let is_number = bytes[0] >= '0' && bytes[0] <= '9'
+        let name = if !is_number { word.clone() } else if is_warmth(word) { "#degrees" } else { "#" }
+        ids.push(id(name, 0))
+        ids.push(id("$before $name", 1))
+        if !is_number {
+            let edged = std.bytes.of_str("<$word>")
+            if edged.len() > 4 {
+                for i in 0..=edged.len() - 4 { ids.push(std.hash.xxh64(edged.view_of()[i..i + 4], 2) % IDS) }
+            }
+        }
+        before = name
+    }
+    if ids.len() > 0 { ids.push(id("$before $$", 1)) }
+    ids
+}
+
+priv fn is_warmth(word: str) -> bool {
+    match number([word.clone()]) {
+        .Some(n) => (n >= 60 && n <= 80) || (n >= 17 && n <= 24)
+        .None => false
+    }
+}
+
+priv fn id(of: str, seed: u64) -> u64 { std.hash.xxh64(std.bytes.of_str(of), seed) % IDS }

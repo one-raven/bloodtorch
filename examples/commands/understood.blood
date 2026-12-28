@@ -1,0 +1,204 @@
+namespace commands
+
+/// Below this chance, ask the person what they meant.
+const SURE: f64 = 0.8
+
+/// What a command seems to mean.
+@derive(Eq, Show)
+pub struct Understood {
+    /// The label's two parts, such as `lights` and `off`. Both are `ignore` if it isn't for the home.
+    pub topic: str
+    pub intent: str
+    /// JSON with what the intent needs, such as `{"brightness":40}`.
+    pub payload: str
+    /// The rooms, devices and scenes it names, out of the ones it was given.
+    pub names: Vec<str>
+    /// Whether it says "all", "every" and so on.
+    pub every: bool
+    /// The words this came from, which are part of the command if it asked for several things.
+    pub text: str
+    /// The chance that the label is right, in percent.
+    pub chance: u64
+    /// `do` it, `confirm` it with the person first, `unclear`: ask what they meant, `cannot`: the home
+    /// has no way to do this, or `ignore`: not a command for the home.
+    pub next: str
+}
+
+pub fn Understood.to_json(u: Understood) -> str {
+    let (topic, intent, names, text, next) = (std.json.encode(u.topic), std.json.encode(u.intent), std.json.encode(u.names), std.json.encode(u.text), std.json.encode(u.next))
+    "{\"topic\":$topic,\"intent\":$intent,\"payload\":${u.payload},\"names\":$names,\"all\":${u.every},\"text\":$text,\"chance\":${u.chance},\"next\":$next}"
+}
+
+pub const WEIGHTS: str = "commands.safetensors"
+pub const LABELS: str = "labels.txt"
+
+/// A trained model, ready to use.
+pub struct Reader {
+    pub spec: Spec
+    priv params: bloodtorch.Params<f32>
+    priv model: Model
+}
+
+pub fn Reader.new(move spec: Spec, move params: bloodtorch.Params<f32>, model: Model) -> Reader { Reader { spec: spec, params: params, model: model } }
+
+/// Reads `intents.txt` in `dir`, and the weights that `train` wrote there.
+pub fn Reader.open(dir: str) -> Reader needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, SpecError, bloodtorch.safetensors.Error, bloodtorch.Error } {
+    let spec = Spec.parse(std.sys.Fs.read_text(std.path.join(dir, "intents.txt"))?)?
+    if std.sys.Fs.read_text(std.path.join(dir, LABELS))?.lines() != spec.labels { fail SpecError.TrainAgain }
+    let params = bloodtorch.Params.new<f32>()
+    let model = Model.new(mut params, mut std.rand.seeded(1), spec.labels.len())?
+    bloodtorch.safetensors.decode_into(mut params, std.sys.Fs.read(std.path.join(dir, WEIGHTS))?)?
+    Reader.new(spec, params, model)
+}
+
+/// Works out what `text` asks for, in a home whose rooms, devices and scenes have these names, as `hear` takes them.
+pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let said = words(text)
+    let heard = hear(said, names)
+    let t = r.params.to_tape()
+    let scores = r.model.forward(mut t, r.params, [features(std.text.join(heard.said, " "))])?
+    let (label, chance) = best(t.value(scores).softmax(1)?.as_slice())
+    let payload = r.spec.payload(label, heard.rest)
+    let parts = r.spec.labels[label].split(" ")
+    Understood {
+        topic: parts[0].clone()
+        intent: parts[parts.len() - 1].clone()
+        payload: payload.clone() ?? "{}"
+        names: heard.names.clone()
+        // "all the way up" is about one light.
+        every: holds(words(text.replace("all the way", "")), r.spec.every)
+        text: text.clone()
+        chance: (chance * 100.0).to_u64()
+        next: next(r.spec, label, chance, payload.is_some(), said)
+    }
+}
+
+/// Like `read`, but gives each request in a sentence such as "lock up and turn off the lights". It only splits one if every part is
+/// clear alone and they differ, so "the kitchen and hall lights" stays whole.
+pub fn Reader.read_all(r: Reader, text: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let whole = r.read(text, names)?
+    let parts: Vec<Understood> = []
+    for part in requests(text) {
+        if !is_request(part, names) { return [whole] }
+        let u = r.read(part, names)?
+        if u.next != "do" && u.next != "confirm" { return [whole] }
+        for other in parts { if other.topic == u.topic && other.intent == u.intent { return [whole] } }
+        parts.push(u)
+    }
+    if parts.len() < 2 { [whole] } else { parts }
+}
+
+/// Whether part of a sentence can stand alone. "the floor lamp", in "turn off the light and the floor lamp", is more of the request
+/// before it, and so is a name with nothing else.
+pub fn is_request(part: str, names: [str]) -> bool {
+    let said = words(part)
+    said.len() > 0 && said[0] != "the" && said[0] != "my" && hear(said, names).rest.len() > 0
+}
+
+/// The parts of `text` between commas, "and" and "then".
+pub fn requests(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = ""
+    for piece in text.split(",") {
+        for word in words(piece) {
+            if word == "and" || word == "then" {
+                if !part.is_empty() { out.push(part) }
+                part = ""
+            } else {
+                part = if part.is_empty() { word.clone() } else { "$part $word" }
+            }
+        }
+        if !part.is_empty() { out.push(part) }
+        part = ""
+    }
+    out
+}
+
+/// What to do about a command. `has_value` says whether the payload it needs was there.
+pub fn next(spec: Spec, label: u64, chance: f64, has_value: bool, said: [str]) -> str {
+    if said.len() == 0 { return "ignore" }
+    if chance < SURE { return "unclear" }
+    if spec.labels[label] == IGNORE { return "ignore" }
+    if spec.cannot[label] { return "cannot" }
+    if !has_value { return "unclear" }
+    // A question changes nothing, so it never needs a yes.
+    if spec.labels[label].ends_with(" ask") { return "do" }
+    if spec.confirm[label] || holds(said, spec.careful) { "confirm" } else { "do" }
+}
+
+priv fn best(chances: [f32]) -> (u64, f64) {
+    let top: u64 = 0
+    for i in 1..chances.len() { if chances[i] > chances[top] { top = i } }
+    (top, chances[top].to_f64())
+}
+
+/// A command with the home's own names found in it.
+pub struct Heard {
+    pub names: Vec<str>
+    /// The words with each name that has a kind replaced by it, which is what the model reads.
+    pub said: Vec<str>
+    /// The words without the names, so that the 2 in "bedroom 2" isn't taken for a value.
+    pub rest: Vec<str>
+}
+
+/// Looks for `names` in `said`. `Big Bertha=fan` is a name and its kind, and a name can also come alone. "bedroom" isn't also found
+/// inside "guest bedroom" if both are names.
+pub fn hear(said: [str], names: [str]) -> Heard {
+    let own = [name.split("=")[0].trim() for name in names]
+    let taken = [false for _ in said]
+    let (starts, kinds): (Vec<bool>, Vec<str>) = ([false for _ in said], ["" for _ in said])
+    let order = [i for i in 0..own.len()]
+    order.sort_by({ a, b => std.Ord.cmp(words(own[b]).len(), words(own[a]).len()) })
+    let hit = [false for _ in own]
+    for r in order {
+        let name = words(own[r])
+        let parts = names[r].split("=")
+        if name.len() == 0 || name.len() > said.len() { continue }
+        for at in 0..=said.len() - name.len() {
+            let same = true
+            for i in 0..name.len() { if taken[at + i] || said[at + i] != name[i] { same = false } }
+            if same {
+                hit[r] = true
+                for i in 0..name.len() { taken[at + i] = true }
+                if parts.len() == 2 {
+                    starts[at] = true
+                    for i in 0..name.len() { kinds[at + i] = parts[1].clone() }
+                }
+            }
+        }
+    }
+    let heard: Vec<str> = []
+    for i in 0..said.len() {
+        if kinds[i].is_empty() {
+            heard.push(said[i].clone())
+        } else if starts[i] {
+            for word in words(kinds[i]) { heard.push(word.clone()) }
+        }
+    }
+    Heard {
+        names: [own[i].clone() for i in 0..own.len() if hit[i]]
+        said: heard
+        rest: [said[i].clone() for i in 0..said.len() if !taken[i]]
+    }
+}
+
+const ONES: [str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+const TENS: [str; 8] = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+/// The first number in `said`, in digits or in words up to "ninety nine". "one" alone is rarely a number, as in "this one".
+pub fn number(said: [str]) -> Option<u64> {
+    for i in 0..said.len() {
+        let digits = said[i].replace("f", "").replace("c", "")
+        let parsed = try { Option<u64>.Some(std.num.parse_u64(digits)?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+        if parsed.is_some() { return parsed }
+        for t in 0..TENS.len() {
+            if said[i] == TENS[t] {
+                let ones: u64 = 0
+                if i + 1 < said.len() { for o in 1..10 { if said[i + 1] == ONES[o] { ones = o } } }
+                return .Some((t + 2) * 10 + ones)
+            }
+        }
+        for o in 0..ONES.len() { if o != 1 && said[i] == ONES[o] { return .Some(o) } }
+    }
+    .None
+}

@@ -12,6 +12,7 @@ A small rewrite of PyTorch's core in the [Blood](https://github.com/anomalyco/bl
 | [`examples/teach`](examples/teach) | Teaches DistilBERT to sort text into your own labels ([how it works](docs/teach.md)) | 92.27% of bank messages right, with 77 labels. With 5 labels and 100 examples, 97.5%. Says when a text isn't like anything it learned, and finds examples that may be labelled wrong |
 | [`examples/label`](examples/label) | Helps you label your own texts for `teach`, with suggestions from GLiDE ([how it works](docs/label.md)) | Saves after every answer. Hides some suggestions, to check you aren't just agreeing |
 | [`examples/decide`](examples/decide) | Answers questions you make up about a text, with no training ([how it works](docs/decide.md)) | Right topic for 63.8% of news stories, choosing from four |
+| [`examples/commands`](examples/commands) | Understands typed smart home commands ([how it works](docs/commands.md)) | 96.5% of 2,818 real requests right, in millionths of a second each. You describe your own commands in a text file, and it trains a 4 MB model in about 2 seconds. Also runs on Linux |
 | [`examples/ask`](examples/ask) | The same with GLiDE-0.4B, a larger and newer model ([how it works](docs/glide.md)) | 37 of 40 customer messages sorted right, where `decide` gets 14. Sorts whole files with no training. Can also learn from your examples in seconds: 25 for each of 4 news topics took it from 81.5% right to 87.8%. Up to 5 questions can share one read of a text |
 
 On this Mac's CPU, MNIST without filters, the news classifier, DistilBERT and GLiDE all run faster than PyTorch does at any number of threads, by 6% to 61%. With filters, MNIST is 8% faster with 4 threads on each side, but PyTorch with 12 is 3% faster than that. Teaching DistilBERT takes 20% less time than in PyTorch on the CPU, using at most 4 threads.
@@ -48,4 +49,5 @@ To sort texts of your own, follow [Sorting your own texts, start to finish](docs
 - [Using several threads](docs/threads.md): what it's worth splitting up, and timings against PyTorch
 - [Using the GPU](docs/gpu.md): what it speeds up, timings against PyTorch, and how it works
 - [Choosing a stronger decision model](docs/decide-models.md): four newer models on the same tests
+- [Understanding smart home commands](docs/commands.md): a tiny model for one job, and when it should ask first
 - [Classifier models](docs/classifier-models.md): the main kinds, including Jev and Clef, and when to use each

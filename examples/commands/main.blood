@@ -1,0 +1,163 @@
+namespace commands
+
+const MASSIVE: str = "data/commands/massive/data/en-US.jsonl"
+const BATCH: u64 = 64
+const EPOCHS: u64 = 6
+const RATE: f64 = 0.003
+/// How many made-up commands each group of phrases gives.
+const PHRASES: u64 = 500
+/// How many times a real command goes in, because one is worth more than one that was made up.
+const REAL: u64 = 20
+
+/// The percentage of a command that training hides, at random, so that no single word makes the model sure.
+const HIDDEN_WORDS: u64 = 45
+
+/// How a model did on a test.
+pub struct Score {
+    pub total: u64
+    pub right: u64
+    /// It asked what they meant.
+    pub unclear: u64
+    /// It was sure, and wrong.
+    pub wrong: u64
+    /// The wrong ones where it picked something that always needs a yes, such as unlocking.
+    pub risky: u64
+}
+
+/// Whether `new` can take the place of `old`: at least as many right, and no more risky mistakes.
+pub fn is_as_good(new: Score, old: Score) -> bool { new.right >= old.right && new.risky <= old.risky }
+
+/// Learns from the phrases in `dir`, from MASSIVE if they ask for it, and from `real.csv` if there is one.
+priv fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
+    let rng = std.rand.seeded(1)
+    let data = Examples.new()
+    if spec.public.len() > 0 || spec.public_rest.is_some() { data.add_massive(spec, MASSIVE, "train")? }
+    data.add_phrases(spec, PHRASES, mut rng)
+    let real = std.path.join(dir, "real.csv")
+    if std.sys.Fs.exists(real)? {
+        let found = Examples.open(spec, real)?
+        let left_out = data.add_real(found, Examples.open(spec, std.path.join(dir, "test.csv"))?, REAL)
+        std.sys.Stdio.write_out("${found.texts.len()} real commands, $left_out of them left out because they're in test.csv\n")?
+    }
+    let params = bloodtorch.Params.new<f32>()
+    let model = Model.new(mut params, mut rng, spec.labels.len())?
+    let adam = bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options { rate: RATE })
+    let bags = [features(text) for text in data.texts]
+    let order = [i for i in 0..bags.len()]
+    std.sys.Stdio.write_out("${params.element_count()} weights, ${spec.labels.len()} labels, ${bags.len()} commands\n")?
+    let batches = order.len() / BATCH
+    for epoch in 0..EPOCHS {
+        let start = std.perf.now_ns()
+        rng.shuffle(mut order)
+        let total: f64 = 0.0
+        for b in 0..batches {
+            adam.set_rate(RATE * (1.0 - (epoch * batches + b).to_f64() / (EPOCHS * batches).to_f64()))
+            let picks = order[b * BATCH..(b + 1) * BATCH]
+            let t = params.to_tape()
+            let scores = model.forward(mut t, params, [[id for id in bags[i] if rng.below(100) >= HIDDEN_WORDS] for i in picks])?
+            let wanted: Vec<i64> = [data.labels[i][0] for i in picks]
+            let loss = t.cross_entropy(scores, wanted)?
+            adam.step(mut params, t.backward(loss)?)
+            total += t.value(loss).item()?.to_f64()
+        }
+        std.sys.Stdio.write_out("pass ${epoch + 1}: loss ${std.text.fmt_f64_fixed(total / batches.to_f64(), 4)}, ${(std.perf.now_ns() - start) / 1_000_000} ms\n")?
+    }
+    Reader.new(spec, params, model)
+}
+
+/// Trains, and keeps the new model only if it does at least as well as the old one on `test.csv`. Gives whether it kept it.
+priv fn train(dir: str, anyway: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    let spec = Spec.parse(std.sys.Fs.read_text(std.path.join(dir, "intents.txt"))?)?
+    let tests = Examples.open(spec, std.path.join(dir, "test.csv"))?
+    let reader = learn(spec, dir)?
+    let new = reader.score("new model", tests, false)?
+    if std.sys.Fs.exists(std.path.join(dir, WEIGHTS))? && !anyway {
+        let old: Option<Reader> = try { .Some(Reader.open(dir)?) } catch { SpecError.TrainAgain => .None, _ => ? }
+        if old is .Some(o) {
+            if !is_as_good(new, o.score("old model", tests, false)?) {
+                std.sys.Stdio.write_out("Kept the old model, because the new one does worse. `train DIR --anyway` replaces it.\n")?
+                return false
+            }
+        } else {
+            std.sys.Stdio.write_out("The labels changed, so there's nothing to compare with.\n")?
+        }
+    }
+    std.sys.Fs.write(std.path.join(dir, WEIGHTS), bloodtorch.safetensors.encode(reader.params).into_vec())?
+    std.sys.Fs.write(std.path.join(dir, LABELS), std.bytes.of_str(std.text.join(reader.spec.labels, "\n")))?
+    std.sys.Stdio.write_out("Saved the new model.\n")?
+    true
+}
+
+/// Counts what the model gets right in `data`, and prints it. `show` lists the ones it got wrong or asked about.
+priv fn Reader.score(r: Reader, name: str, data: Examples, show: bool) -> Score needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
+    let s = Score { total: data.texts.len(), right: 0, unclear: 0, wrong: 0, risky: 0 }
+    let start = std.perf.now_ns()
+    let all = [r.read(text, [])? for text in data.texts]
+    let us = (std.perf.now_ns() - start) / 1_000 / std.num.max(all.len(), 1)
+    for i in 0..all.len() {
+        let u = all[i]
+        let label = place(r.spec.labels, if u.topic == IGNORE { IGNORE } else { "${u.topic} ${u.intent}" }) ?? 0
+        let ok = data.labels[i].contains(label.to_i64()) && (data.payloads[i].is_empty() || data.payloads[i] == u.payload)
+        if ok { s.right += 1 }
+        if u.next == "unclear" { s.unclear += 1 } else if !ok { s.wrong += 1 }
+        if !ok && r.spec.confirm[label] { s.risky += 1 }
+        if show && (!ok || u.next == "unclear") { std.sys.Stdio.write_out("  ${if ok { "right" } else { "WRONG" }} ${u.next}: ${data.texts[i]} -> ${u.topic} ${u.intent} ${u.payload} ${u.chance}%\n")? }
+    }
+    std.sys.Stdio.write_out("$name: ${s.right} of ${s.total} right. It asked about ${s.unclear}, and got ${s.wrong} wrong without asking. Risky mistakes: ${s.risky}. $us us each\n")?
+    s
+}
+
+/// A command's answer, as a line of JSON: a list with each thing it asks for.
+priv fn Reader.answer(r: Reader, text: str, names: [str]) -> str needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let found = [u.to_json() for u in r.read_all(text, names)?]
+    "[${std.text.join(found, ",")}]\n"
+}
+
+/// Reads a line at a time and answers each, until the input ends.
+priv fn listen(reader: Reader, names: [str]) needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, bloodtorch.Error, blas.Error } {
+    let waiting = std.bytes.Bytes.new()
+    loop {
+        let ended = std.sys.Stdio.read_in(mut waiting)? == 0
+        let from: u64 = 0
+        for i in 0..waiting.len() {
+            if waiting.view_of()[i] == '\n' {
+                std.sys.Stdio.write_out(reader.answer(std.text.from_utf8_slice(waiting.view_of()[from..i])?, names)?)?
+                from = i + 1
+            }
+        }
+        let rest = waiting.view_of()[from..waiting.len()].to_vec()
+        if ended {
+            if rest.len() > 0 { std.sys.Stdio.write_out(reader.answer(std.text.from_utf8(rest)?, names)?)? }
+            return
+        }
+        waiting.clear()
+        waiting.push_bytes(rest)
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.safetensors.Error, bloodtorch.Error, blas.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.Ref } {
+        let args = std.os.args()
+        let rest = args.view_of()[std.num.min(2, args.len())..args.len()]
+        if args.len() >= 2 && args[0] == "train" && (rest.len() == 0 || rest == ["--anyway"]) {
+            return if train(args[1], rest.len() == 1)? { 0 } else { 1 }
+        } else if args.len() >= 2 && args[0] == "check" {
+            let reader = Reader.open(args[1])?
+            let files: Vec<str> = if rest.len() > 0 { rest.to_vec() } else { [std.path.join(args[1], "test.csv")] }
+            for file in files { let _ = reader.score(file, Examples.open(reader.spec, file)?, true)? }
+            if reader.spec.public.len() > 0 && std.sys.Fs.exists(MASSIVE)? {
+                let people = Examples.new()
+                people.add_massive(reader.spec, MASSIVE, "test")?
+                let _ = reader.score("MASSIVE", people, false)?
+            }
+        } else if args.len() >= 3 && args[0] == "read" {
+            std.sys.Stdio.write_out(Reader.open(args[1])?.answer(args[2], rest[1..rest.len()])?)?
+        } else if args.len() >= 2 && args[0] == "listen" {
+            listen(Reader.open(args[1])?, rest)?
+        } else {
+            std.sys.Stdio.eprintln("usage: commands train DIR [--anyway] | commands check DIR [TEST.csv...] | commands read DIR TEXT [NAME...] | commands listen DIR [NAME...]")
+            return 2
+        }
+    }
+    0
+}

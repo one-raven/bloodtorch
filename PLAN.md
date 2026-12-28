@@ -64,7 +64,7 @@ Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantizatio
 ## Commands
 
 ```sh
-blood test                 # 319 tests, 191 of them generated from PyTorch's answers
+blood test                 # 335 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution
@@ -98,6 +98,10 @@ blood build ask.main -o ./ask-model
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
 blood build label.main -o ./label-texts
 ./label-texts data/messages.txt data/examples.csv billing shipping bug   # label your own texts for teach-model
+tools/fetch_commands.sh
+blood build commands.main -o ./commands-model
+./commands-model train examples/commands/home   # keeps the new model only if it does as well as the old one
+./commands-model check examples/commands/home   # and lists every miss
 tools/fetch_chances.sh
 python3 tools/check_teach.py     # how far to trust a taught model
 python3 tools/check_compare.py   # how far to trust labels that GLiDE and a taught model agree on

@@ -1,0 +1,220 @@
+namespace commands
+
+@derive(Eq, Show)
+pub enum SpecError {
+    /// This line of `intents.txt`, counting from 1, can't be used.
+    BadLine { line: u64, why: str }
+    /// This row of a CSV file, counting from 1, doesn't name a known label.
+    BadRow { path: str, row: u64 }
+    /// The weights were trained on other labels than `intents.txt` has now.
+    TrainAgain
+}
+
+/// How to get an intent's payload out of a command.
+pub enum Value {
+    /// The number in it, from `low` to `high`, as `key`. Fahrenheit goes out as hundredths of a degree Celsius.
+    Number { key: str, low: u64, high: u64, fahrenheit: bool }
+    /// This JSON, if one of the phrases comes up.
+    Words { phrases: Vec<str>, json: str }
+}
+
+/// Ways to say one thing, all with the same label.
+pub struct Group {
+    pub label: u64
+    /// What goes around each way. `*` is the way itself.
+    pub frame: str
+    pub ways: Vec<str>
+}
+
+/// Which label the commands with a MASSIVE intent get, and how many times each goes in.
+pub struct Public { pub intent: str, pub label: u64, pub times: u64 }
+
+/// Everything `intents.txt` says. A label is a topic and an intent, such as `lights off`, or `ignore`.
+pub struct Spec {
+    pub labels: Vec<str>
+    /// For each label, whether a person always has to agree first.
+    pub confirm: Vec<bool>
+    /// For each label, whether it's something the home can't do, so that the answer can say so.
+    pub cannot: Vec<bool>
+    pub values: Vec<Vec<Value>>
+    pub groups: Vec<Group>
+    pub public: Vec<Public>
+    /// The label for every MASSIVE intent that isn't named.
+    pub public_rest: Option<u64>
+    pub public_skip: Vec<str>
+    /// Words that mean a person has to agree first, whatever the label.
+    pub careful: Vec<str>
+    /// Words that mean every device.
+    pub every: Vec<str>
+}
+
+pub const IGNORE: str = "ignore"
+
+priv fn place(names: [str], name: str) -> Option<u64> {
+    for i in 0..names.len() { if names[i] == name { return .Some(i) } }
+    .None
+}
+
+priv fn cut(text: str, at: str) -> Option<(str, str)> {
+    let i = try { text.find(at)? } catch { std.NotFound => return .None }
+    .Some((text[0..i].trim(), text[i + at.len()..text.len()].trim()))
+}
+
+/// `text` with every `<name>` replaced by its choices.
+priv fn fill(text: str, lists: [(str, str)]) -> str {
+    let out = text.clone()
+    for (name, choices) in lists { out = out.replace("<$name>", "{$choices}") }
+    out
+}
+
+pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [] }
+    let lists: Vec<(str, str)> = []
+    let frames: Vec<(str, str)> = []
+    let lines = text.lines()
+    for n in 0..lines.len() {
+        let line = lines[n].trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("[") {
+            let .Some((label, frame)) = cut(line[1..line.len()].clone(), "]") else { fail bad(n, "no closing ]") }
+            if label != IGNORE && label.split(" ").len() != 2 { fail bad(n, "a label is a topic and an intent, or ignore") }
+            let around = "*"
+            if !frame.is_empty() {
+                around = ""
+                for (name, pattern) in frames { if name == frame { around = pattern.clone() } }
+                if around.is_empty() { fail bad(n, "no frame has this name") }
+            }
+            let at = match place(s.labels, label) {
+                .Some(i) => i
+                .None => {
+                    s.labels.push(label)
+                    s.confirm.push(false)
+                    s.cannot.push(false)
+                    s.values.push([])
+                    s.labels.len() - 1
+                }
+            }
+            s.groups.push(Group { label: at, frame: around, ways: [] })
+        } else if s.groups.len() == 0 {
+            let .Some((name, value)) = cut(line, "=") else { fail bad(n, "expected a name, = and a value") }
+            if name.starts_with("<") && name.ends_with(">") {
+                lists.push((name[1..name.len() - 1].clone(), checked(fill(value, lists), n)?))
+            } else if name.starts_with("frame ") {
+                if value.split("*").len() != 2 { fail bad(n, "a frame needs one *") }
+                frames.push((name[6..name.len()].trim(), checked(fill(value, lists), n)?))
+            } else if name == "careful" {
+                s.careful = value.split("|")
+            } else if name == "all" {
+                s.every = value.split("|")
+            } else if name == "massive-skip" {
+                s.public_skip = value.split("|")
+            } else {
+                fail bad(n, "unknown setting")
+            }
+        } else if line.starts_with("@") {
+            s.setting(line, n)?
+        } else {
+            let last = s.groups.len() - 1
+            s.groups[last].ways.push(checked(fill(line, lists), n)?)
+        }
+    }
+    if s.labels.len() < 2 { fail bad(0, "it needs at least two labels") }
+    s
+}
+
+priv fn bad(n: u64, why: str) -> SpecError { .BadLine { line: n + 1, why: why.clone() } }
+
+/// `pattern`, if its braces match and it names no unknown list.
+priv fn checked(pattern: str, n: u64) -> str fails { SpecError } {
+    let depth: u64 = 0
+    for b in std.bytes.of_str(pattern) {
+        if b == '{' { depth += 1 }
+        if b == '}' {
+            if depth == 0 { fail bad(n, "a } with no {") }
+            depth -= 1
+        }
+        if b == '<' { fail bad(n, "a <list> that isn't defined above") }
+    }
+    if depth != 0 { fail bad(n, "a { with no }") }
+    pattern.clone()
+}
+
+/// A line that starts with `@`, which is about the label above it.
+priv fn Spec.setting(mut s: Spec, line: str, n: u64) fails { SpecError } {
+    let label = s.groups[s.groups.len() - 1].label
+    let parts = line.split(" ")
+    if line == "@confirm" {
+        s.confirm[label] = true
+    } else if line == "@cannot" {
+        s.cannot[label] = true
+    } else if line == "@massive-rest" {
+        s.public_rest = .Some(label)
+    } else if parts[0] == "@massive" && parts.len() >= 3 {
+        for i in 2..parts.len() { s.public.push(Public { intent: parts[i].clone(), label: label, times: whole(parts[1], n)? }) }
+    } else if parts[0] == "@number" && (parts.len() == 4 || (parts.len() == 5 && parts[4] == "fahrenheit")) {
+        s.values[label].push(.Number { key: parts[1].clone(), low: whole(parts[2], n)?, high: whole(parts[3], n)?, fahrenheit: parts.len() == 5 })
+    } else if parts[0] == "@words" {
+        let .Some((phrases, json)) = cut(line[6..line.len()].clone(), "=") else { fail bad(n, "expected phrases, = and JSON") }
+        let _ = try { std.json.format_pretty(json)? } catch { _ => fail bad(n, "this isn't JSON") }
+        s.values[label].push(.Words { phrases: phrases.split("|"), json: json })
+    } else {
+        fail bad(n, "unknown setting")
+    }
+}
+
+priv fn whole(text: str, n: u64) -> u64 fails { SpecError } {
+    try { std.num.parse_u64(text)? } catch { _ => fail bad(n, "expected a whole number") }
+}
+
+/// One of the ways to say `pattern`, picked at random.
+pub fn say(pattern: str, mut rng: std.rand.Rng) -> str {
+    let text = pattern.clone()
+    loop {
+        // The first closing brace, and the opening one just before it, hold a choice with none inside.
+        let bytes = std.bytes.of_str(text)
+        let (from, to): (Option<u64>, Option<u64>) = (.None, .None)
+        for i in 0..bytes.len() {
+            if bytes[i] == '{' { from = .Some(i) }
+            if bytes[i] == '}' { to = .Some(i); break }
+        }
+        let (.Some(a), .Some(b)) = (from, to) else { return text }
+        let inside = text[a + 1..b].clone()
+        let choices = inside.split("|")
+        let picked = choices[rng.below(choices.len())].clone()
+        text = "${text[0..a]}$picked${text[b + 1..text.len()]}"
+    }
+}
+
+/// The payload `label` needs, out of `said`: `{}` if it needs none, and `.None` if it needs one that isn't there.
+pub fn Spec.payload(s: Spec, label: u64, said: [str]) -> Option<str> {
+    if s.values[label].len() == 0 { return .Some("{}") }
+    for v in s.values[label] {
+        match v {
+            .Number { key, low, high, fahrenheit } => {
+                if number(said) is .Some(n) {
+                    if n < low || n > high { return .None }
+                    let sent = if fahrenheit { ((n.to_f64() - 32.0) * 500.0 / 9.0).round().to_i64() } else { n.to_i64() }
+                    return .Some("{${std.json.encode(key)}:$sent}")
+                }
+            }
+            .Words { phrases, json } => {
+                if holds(said, phrases) { return .Some(json.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+/// Whether one of `phrases` comes up in `said`, as whole words.
+pub fn holds(said: [str], phrases: [str]) -> bool {
+    for phrase in phrases {
+        let name = words(phrase)
+        if name.len() == 0 || name.len() > said.len() { continue }
+        for at in 0..=said.len() - name.len() {
+            let same = true
+            for i in 0..name.len() { if said[at + i] != name[i] { same = false } }
+            if same { return true }
+        }
+    }
+    false
+}

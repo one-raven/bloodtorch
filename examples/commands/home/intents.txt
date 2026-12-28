@@ -1,0 +1,258 @@
+# A home with lights, music, a lock, a thermostat and scenes. docs/commands.md explains this file.
+
+<room> = kitchen|living room|bedroom|bathroom|hallway|garage|office|nursery|den|basement|dining room|guest room|upstairs|downstairs|kids room|master bedroom|patio|laundry room|outside|front yard|back porch|porch
+<door> = front door|back door|side door|garage door|patio door|door|doors|front|back gate|gate|deadbolt
+<start> = |||||please |can you |could you |hey |ok |will you |would you |i want you to |go ahead and |just 
+<call> = |||||hey siri |siri |hey google |alexa 
+<end> = |||||| please| now| for me| thanks| right now| tonight
+<who> = my mom|my brother|the dog walker|the cleaner|my friend|our guests|the neighbor|the electrician|him|her|them|dad|the babysitter
+<level> = 10|15|25|35|45|50|60|75|80|90|100|ten|thirty|half|fifty|seventy five
+<degrees> = 62|64|65|66|67|69|71|73|74|75|76|78|21|19|seventy one|sixty six
+<heat> = heat|heating|heater|furnace
+<cool> = ac|a c|air conditioning|air con|cooling|air conditioner
+<mode> = movie|dinner|bedtime|night|morning|away|vacation|reading|party|cozy|guest|work|relax|romantic|cleaning|game night|sleep|home
+
+frame polite = <call><start>*<end>
+frame plain = <call>*
+
+careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight
+all = all|every|everything|everywhere
+massive-skip = audio_volume_other|music_settings|music_likeness|music_dislikeness|play_podcasts|play_audiobook
+
+[lock lock] polite
+lock {the |my |up the |}<door>
+lock {up|everything|everything up|the house|up the house|all the doors|all doors}
+{shut and lock|secure|bolt|latch} the <door>
+make sure the <door> {is|are|gets} locked
+get the <door> locked
+keep the <door> locked
+lock the <door> {behind me|when i leave}
+{the |}<door> lock
+{close|shut} the {garage|garage door|<door>}
+lock {the house|up} for the night
+
+[lock unlock] polite
+@confirm
+unlock {the |my |}<door>
+open {up |}the <door>
+unlock {it|everything|the house|all the doors}
+let <who> in
+let <who> in the <door>
+open the <door> for <who>
+unlock the <door> for <who>
+{undo|release|unbolt} the <door>
+<who> {is|are} {here|outside|waiting} {let them in|open the door|unlock the door}
+let me in
+open the {garage|gate|garage door}
+
+[lock ask] plain
+{is|are} {the |my |}<door> {locked|unlocked|open|closed|shut}
+did {i|we|someone|anyone} {lock|close|leave open} the <door>
+did {i|we} {forget to lock|leave} the <door>{| unlocked| open}
+{check|can you check|tell me} {if|whether} the <door> {is|are} {locked|open|unlocked}
+{who|when did someone|who last} {unlocked|opened|locked|used} the <door>
+{what is the|whats the|check the|show me the} {status|state} of the <door>{| lock}
+are {all |}the doors locked
+is {everything|the house} locked{| up}
+is the {garage|gate} {open|closed|shut}
+
+[thermostat up] polite
+turn {up the <heat>|the <heat> up}
+make it {warmer|hotter|toastier|a bit warmer|a little warmer}{| in the <room>| in here}
+{raise|increase|bump up} the {temperature|temp|thermostat|<heat>}{| a bit| a little| by # degrees| in the <room>}
+warm {up the <room>|the <room> up|it up|the house up}
+turn the {thermostat|temperature|temp} up{| a bit| two degrees| a couple of degrees}
+
+[thermostat up] plain
+{im|i am|we are|its|it is|the <room> is|it feels} {so |too |really |a bit |kind of |}{cold|chilly|freezing cold|frozen|freezing}{| in here| in the <room>| over here}
+{it is|its} {cold|freezing|like ice} in {here|the <room>}
+{brr|brrr} {its cold|so cold|}
+my {feet|hands|toes} are {cold|freezing}
+
+[thermostat down] polite
+turn {down the <heat>|the <heat> down}
+make it {cooler|colder|a bit cooler|a little colder|less hot}{| in the <room>| in here}
+{lower|decrease|drop|reduce} the {temperature|temp|thermostat|<heat>}{| a bit| a little| in the <room>| three degrees}
+cool {down the <room>|the <room> down|it down|the house down|the <room>}
+turn the {thermostat|temperature|temp} down{| a bit| two degrees| a couple of degrees}
+turn up the <cool>
+turn the <cool> up
+
+[thermostat down] plain
+{im|i am|we are|its|it is|the <room> is|it feels} {so |too |really |way too |a bit |}{hot|warm|stuffy|boiling|roasting|sweaty|burning up}{| in here| in the <room>| up here}
+{im|we are} {sweating|melting|overheating|dying of heat}{| in here}
+it is like an oven in {here|the <room>}
+
+[thermostat set] polite
+@number degrees 10 95
+@words heat = {"mode":"heat"}
+@words cool = {"mode":"cool"}
+@words auto|eco = {"mode":"auto"}
+set the {thermostat|temperature|temp|<heat>|<cool>} {to|at} <degrees>{| degrees}{| in the <room>}
+{make it|set it to|put it at|keep it at|go to} <degrees> degrees{| in the <room>| in here}
+{heat|cool|warm} the <room> to <degrees>{| degrees}
+<degrees> degrees{| in the <room>}
+{thermostat|temperature|temp|heat|<cool>} {to |at |}<degrees>
+set the <room> to <degrees> degrees
+{set|put|make|keep} the <room> {to |at |}<degrees>
+{change|turn} the {thermostat|temperature|temp} to <degrees>
+set the thermostat to {heat|cool|auto|eco}{| mode}
+
+[thermostat ask] plain
+{what is|whats} the {temperature|temp}{| in the <room>| in here| inside| at home| right now| in the house}
+how {hot|cold|warm|cool} is {it in the <room>|the <room>|the house|it inside|it in here}
+{what is|whats} the {thermostat|<heat>|<cool>} {set to|at|set at|on}
+is the {<heat>|<cool>|thermostat} {on|off|running|working}{| right now}
+{did i|did we} leave the {<heat>|<cool>} on
+{check|tell me|show me} the {temperature|temp|thermostat}{| in the <room>| inside}
+
+[thermostat on] polite
+{turn on|switch on|start|fire up|put on} the {<heat>|<cool>|thermostat}{| in the <room>}
+turn the {<heat>|<cool>} on
+{<heat>|<cool>} on
+
+[thermostat off] polite
+{turn off|switch off|shut off|stop|kill|cut} the {<heat>|<cool>|thermostat}{| in the <room>}
+turn the {<heat>|<cool>|thermostat} off
+{<heat>|<cool>} off
+shut the {<heat>|<cool>} {off|down}
+
+[scene on] polite
+{start|run|activate|turn on|set|trigger|launch|begin|enable|do|put on|switch to|go to} {the |my |}<mode> {mode|scene|routine|setting}
+<mode> {mode|scene|routine|time}{| on}
+set {the house up|things up|everything up|the mood|the scene} for {a |}{movie|dinner|party|date night|guests|bed|the night|reading}
+get the house ready for {bed|guests|the night|dinner|a party}
+
+[scene on] plain
+{good night|night night|nighty night|goodnight house|goodnight everyone|good night home}
+{good morning|morning|rise and shine|im awake|im up|we are up}
+{im|i am|we are|were} {going to|off to|ready for|headed to|getting ready for} {bed|sleep}
+{im|i am|we are|were} {leaving|heading out|off|going out|going on vacation|leaving the house|out of here|away for a few days}{| now| for work| for the day| for a week| bye}
+{im|i am|we are|were} {home|back|back home|finally home|almost home|just got home}
+{bye|goodbye|see you later} house
+{time for|its time for} {bed|a movie|dinner|the party}
+its {bedtime|dinner time|party time|movie night}
+{leave|leaving|arriving|coming} home
+{lets|we are going to|were about to} {watch a movie|have dinner|eat dinner|go to bed}
+
+[scene off] polite
+{stop|end|cancel|turn off|deactivate|exit|leave|disable|quit} {the |my |}<mode> {mode|scene|routine|setting}
+<mode> {mode|scene|routine} off
+
+[lights on] polite
+@massive 5 iot_hue_lighton
+{turn on|switch on|put on|hit|flip on} the {lights|light|lamp|lamps}{| in the <room>}
+{turn on|switch on|put on} the <room> {lights|light|lamp|lamps}
+turn the {<room> |}{lights|light|lamp} on
+{lights|<room> lights|<room> light} on
+light up the <room>
+{give me|i need} some light{| in the <room>}
+{turn on|switch on} the <room> lights {at sunset|at # pm|in the morning|for an hour|when i get home}
+
+[lights off] polite
+@massive 5 iot_hue_lightoff
+{turn off|switch off|kill|shut off|cut|put out} {the |all the |every |all }{<room> |}{lights|light|lamps}{| in the <room>| in the house| everywhere}
+turn {the |all the }{<room> |}{lights|light|lamp} off
+{lights|<room> lights|<room> light} {off|out}
+turn off the {<room> |}lights {at midnight|in five minutes|in an hour|when i leave|at sunrise}
+
+[lights up] polite
+@massive 5 iot_hue_lightup
+{brighten|lighten} {up |}{the <room>|the lights|it}{| a bit| a little}
+make {it|the <room>|the <room> lights|the lights} {brighter|a bit brighter|a little brighter}
+turn {up the <room> lights|the <room> lights up}
+{more light|brighter}{| in the <room>}
+
+[lights down] polite
+@massive 5 iot_hue_lightdim
+dim {the <room>|the <room> lights|the lights|it|everything}{| a bit| a little| down}
+{lower|soften|bring down|reduce} the {<room> |}lights{| a bit| a little}
+make {it|the <room>|the lights} {dimmer|less bright|a little darker}
+{its|it is} too bright{| in here| in the <room>}
+turn {down the <room> lights|the <room> lights down}
+{set|turn} the brightness down{| in the <room>}
+
+[lights set] polite
+@massive 5 iot_hue_lightchange
+@number brightness 0 100
+@words half = {"brightness":50}
+@words full|max|maximum|high = {"brightness":100}
+@words min|minimum|low = {"brightness":5}
+@words red = {"color":"red"}
+@words orange = {"color":"orange"}
+@words green = {"color":"green"}
+@words blue = {"color":"blue"}
+@words purple = {"color":"purple"}
+@words pink = {"color":"pink"}
+@words warm|warmer|soft white = {"color":"warm white"}
+@words cool|cooler = {"color":"cool white"}
+{set|put|turn|dim|change|bring} the {<room> |}{lights|light|lamps} {to|at} <level>{ percent| percent|}
+{<room> |}{lights|light|lamp} {to |at |}<level> percent
+{set|put} the <room> {to|at} <level> percent
+{make|turn|change} the {<room> |}lights {red|blue|green|purple|orange|warm white|cool white|soft white|pink|warmer|cooler in color}
+set {the |}brightness to <level>{| percent}{| in the <room>}
+set the {<room> |}lights to {full|max|minimum|low|high}
+
+[lights ask] plain
+{are|is} {the |any |all the |}{<room> |}{lights|light|lamps} {on|off|still on|out}{| in the <room>}
+did {i|we|someone} {leave|forget} {the |any |}{<room> |}{lights|light} {on|off}{| in the <room>}
+{which|what} lights are {on|off|still on}{| right now}
+{check|can you check|tell me} if the {<room> |}lights are {on|off}
+how bright {are the <room> lights|is the <room>}
+
+[music up] polite
+@massive 1 audio_volume_up
+{turn up|raise|increase|crank up|pump up} the {music|volume|sound|speakers|song}{| in the <room>| a bit| a little}
+turn the {music|volume|sound|speakers} up{| in the <room>| a bit}
+{make it |a bit |a little |}louder
+
+[music down] polite
+@massive 1 audio_volume_down
+{turn down|lower|reduce|decrease} the {music|volume|sound|speakers|song}{| in the <room>| a bit| a little}
+turn the {music|volume|sound|speakers} down{| in the <room>| a bit}
+{make it |a bit |a little |}quieter
+{the music|this song|it|that} is too loud
+
+[music set] polite
+@number volume 0 100
+@words half = {"volume":50}
+{set|put|turn|change} the {volume|music|sound|speakers} {to|at} <level>{| percent}{| in the <room>}
+volume {to |at |}<level>{| percent}
+
+[music off] polite
+@massive 1 audio_volume_mute
+{stop|pause|turn off|shut off|kill|mute|end|cut} the {music|song|playlist|speakers|radio|audio}{| in the <room>| everywhere}
+turn the {music|radio|speakers} off{| in the <room>}
+{music off|stop playing|stop playing music|pause it}
+
+[music on] polite
+@massive 1 play_music play_radio
+{play|put on|start} {some |}{music|jazz|rock|pop|classical|country|hip hop|tunes|christmas music|my playlist|my workout playlist|something relaxing}{| in the <room>| everywhere| upstairs}
+turn on {the |some |}{music|speakers|tunes}{| in the <room>}
+music on{| in the <room>}
+play {the beatles|drake|beyonce|bach|adele|fleetwood mac|some coldplay|the news|my favorites}{| in the <room>| everywhere}
+{resume|unpause|keep playing}{| the music}
+
+[music ask] plain
+@massive 1 music_query
+{what|which} {song|track|artist|album|band} is {this|playing|on}{| right now}
+{whats|what is} {playing|this song|this called}{| in the <room>| right now}
+who {sings|is singing|plays} this
+is {the |any |}music {on|playing}{| in the <room>}
+
+[ignore] plain
+@massive-rest
+how {do|can} i {install|replace|reset|return|connect|set up|clean|fix|pair} {the|a|my|another} {lock|thermostat|light|speaker|dimmer|door sensor|server|app|account}
+{how much|where can i buy|when will} {is|does|a|the} {new |}{lock|thermostat|speaker|light bulb|smart lock} {cost|arrive|be delivered|}
+my {lock|thermostat|speaker|light|lamp|app|heater} {is broken|broke|stopped working|is not working|arrived|wont connect}{| yesterday| again| today}
+i {like|love|hate|bought|sold|painted|cleaned} {the|my|our|that} {new |}{lights|door|thermostat|speakers|kitchen|bedroom|garage|lamp}{| yesterday| last week}
+{the|those} {lights|music|heat|doors} at {the hotel|the restaurant|her house|the game|work} {was|were} {nice|awful|great|too loud|beautiful}
+what {kind|type|brand} of {lock|thermostat|speaker|light bulb} {is best|should i buy|do you support|works with this}
+{battery|batteries} {for|in} the {lock|sensor|thermostat}
+{hi|hey|hello|hey there|yo|thanks|thank you|thx|ok|okay|cool|nice|lol|never mind|nevermind|sorry|yes|no|maybe|test|testing|huh|what|help|hmm}{|||| there| so much| again}
+{qwer|zxcv|jkl|aaa|blah|hjkl|dfg}{| blah| fgh| jj}
+{call|text|message|facetime|email} {my wife|john|dad|sarah|the office}
+{never mind|cancel|forget it|stop listening}
+how {old|tall|rich|far away} is {the president|the moon|tom hanks|paris}
+{navigate|directions|take me} to {the airport|starbucks|school}
+{reset|change|forgot} my {password|email|account|wifi}

@@ -1,0 +1,210 @@
+namespace commands.commands_tests
+
+priv const HOME: str = "# a comment
+<room> = kitchen|den
+<spot> = <room>|hall
+frame polite = {please |}*{ now|}
+careful = dont|not|in # minutes
+all = all|everything
+massive-skip = music_likeness
+
+[lights off] polite
+@massive 2 iot_hue_lightoff
+turn off the <spot> lights
+
+[lights set]
+@number brightness 0 100
+@words half|all the way = {\"brightness\":50}
+lights to #
+
+[heat set]
+@number temp 45 95 fahrenheit
+heat to #
+
+[door open]
+@confirm
+open up
+
+[door ask]
+is it open
+
+[blinds open]
+@cannot
+open the blinds
+
+[ignore]
+@massive-rest
+hello
+
+[lights off]
+lights out
+"
+
+priv fn home() -> commands.Spec fails { commands.SpecError } { commands.Spec.parse(HOME)? }
+
+priv fn line_of(text: str) -> u64 {
+    try { let _ = commands.Spec.parse(text)?; 0 } catch { commands.SpecError.BadLine { line, .. } => line, commands.SpecError.BadRow { .. } => 998, commands.SpecError.TrainAgain => 999 }
+}
+
+test "a file gives its labels once each, with their settings" {
+    let s = home()?
+    assert s.labels == ["lights off", "lights set", "heat set", "door open", "door ask", "blinds open", "ignore"]
+    assert s.confirm == [false, false, false, true, false, false, false]
+    assert s.cannot == [false, false, false, false, false, true, false]
+    assert s.groups.len() == 8 && s.groups[7].label == 0 && s.groups[7].frame == "*"
+    assert s.public_rest == .Some(6) && s.public.len() == 1 && s.public[0].times == 2 && s.public[0].label == 0
+}
+
+test "phrases fill every choice, with what goes around them" {
+    let s = home()?
+    let rng = std.rand.seeded(3)
+    let e = commands.Examples.new()
+    e.add_phrases(s, 200, mut rng)
+    assert e.texts.len() == 1600
+    for text in e.texts { assert !text.contains("{") && !text.contains("}") && !text.contains("<") && !text.contains("|") && !text.contains("*") }
+    for wanted in ["turn off the kitchen lights", "please turn off the den lights now", "turn off the hall lights", "lights out"] { assert e.texts.contains(wanted) }
+    assert e.labels[0] == [0] && e.labels[1599] == [0] && e.labels[700] == [3]
+}
+
+test "a mistake in the file names its line" {
+    let good = "[a b]\nx\n[ignore]\ny\n"
+    assert line_of(good) == 0
+    assert line_of("${good}{open\n") == 5
+    assert line_of("${good}shut}\n") == 5
+    assert line_of("${good}go to <where>\n") == 5
+    assert line_of("$good@loud\n") == 5
+    assert line_of("$good@number x 1 many\n") == 5
+    assert line_of("$good@words half = {oops\n") == 5
+    assert line_of("$good[one]\n") == 5
+    assert line_of("$good[c d] missing\n") == 5
+    assert line_of("colour = red\n$good") == 1
+    assert line_of("frame f = no star\n$good") == 1
+    assert line_of("[a b]\nx\n") == 1
+}
+
+test "payloads come from numbers in range, or from words" {
+    let s = home()?
+    assert s.payload(1, commands.words("lights to 40%")) == .Some("{\"brightness\":40}")
+    assert s.payload(1, commands.words("lights to 100")) == .Some("{\"brightness\":100}")
+    assert s.payload(1, commands.words("lights to 101")) == .None
+    assert s.payload(1, commands.words("turn them all the way up")) == .Some("{\"brightness\":50}")
+    assert s.payload(1, commands.words("change the lights")) == .None
+    assert s.payload(0, []) == .Some("{}")
+    // 68 °F is 20 °C, 70 °F is 21.11 °C, and 45 °F is 7.22 °C.
+    assert s.payload(2, ["68"]) == .Some("{\"temp\":2000}")
+    assert s.payload(2, ["70"]) == .Some("{\"temp\":2111}")
+    assert s.payload(2, ["45"]) == .Some("{\"temp\":722}")
+    assert s.payload(2, ["44"]) == .None
+}
+
+test "case, punctuation and apostrophes don't change a command" {
+    assert commands.words("Don\u{2019}t  STOP, please!") == ["dont", "stop", "please"]
+    assert commands.features("Lights on!") == commands.features("lights ON")
+    // Sorted, and with the same last word, so only the pairs can tell these apart.
+    let one = commands.features("not the lights on")
+    let other = commands.features("the lights not on")
+    one.sort()
+    other.sort()
+    assert one != other
+    assert commands.features(" ?! ").len() == 0
+}
+
+test "numbers that could be a temperature are one word to the model, and the rest another" {
+    assert commands.features("set it to 70") == commands.features("set it to 68")
+    assert commands.features("set it to 21") == commands.features("set it to 68")
+    assert commands.features("set it to 40") == commands.features("set it to 100")
+    assert commands.features("set it to 70") != commands.features("set it to 40")
+}
+
+test "numbers come from digits and words" {
+    assert commands.number(commands.words("heat to 72F")) == .Some(72)
+    assert commands.number(commands.words("set it to seventy two")) == .Some(72)
+    assert commands.number(commands.words("volume thirty please")) == .Some(30)
+    assert commands.number(commands.words("ten percent")) == .Some(10)
+    assert commands.number(commands.words("turn off this one")) == .None
+}
+
+test "names match whole, the longest wins, and a kind takes a name's place" {
+    let rooms = ["bedroom", "guest bedroom", "den", "Living Room"]
+    assert commands.hear(commands.words("dim the guest bedroom"), rooms).names == ["guest bedroom"]
+    assert commands.hear(commands.words("dim the bedroom and the living room"), rooms).names == ["bedroom", "Living Room"]
+    assert commands.hear(commands.words("dim the garden"), rooms).names.len() == 0
+    let h = commands.hear(commands.words("Set Big Bertha 2 to 40 in the den"), ["Big Bertha 2=ceiling fan", "den"])
+    assert h.names == ["Big Bertha 2", "den"]
+    assert h.said == ["set", "ceiling", "fan", "to", "40", "in", "the", "den"]
+    assert h.rest == ["set", "to", "40", "in", "the"]
+}
+
+test "what happens next follows the label, the words and the chance" {
+    let s = home()?
+    let said = commands.words("some words")
+    assert commands.next(s, 0, 0.99, true, said) == "do"
+    assert commands.next(s, 0, 0.79, true, said) == "unclear"
+    assert commands.next(s, 1, 0.99, false, said) == "unclear"
+    assert commands.next(s, 3, 0.99, true, said) == "confirm"
+    assert commands.next(s, 0, 0.99, true, commands.words("don't turn off the lights")) == "confirm"
+    assert commands.next(s, 4, 0.99, true, commands.words("it's not open is it")) == "do"
+    assert commands.next(s, 5, 0.99, true, said) == "cannot"
+    assert commands.next(s, 6, 0.99, true, said) == "ignore"
+    assert commands.next(s, 0, 0.99, true, []) == "ignore"
+}
+
+test "requests are split at commas, and, and then" {
+    assert commands.requests("Lock up, and turn off the lights then play jazz") == ["lock up", "turn off the lights", "play jazz"]
+    assert commands.requests("lock up, lights off") == ["lock up", "lights off"]
+    assert commands.requests("dim the sandy room") == ["dim the sandy room"]
+}
+
+test "only a part that asks for something itself is split off" {
+    let names = ["Floor Lamp=lamp", "Kitchen"]
+    assert commands.is_request("turn on the floor lamp", names) && commands.is_request("lights off", names)
+    assert !commands.is_request("the floor lamp", names) && !commands.is_request("my lamp", names)
+    assert !commands.is_request("floor lamp", names)
+}
+
+test "a test file can allow several answers and give a payload, and bad rows are errors" {
+    let s = home()?
+    provide { std.sys.MemFs } {
+        std.sys.write_text("t.csv", "text,label,payload\nit's dark,lights set|lights off,\nhalf,lights set,\"{\"\"brightness\"\":50}\"\n")?
+        let e = commands.Examples.open(s, "t.csv")?
+        assert e.labels == [[1, 0], [1]] && e.payloads == ["", "{\"brightness\":50}"]
+        std.sys.write_text("bad.csv", "text,label\na,ignore\nb,toaster on\n")?
+        let row: u64 = try { let _ = commands.Examples.open(s, "bad.csv")?; 0 } catch { commands.SpecError.BadRow { row, .. } => row, _ => ? }
+        assert row == 3
+    }
+}
+
+test "real commands count more than once, but never if they're also a test" {
+    let (e, real, tests) = (commands.Examples.new(), commands.Examples.new(), commands.Examples.new())
+    real.add("Lights out!", 0)
+    real.add("open up", 3)
+    tests.add("lights OUT", 0)
+    assert e.add_real(real, tests, 3) == 1
+    assert e.texts == ["open up", "open up", "open up"] && e.labels == [[3], [3], [3]]
+}
+
+test "MASSIVE lines go to the right partition and label" {
+    let s = home()?
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.jsonl", "{\"id\":\"1\",\"partition\":\"train\",\"intent\":\"iot_hue_lightoff\",\"utt\":\"lights out\"}\n{\"partition\":\"test\",\"intent\":\"iot_hue_lightoff\",\"utt\":\"x\"}\n{\"partition\":\"train\",\"intent\":\"music_likeness\",\"utt\":\"y\"}\n{\"partition\":\"train\",\"intent\":\"weather_query\",\"utt\":\"z\"}\n")?
+        let e = commands.Examples.new()
+        e.add_massive(s, "m.jsonl", "train")?
+        assert e.texts == ["lights out", "lights out", "z"] && e.labels == [[0], [0], [6]]
+        let t = commands.Examples.new()
+        t.add_massive(s, "m.jsonl", "test")?
+        assert t.texts == ["x"]
+    }
+}
+
+priv fn scored(right: u64, risky: u64) -> commands.Score { .{ total: 10, right: right, unclear: 0, wrong: 0, risky: risky } }
+
+test "a new model has to do as well as the old one, with no more risky mistakes" {
+    let old = commands.Score { total: 10, right: 8, unclear: 1, wrong: 1, risky: 1 }
+    assert commands.is_as_good(scored(8, 1), old) && commands.is_as_good(scored(9, 0), old)
+    assert !commands.is_as_good(scored(7, 0), old) && !commands.is_as_good(scored(10, 2), old)
+}
+
+test "an answer is JSON" {
+    let u = commands.Understood { topic: "lights", intent: "set", payload: "{\"brightness\":40}", names: ["Kid's \"den\""], every: false, text: "a \"b\"", chance: 99, next: "do" }
+    assert u.to_json() == "{\"topic\":\"lights\",\"intent\":\"set\",\"payload\":{\"brightness\":40},\"names\":[\"Kid's \\\"den\\\"\"],\"all\":false,\"text\":\"a \\\"b\\\"\",\"chance\":99,\"next\":\"do\"}"
+}

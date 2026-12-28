@@ -1,0 +1,10 @@
+/// Understands typed smart home commands. It has no C code, so it builds for Linux as it is.
+Package {
+    name: "commands"
+    entry: "commands.main"
+    deps: [
+        Dep { name: "bloodtorch" }
+        Dep { name: "tables" }
+        Dep { name: "blas", source: .Blood }
+    ]
+}

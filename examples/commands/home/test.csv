@@ -1,0 +1,139 @@
+text,label
+"Hey Siri, turn off the lights",lights off
+"Hey Siri, turn off all the lights",lights off
+Turn on the living room lamp,lights on
+Set the bedroom lights to 50%,lights set
+Dim the lights in the dining room,lights down
+"Hey Siri, make the lights warmer",lights set|lights up
+Turn the kitchen lights blue,lights set
+Are the lights on downstairs?,lights ask
+"Hey Siri, did I leave any lights on?",lights ask
+Turn off everything in the bedroom,lights off|scene off
+Turn on the outside lights at sunset,lights on
+Turn off the lights in ten minutes,lights off
+Set brightness to max in the office,lights set|lights up
+"Hey Siri, lock the front door",lock lock
+Lock up,lock lock
+Is the front door locked?,lock ask
+"Hey Siri, is the garage door open?",lock ask
+Unlock the front door,lock unlock
+"Hey Siri, unlock the back door",lock unlock
+Close the garage,lock lock
+Open the garage,lock unlock
+"Did the kids get home, is the door unlocked",lock ask
+"Hey Siri, set the temperature to 72",thermostat set
+Set the upstairs to 68 degrees,thermostat set
+"Hey Siri, what's the temperature inside?",thermostat ask
+Turn up the heat,thermostat up
+Turn the AC down to 70,thermostat set|thermostat down
+Make it warmer in here,thermostat up
+"Hey Siri, I'm cold",thermostat up
+"Hey Siri, it's hot in here",thermostat down
+Turn on the heat in the basement,thermostat on
+Set the thermostat to cool,thermostat set
+"Hey Siri, good night",scene on
+"Hey Siri, good morning",scene on
+"Hey Siri, I'm home",scene on
+"Hey Siri, I'm leaving",scene on
+Set the movie night scene,scene on
+Run bedtime,scene on
+"Hey Siri, it's movie time",scene on
+Arrive home,scene on
+Play music in the living room,music on
+"Hey Siri, play some Taylor Swift in the kitchen",music on
+Pause the music,music off
+Turn the volume up,music up
+Set the volume to 40 percent,music set
+Skip this song,music on|ignore
+What's playing in the kitchen?,music ask
+"Hey Siri, what's the weather",ignore
+"Hey Siri, call mom",ignore
+Directions to work,ignore
+Set an alarm for 6 am,ignore
+"Hey Siri, how tall is LeBron James",ignore
+Add milk to my shopping list,ignore
+"Hey Siri, send a message to Alex",ignore
+Flip a coin,ignore
+"Hey Siri, never mind",ignore
+Set the bedroom to 70,thermostat set
+Set the office to 68,thermostat set
+Set the kitchen to 30%,lights set
+Set the living room to 74 degrees,thermostat set
+Put the den at 20 percent,lights set
+Make the nursery 71,thermostat set
+turn off the kitchen lights,lights off
+kill the lights in the living room,lights off
+it's too dark in here,lights up|lights on
+dim the bedroom,lights down
+set the living room lights to 40%,lights set
+bedroom lights on please,lights on
+are the garage lights still on?,lights ask
+shut off every light in the house,lights off
+did I leave the lights on in the garage,lights ask
+porch light on,lights on
+can you make the hallway a bit brighter,lights up
+lights out,lights off
+bring the dining room lights down a little,lights down
+kitchen lamps 20 percent,lights set
+lock the front door,lock lock
+did I lock the front door?,lock ask
+let my sister in the front door,lock unlock
+unlock the garage door,lock unlock
+make sure everything's locked up,lock lock|lock ask
+don't unlock the front door,ignore|lock lock
+is the back door locked,lock ask
+open the front door for the plumber,lock unlock
+lock all the doors please,lock lock
+can you check if the side door is locked,lock ask
+buzz the delivery guy in,lock unlock
+secure the house,lock lock|scene on
+someone's at the door let them in,lock unlock
+bolt the back door,lock lock
+I'm freezing,thermostat up
+set the thermostat to 70,thermostat set
+make it cooler in the bedroom,thermostat down
+what's the temperature in the living room,thermostat ask
+turn the heat off,thermostat off
+it's way too hot in here,thermostat down
+bump the heat up a couple degrees,thermostat up
+72 degrees please,thermostat set
+turn on the ac,thermostat on
+how warm is it upstairs,thermostat ask
+is the heating on,thermostat ask
+kill the ac,thermostat off
+can we get it a little warmer in the nursery,thermostat up
+what is the thermostat set to,thermostat ask
+heat the office to 68,thermostat set
+play some jazz in the kitchen,music on
+"turn it down, the music is too loud",music down
+stop the music everywhere,music off
+what song is this?,music ask
+louder please,music up
+pause,music off
+put on my dinner playlist,music on
+volume to 30,music set
+goodnight,scene on
+start movie night,scene on
+we're leaving for the weekend,scene on
+I'm home,scene on
+run the good morning routine,scene on
+turn off movie mode,scene off
+activate party mode,scene on
+heading to bed,scene on
+set up for dinner,scene on
+what's the capital of France?,ignore
+order me a pizza,ignore
+thanks!,ignore
+remind me to call mom,ignore
+how do I reset my password,ignore
+is it going to rain tomorrow,ignore
+who won the game last night,ignore
+tell me a joke,ignore
+set a timer for ten minutes,ignore
+my key broke in the lock yesterday,ignore
+how much does the thermostat cost,ignore
+the lights at the concert were amazing,ignore
+what time does the store close,ignore
+text dave that I'm running late,ignore
+hello,ignore
+asdf,ignore

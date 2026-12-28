@@ -1,0 +1,119 @@
+# Understanding smart home commands
+
+`examples/commands` turns what someone types into something a smart home can act on. You say what the possible answers are, in a text file, and it trains a small model for exactly those:
+
+```sh
+tools/fetch_commands.sh
+blood build commands.main -o ./commands-model
+./commands-model train examples/commands/home     # about 2 seconds
+./commands-model read examples/commands/home "Lock up and set the guest bedroom to 68" kitchen bedroom "guest bedroom"
+```
+
+```json
+[{"topic":"lock","intent":"lock","payload":{},"names":[],"all":false,"text":"lock up","chance":99,"next":"do"},
+ {"topic":"thermostat","intent":"set","payload":{"degrees":68},"names":["guest bedroom"],"all":false,"text":"set the guest bedroom to 68","chance":97,"next":"do"}]
+```
+
+The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 11 millionths of a second on an M4 Max.
+
+## What `next` means
+
+| | |
+|---|---|
+| `do` | It's at least 80% sure |
+| `confirm` | Ask first. Labels marked `@confirm` always get this, and so does anything with one of the `careful` words, such as "don't", "if" or "minutes" |
+| `unclear` | Ask what they meant, because it isn't sure or a value is missing |
+| `cannot` | It understood, but the home has no way to do this |
+| `ignore` | It isn't a command for the home |
+
+**Keep the `confirm` step.** "Don't unlock the front door" comes out as `unlock`, 92% sure, because the model hardly notices the "don't". Only the rule stops it. The program doesn't control anything itself: that's up to whatever reads its answers.
+
+## Your own commands
+
+Make a folder with these files. [`examples/commands/home`](../examples/commands/home) is one to copy.
+
+| File | |
+|---|---|
+| `intents.txt` | The labels, and ways of saying each |
+| `test.csv` | Commands to test on, which it never trains on |
+| `real.csv` | Optional. Real commands to learn from |
+
+In `intents.txt`, a label is a topic and an intent, and `ignore` is for everything else:
+
+```
+<room> = kitchen|den|hallway
+frame polite = {please |can you |}*{ now|}
+careful = dont|not|never|minutes
+all = all|every
+
+[lights off] polite
+{turn off|kill} the {<room> |}lights
+
+[lights set_brightness] polite
+@number brightness 0 100
+@words half = {"brightness":50}
+{set|dim} the <room> lights to {20|50|75}{| percent}
+
+[lock unlock]
+@confirm
+unlock the door
+```
+
+- **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
+- **`*`** in a frame is where the command goes.
+- **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius.
+- **`@words`** gives a payload when one of the phrases comes up.
+- **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.
+- **`@massive 5 iot_hue_lightoff`** also learns from MASSIVE's requests with that intent, 5 times each. `@massive-rest` gives a label to all the ones no other label takes.
+
+A mistake in the file stops with its line number. Test files have the columns `text,label`, and a third for the payload if you want that checked. `lights on|lights up` means either is right.
+
+## Making it better over time
+
+1. **Collect** commands it got wrong or asked about. They're what people typed at home, so ask before you keep them.
+2. **Split them.** Put some in `test.csv`, and the rest in `real.csv` with the label each should have had. A command in both is left out of the training.
+3. **Train again.** The new model only replaces the old one if it gets at least as many of `test.csv` right, with no more risky mistakes, which are wrong answers that landed on a `@confirm` label. `--anyway` skips that check.
+
+Each real command counts 20 times. With a small `test.csv`, one command either way can be luck, so the check gets more useful as that file grows. `check DIR` lists every miss.
+
+## Names
+
+Give it the home's own names for rooms, devices and scenes. A new one needs no training. Add what the thing is after an `=`, as in `"Big Bertha=fan"`, and the model reads "fan" where someone wrote the name.
+
+**It never sees the list of what the home has.** "Turn on the pool heater" can come out as the heating, so check that a request makes sense for the home before acting on it.
+
+## Running it on a home server
+
+`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON.
+
+It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 0.9 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
+
+## How often it's right
+
+For the example home, with its 24 labels:
+
+| Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
+|---|---|---|---|
+| 2,818 requests by real people, from MASSIVE | 2,720 (96.5%) | 127 | 39 |
+| 138 written for this, some of them indirect | 131 | 13 | 2 |
+
+- **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
+- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 176 of 179 like these, but 43 of 50 written after its phrases were finished. Expect something nearer to that.
+- **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
+
+## How it works
+
+1. **Words become numbers.** Each word, each pair of neighbours and each run of 4 letters gets 32 numbers, which training adjusts. The runs of letters are there to help with typos.
+2. **They're averaged**, go through one hidden layer, and a last layer scores the labels.
+3. **Plain code does the rest.** Names are matched and numbers read directly. A sentence is split at "and", "then" and commas if every part makes sense alone.
+
+Training hides 45% of each command, picked at random, so that no single word makes the model sure. Compared with hiding nothing, it got about a quarter fewer wrong without asking on the tests above, and asked about a third more often. That amount was picked on those same tests.
+
+The model sees numbers as one of two words: ones that could be a room's temperature, and the rest. When they were all the same, "set the bedroom to 70" changed the lights.
+
+## What it can't do
+
+- Know which lamp or lock you mean, beyond the names it's given.
+- Do things later. "Turn off the lights in ten minutes" comes out as off, with `confirm` because of the "minutes".
+- Pick out a song or an artist.
+- Follow on from the last command, as in "and the kitchen too".
