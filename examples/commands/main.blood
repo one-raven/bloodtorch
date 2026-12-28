@@ -28,7 +28,7 @@ pub struct Score {
 pub fn is_as_good(new: Score, old: Score) -> bool { new.right >= old.right && new.risky <= old.risky }
 
 /// Learns from the phrases in `dir`, from MASSIVE if they ask for it, and from `real.csv` if there is one.
-priv fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
+pub fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
     let rng = std.rand.seeded(1)
     let data = Examples.new()
     if spec.public.len() > 0 || spec.public_rest.is_some() { data.add_massive(spec, MASSIVE, "train")? }
@@ -113,21 +113,24 @@ priv fn Reader.answer(r: Reader, text: str, names: [str]) -> str needs { blas.Bl
     "[${std.text.join(found, ",")}]\n"
 }
 
+/// A line as text, or nothing if it isn't UTF-8, so that one bad line gets `ignore` and doesn't stop the program.
+pub fn line(bytes: [u8]) -> str { try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed { .. } => "" } }
+
 /// Reads a line at a time and answers each, until the input ends.
-priv fn listen(reader: Reader, names: [str]) needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, bloodtorch.Error, blas.Error } {
+priv fn listen(reader: Reader, names: [str]) needs { std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, bloodtorch.Error, blas.Error } {
     let waiting = std.bytes.Bytes.new()
     loop {
         let ended = std.sys.Stdio.read_in(mut waiting)? == 0
         let from: u64 = 0
         for i in 0..waiting.len() {
             if waiting.view_of()[i] == '\n' {
-                std.sys.Stdio.write_out(reader.answer(std.text.from_utf8_slice(waiting.view_of()[from..i])?, names)?)?
+                std.sys.Stdio.write_out(reader.answer(line(waiting.view_of()[from..i]), names)?)?
                 from = i + 1
             }
         }
         let rest = waiting.view_of()[from..waiting.len()].to_vec()
         if ended {
-            if rest.len() > 0 { std.sys.Stdio.write_out(reader.answer(std.text.from_utf8(rest)?, names)?)? }
+            if rest.len() > 0 { std.sys.Stdio.write_out(reader.answer(line(rest), names)?)? }
             return
         }
         waiting.clear()

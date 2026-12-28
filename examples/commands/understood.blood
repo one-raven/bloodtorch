@@ -13,9 +13,13 @@ pub struct Understood {
     pub payload: str
     /// The rooms, devices and scenes it names, out of the ones it was given.
     pub names: Vec<str>
+    /// The ones it leaves out, as in "all the lights except the bedroom". They're never in `names`.
+    pub except: Vec<str>
+    /// Words the phrases never use, and places or things from the `specific` list that this home has no name for.
+    pub unknown: Vec<str>
     /// Whether it says "all", "every" and so on.
     pub every: bool
-    /// The words this came from, which are part of the command if it asked for several things.
+    /// The words this was read from. If the command asked for several things, that's one part, with a shared verb put back in.
     pub text: str
     /// The chance that the label is right, in percent.
     pub chance: u64
@@ -26,7 +30,8 @@ pub struct Understood {
 
 pub fn Understood.to_json(u: Understood) -> str {
     let (topic, intent, names, text, next) = (std.json.encode(u.topic), std.json.encode(u.intent), std.json.encode(u.names), std.json.encode(u.text), std.json.encode(u.next))
-    "{\"topic\":$topic,\"intent\":$intent,\"payload\":${u.payload},\"names\":$names,\"all\":${u.every},\"text\":$text,\"chance\":${u.chance},\"next\":$next}"
+    let (except, unknown) = (std.json.encode(u.except), std.json.encode(u.unknown))
+    "{\"topic\":$topic,\"intent\":$intent,\"payload\":${u.payload},\"names\":$names,\"except\":$except,\"unknown\":$unknown,\"all\":${u.every},\"text\":$text,\"chance\":${u.chance},\"next\":$next}"
 }
 
 pub const WEIGHTS: str = "commands.safetensors"
@@ -53,46 +58,141 @@ pub fn Reader.open(dir: str) -> Reader needs { std.sys.Fs, std.tasks.Tasks } fai
 
 /// Works out what `text` asks for, in a home whose rooms, devices and scenes have these names, as `hear` takes them.
 pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
-    let said = words(text)
-    let heard = hear(said, names)
+    let (said, but) = r.spec.exception(words(text))
+    let heard = hear(r.spec, said, names)
+    let left_out = hear(r.spec, but ?? [], names)
     let t = r.params.to_tape()
     let scores = r.model.forward(mut t, r.params, [features(std.text.join(heard.said, " "))])?
     let (label, chance) = best(t.value(scores).softmax(1)?.as_slice())
     let payload = r.spec.payload(label, heard.rest)
     let parts = r.spec.labels[label].split(" ")
+    // Without the words that start the exception, because the "not" in "but not the den" isn't about the request.
+    let kept = said.clone()
+    for word in but ?? [] { kept.push(word.clone()) }
+    let then = next(r.spec, label, chance, payload.is_some(), kept)
+    if but.is_some() && !is_clear(left_out, said) && (then == "do" || then == "confirm") && parts[parts.len() - 1] != "ask" { then = "unclear" }
+    let unknown = heard.unknown.clone()
+    for u in left_out.unknown { if !unknown.contains(u) { unknown.push(u.clone()) } }
     Understood {
         topic: parts[0].clone()
         intent: parts[parts.len() - 1].clone()
         payload: payload.clone() ?? "{}"
-        names: heard.names.clone()
+        names: [name.clone() for name in heard.names if !left_out.names.contains(name)]
+        except: left_out.names.clone()
+        unknown: unknown
         // "all the way up" is about one light.
-        every: holds(words(text.replace("all the way", "")), r.spec.every)
+        every: holds(words(std.text.join(said, " ").replace("all the way", "")), r.spec.every)
         text: text.clone()
         chance: (chance * 100.0).to_u64()
-        next: next(r.spec, label, chance, payload.is_some(), said)
+        next: then
     }
 }
 
+/// Words that say nothing about which things are meant.
+const FILLER: [str; 15] = ["the", "my", "a", "in", "on", "of", "for", "and", "or", "one", "ones", "any", "all", "please", "then"]
+
+priv fn is_filler(word: str) -> bool { place(FILLER, word).is_some() }
+
+/// Whether an exception names only things the home has. "except the bedroom lights" does if the request was about lights, but not if it
+/// was about everything, because then the bedroom's other devices should still change.
+pub fn is_clear(left_out: Heard, said: [str]) -> bool {
+    if left_out.names.len() == 0 || left_out.unknown.len() > 0 { return false }
+    let before = [singular(word) for word in said]
+    for word in left_out.rest { if !is_filler(word) && !before.contains(singular(word)) { return false } }
+    true
+}
+
+priv fn singular(word: str) -> str { if word.ends_with("s") { word[0..word.len() - 1].clone() } else { word.clone() } }
+
 /// Like `read`, but gives each request in a sentence such as "lock up and turn off the lights". It only splits one if every part is
-/// clear alone and they differ, so "the kitchen and hall lights" stays whole.
+/// clear and they differ, so "the kitchen and hall lights" stays whole.
 pub fn Reader.read_all(r: Reader, text: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let whole = r.read(text, names)?
-    let parts: Vec<Understood> = []
-    for part in requests(text) {
-        if !is_request(part, names) { return [whole] }
-        let u = r.read(part, names)?
+    let (asked, parts): (Vec<str>, Vec<Understood>) = (full_requests(r.spec, text, names), [])
+    let pieces = requests(text)
+    if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" {
+        // Kept whole, "turn the lights and the fan off" would lose one of them, and "lights off in the den and hall lights on" the "on".
+        let clash = is_mixed(r.spec, pieces, names)
+        if asked.len() == 1 {
+            for i in 1..pieces.len() {
+                if !is_request(r.spec, pieces[i], names) { continue }
+                let u = r.read(pieces[i], names)?
+                if (u.next == "do" || u.next == "confirm") && (u.topic != whole.topic || u.intent != whole.intent) { clash = true }
+            }
+        }
+        if clash { whole.next = "unclear" }
+    }
+    for i in 0..asked.len() {
+        // What follows an exception could be more of it, as in "except the bedroom and kitchen lights".
+        let (_, but) = r.spec.exception(words(asked[i]))
+        if but.is_some() && i + 1 < asked.len() { return [whole] }
+        let u = r.read(asked[i], names)?
         if u.next != "do" && u.next != "confirm" { return [whole] }
         for other in parts { if other.topic == u.topic && other.intent == u.intent { return [whole] } }
+        // "in ten minutes" could be about all of it.
+        if u.intent != "ask" && holds(words(text), r.spec.careful) { u.next = "confirm" }
         parts.push(u)
     }
     if parts.len() < 2 { [whole] } else { parts }
 }
 
+/// Whether two of `pieces` are about different kinds of thing, such as lights and a fan.
+pub fn is_mixed(spec: Spec, pieces: [str], names: [str]) -> bool {
+    let seen: Vec<str> = []
+    for piece in pieces {
+        let said = hear(spec, words(piece), names).said
+        let here = [topic.clone() for (topic, kinds) in spec.kinds if holds(said, kinds)]
+        if here.len() == 0 { continue }
+        let shared = seen.len() == 0
+        for topic in here { if seen.contains(topic) { shared = true } }
+        if !shared { return true }
+        for topic in here { if !seen.contains(topic) { seen.push(topic.clone()) } }
+    }
+    false
+}
+
 /// Whether part of a sentence can stand alone. "the floor lamp", in "turn off the light and the floor lamp", is more of the request
 /// before it, and so is a name with nothing else.
-pub fn is_request(part: str, names: [str]) -> bool {
+pub fn is_request(spec: Spec, part: str, names: [str]) -> bool {
     let said = words(part)
-    said.len() > 0 && said[0] != "the" && said[0] != "my" && hear(said, names).rest.len() > 0
+    said.len() > 0 && said[0] != "the" && said[0] != "my" && hear(spec, said, names).rest.len() > 0
+}
+
+/// The requests in `text`, each with all its words. "turn off the lights and the fan" gives "turn off the lights" and "turn off the fan",
+/// while "dim the kitchen and living room lights to 30" is one. Empty if a part has no verb to borrow.
+pub fn full_requests(spec: Spec, text: str, names: [str]) -> Vec<str> {
+    let joined: Vec<str> = []
+    for part in requests(text) {
+        let here = hear(spec, words(part), names)
+        let last = joined.len()
+        if last > 0 && here.starts && here.rest.len() > 0 && hear(spec, words(joined[last - 1]), names).ends {
+            joined[last - 1] = "${joined[last - 1]} and $part"
+        } else {
+            joined.push(part.clone())
+        }
+    }
+    let out: Vec<str> = []
+    let verb = ""
+    for part in joined {
+        if is_request(spec, part, names) {
+            verb = verb_of(spec, part, names)
+            out.push(part.clone())
+        } else if verb.is_empty() {
+            return []
+        } else {
+            out.push("$verb $part")
+        }
+    }
+    out
+}
+
+/// The words before the first "the", "my" or name.
+priv fn verb_of(spec: Spec, part: str, names: [str]) -> str {
+    let said = words(part)
+    for i in 0..said.len() {
+        if said[i] == "the" || said[i] == "my" || hear(spec, said[i..said.len()], names).starts { return std.text.join(said[0..i].to_vec(), " ") }
+    }
+    ""
 }
 
 /// The parts of `text` between commas, "and" and "then".
@@ -139,12 +239,20 @@ pub struct Heard {
     pub said: Vec<str>
     /// The words without the names, so that the 2 in "bedroom 2" isn't taken for a value.
     pub rest: Vec<str>
+    /// Words the phrases never use, and `specific` ones that aren't a name here, in order.
+    pub unknown: Vec<str>
+    /// Whether the first word that isn't filler, and the last one, belong to a name or to something `specific`.
+    pub starts: bool
+    pub ends: bool
 }
 
 /// Looks for `names` in `said`. `Big Bertha=fan` is a name and its kind, and a name can also come alone. "bedroom" isn't also found
-/// inside "guest bedroom" if both are names.
-pub fn hear(said: [str], names: [str]) -> Heard {
+/// inside "guest bedroom" if both are names, or if `spec` lists "guest bedroom" as `specific`.
+pub fn hear(spec: Spec, said: [str], names: [str]) -> Heard {
     let own = [name.split("=")[0].trim() for name in names]
+    let homes = [std.text.join(words(name), " ") for name in own]
+    for thing in spec.specific { if !homes.contains(thing) { own.push(thing.clone()) } }
+    let owner = [own.len() for _ in said]
     let taken = [false for _ in said]
     let (starts, kinds): (Vec<bool>, Vec<str>) = ([false for _ in said], ["" for _ in said])
     let order = [i for i in 0..own.len()]
@@ -152,14 +260,14 @@ pub fn hear(said: [str], names: [str]) -> Heard {
     let hit = [false for _ in own]
     for r in order {
         let name = words(own[r])
-        let parts = names[r].split("=")
+        let parts: Vec<str> = if r < names.len() { names[r].split("=") } else { [] }
         if name.len() == 0 || name.len() > said.len() { continue }
         for at in 0..=said.len() - name.len() {
             let same = true
             for i in 0..name.len() { if taken[at + i] || said[at + i] != name[i] { same = false } }
             if same {
                 hit[r] = true
-                for i in 0..name.len() { taken[at + i] = true }
+                for i in 0..name.len() { taken[at + i] = true; owner[at + i] = r }
                 if parts.len() == 2 {
                     starts[at] = true
                     for i in 0..name.len() { kinds[at + i] = parts[1].clone() }
@@ -175,10 +283,32 @@ pub fn hear(said: [str], names: [str]) -> Heard {
             for word in words(kinds[i]) { heard.push(word.clone()) }
         }
     }
+    let unknown: Vec<str> = []
+    // Whether the word before was unknown too, so that the two go together.
+    let (before, starts_named, begun) = (false, false, false)
+    for i in 0..said.len() {
+        if !begun && !is_filler(said[i]) {
+            begun = true
+            starts_named = taken[i]
+        }
+        let new = !taken[i] && number([said[i].clone()]).is_none() && !(std.bytes.of_str(said[i])[0] >= '0' && std.bytes.of_str(said[i])[0] <= '9') && !spec.vocabulary.contains(said[i])
+        if new && before {
+            let last = unknown.len() - 1
+            unknown[last] = "${unknown[last]} ${said[i]}"
+        } else if new {
+            unknown.push(said[i].clone())
+        } else if taken[i] && owner[i] >= names.len() && !unknown.contains(own[owner[i]]) {
+            unknown.push(own[owner[i]].clone())
+        }
+        before = new
+    }
     Heard {
-        names: [own[i].clone() for i in 0..own.len() if hit[i]]
+        names: [own[i].clone() for i in 0..names.len() if hit[i]]
         said: heard
         rest: [said[i].clone() for i in 0..said.len() if !taken[i]]
+        unknown: unknown
+        starts: starts_named
+        ends: said.len() > 0 && taken[said.len() - 1]
     }
 }
 

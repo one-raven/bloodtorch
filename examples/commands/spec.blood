@@ -46,6 +46,14 @@ pub struct Spec {
     pub careful: Vec<str>
     /// Words that mean every device.
     pub every: Vec<str>
+    /// Words that start an exception, such as "except" and "but not".
+    pub except: Vec<str>
+    /// Places and things a home may not have, which the answer reports unless it has one with that name.
+    pub specific: Vec<str>
+    /// The words for each kind of thing, so that a request about two kinds isn't taken for one.
+    pub kinds: Vec<(str, Vec<str>)>
+    /// Every word in the phrases for things the home can do.
+    pub vocabulary: Vec<str>
 }
 
 pub const IGNORE: str = "ignore"
@@ -68,7 +76,7 @@ priv fn fill(text: str, lists: [(str, str)]) -> str {
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [] }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], specific: [], kinds: [], vocabulary: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
     let lines = text.lines()
@@ -106,6 +114,13 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                 s.careful = value.split("|")
             } else if name == "all" {
                 s.every = value.split("|")
+            } else if name == "except" {
+                s.except = value.split("|")
+            } else if name.starts_with("kind ") {
+                s.kinds.push((name[5..name.len()].trim(), value.split("|")))
+            } else if name == "specific" {
+                let all = checked(fill(value, lists), n)?.replace("{", "").replace("}", "")
+                s.specific = [std.text.join(words(thing), " ") for thing in all.split("|") if words(thing).len() > 0]
             } else if name == "massive-skip" {
                 s.public_skip = value.split("|")
             } else {
@@ -119,7 +134,31 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
         }
     }
     if s.labels.len() < 2 { fail bad(0, "it needs at least two labels") }
+    for g in s.groups {
+        if s.labels[g.label] == IGNORE || s.cannot[g.label] { continue }
+        s.learn_words(g.frame)
+        for way in g.ways { s.learn_words(way) }
+    }
+    for phrases in [s.careful.clone(), s.every.clone(), s.except.clone(), FILLER.to_vec()] { for phrase in phrases { s.learn_words(phrase) } }
+    for values in s.values.clone() { for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_words(phrase) } } } }
     s
+}
+
+priv fn Spec.learn_words(mut s: Spec, text: str) {
+    for word in words(text) { if !s.vocabulary.contains(word) { s.vocabulary.push(word.clone()) } }
+}
+
+/// `said` up to where an exception starts, and what follows that, if there is one.
+pub fn Spec.exception(s: Spec, said: [str]) -> (Vec<str>, Option<Vec<str>>) {
+    for at in 1..said.len() {
+        let long: u64 = 0
+        for phrase in s.except {
+            let n = words(phrase).len()
+            if n > long && at + n <= said.len() && holds(said[at..at + n], [phrase.clone()]) { long = n }
+        }
+        if long > 0 { return (said[0..at].to_vec(), .Some(said[at + long..said.len()].to_vec())) }
+    }
+    (said.to_vec(), .None)
 }
 
 priv fn bad(n: u64, why: str) -> SpecError { .BadLine { line: n + 1, why: why.clone() } }
@@ -185,6 +224,12 @@ pub fn say(pattern: str, mut rng: std.rand.Rng) -> str {
     }
 }
 
+/// Whether a room's temperature is in Celsius: if they say so, or if it would be freezing in Fahrenheit.
+priv fn is_celsius(n: u64, said: [str]) -> bool {
+    if holds(said, ["fahrenheit", "f", "${n}f"]) { return false }
+    (n >= 16 && n <= 28) || (n >= 7 && n <= 35 && holds(said, ["celsius", "centigrade", "c", "${n}c"]))
+}
+
 /// The payload `label` needs, out of `said`: `{}` if it needs none, and `.None` if it needs one that isn't there.
 pub fn Spec.payload(s: Spec, label: u64, said: [str]) -> Option<str> {
     if s.values[label].len() == 0 { return .Some("{}") }
@@ -192,6 +237,7 @@ pub fn Spec.payload(s: Spec, label: u64, said: [str]) -> Option<str> {
         match v {
             .Number { key, low, high, fahrenheit } => {
                 if number(said) is .Some(n) {
+                    if fahrenheit && is_celsius(n, said) { return .Some("{${std.json.encode(key)}:${n * 100}}") }
                     if n < low || n > high { return .None }
                     let sent = if fahrenheit { ((n.to_f64() - 32.0) * 500.0 / 9.0).round().to_i64() } else { n.to_i64() }
                     return .Some("{${std.json.encode(key)}:$sent}")
