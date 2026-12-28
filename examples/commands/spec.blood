@@ -62,7 +62,16 @@ pub struct Spec {
     pub kinds: Vec<(str, Vec<str>)>
     /// Every word in the phrases for things the home can do.
     pub vocabulary: Set<str>
+    /// For each label, the words in its own phrases, without the `specific` things in them.
+    pub own: Vec<Set<str>>
+    /// Words that any request can have.
+    pub common: Set<str>
+    /// Words that make a sentence a question, such as "will the" and "why".
+    pub question: Vec<str>
 }
+
+/// Words for something that was named before, which have a rule of their own.
+const PRONOUNS: [str; 5] = ["it", "them", "that", "those", "these"]
 
 pub const IGNORE: str = "ignore"
 
@@ -84,7 +93,7 @@ priv fn fill(text: str, lists: [(str, str)]) -> str {
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>() }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
     let lines = text.lines()
@@ -107,6 +116,7 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                     s.confirm.push(false)
                     s.cannot.push(false)
                     s.values.push([])
+                    s.own.push(Set.new<str>())
                     s.labels.len() - 1
                 }
             }
@@ -130,6 +140,8 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                 s.verbs = value.split("|")
             } else if name == "some" {
                 s.some = value.split("|")
+            } else if name == "question" {
+                s.question = value.split("|")
             } else if name == "here" {
                 s.here = value.split("|")
             } else if name.starts_with("kind ") {
@@ -151,6 +163,15 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
     }
     if s.labels.len() < 2 { fail bad(0, "it needs at least two labels") }
     for g in s.groups {
+        for way in g.ways { s.learn_own(g.label, way) }
+        for word in words(g.frame) { let _ = s.common.insert(word.clone()) }
+    }
+    for label in 0..s.values.len() {
+        let values = s.values[label].clone()
+        for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_own(label, phrase) } } }
+    }
+    for phrases in [s.every.clone(), FILLER.to_vec(), PRONOUNS.to_vec()] { for phrase in phrases { for word in words(phrase) { let _ = s.common.insert(word.clone()) } } }
+    for g in s.groups {
         if s.labels[g.label] == IGNORE || s.cannot[g.label] { continue }
         s.learn_words(g.frame)
         for way in g.ways { s.learn_words(way) }
@@ -158,6 +179,15 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
     for phrases in [s.careful.clone(), s.every.clone(), s.keep.clone(), s.here.clone(), FILLER.to_vec(), STILL.to_vec()] { for phrase in phrases { s.learn_words(phrase) } }
     for values in s.values.clone() { for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_words(phrase) } } } }
     s
+}
+
+/// Adds the words of a phrase to its label's own, but not the "christmas" of a "christmas tree".
+priv fn Spec.learn_own(mut s: Spec, label: u64, pattern: str) {
+    for part in pattern.replace("{", "|").replace("}", "|").split("|") {
+        let text = " ${std.text.join(words(part), " ")} "
+        for thing in s.specific { text = text.replace(" $thing ", " ") }
+        for word in words(text) { let _ = s.own[label].insert(word.clone()) }
+    }
 }
 
 priv fn Spec.learn_words(mut s: Spec, text: str) {

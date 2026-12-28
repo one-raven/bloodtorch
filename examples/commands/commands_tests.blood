@@ -323,9 +323,45 @@ test "them and it need something to be about" {
     assert !commands.is_dangling(s, part("lights", "confirm", [], "let them in"))
 }
 
+test "each label knows its own words, without the ones in specific things" {
+    let s = commands.Spec.parse("specific = christmas tree\nall = all\n[plug on]\nturn on the {christmas tree|fountain}\n[lights set]\n@words red = {}\nchristmas lights")?
+    assert s.own[0].contains("turn") && s.own[0].contains("fountain") && !s.own[0].contains("christmas") && !s.own[0].contains("lights")
+    assert s.own[1].contains("christmas") && s.own[1].contains("red") && !s.own[1].contains("turn")
+    assert s.common.contains("all") && s.common.contains("them") && !s.common.contains("turn")
+}
+
+test "phrases with a rule of their own aren't counted again" {
+    let s = home()?
+    assert commands.without_limits(s, commands.words("turn off some lights in this room in my room")) == ["turn", "off", "in", "in", "my", "room"]
+    assert commands.without_limits(s, ["off"]) == ["off"] && commands.without_limits(s, []).len() == 0
+}
+
+test "one thing on and another off tears a sentence, but not on the porch" {
+    let is_torn = [commands.is_torn(commands.words(text), ["Den=lamp", "Hall"]) for text in ["lights off den on", "turn on the hall the lights off", "the den on turn off the lights"]]
+    assert is_torn == [true, true, true]
+    let whole = [commands.is_torn(commands.words(text), ["Den=lamp", "Hall"]) for text in ["lights off on the porch", "lights off on den", "lights on", "lights off", "off on my porch"]]
+    assert whole == [false, false, false, false, false]
+}
+
+test "a sentence that stops too soon is cut off" {
+    assert commands.is_cut_off(["lights", "off", "in"]) && commands.is_cut_off(["the"]) && !commands.is_cut_off(["the", "lights", "on"]) && !commands.is_cut_off([])
+}
+
+test "on for one and off for all of the same kind undo each other" {
+    let (on, off) = (part("lights", "do", ["den"], "den on"), part("lights", "do", [], "lights off"))
+    off.intent = "off"
+    assert commands.is_undone([on.clone(), off.clone()]) && commands.is_undone([off.clone(), on.clone()])
+    assert !commands.is_undone([on.clone(), on.clone()])
+    let (all, fan) = (on.clone(), off.clone())
+    all.names = []
+    fan.topic = "fan"
+    assert !commands.is_undone([all, off.clone()]) && !commands.is_undone([on, fan])
+}
+
 /// Enough for a model that's sure of these few requests.
 priv const SMALL: str = "<room> = kitchen|bedroom|basement|hall
 careful = not|minutes
+question = will the|why
 all = all|everything
 except = but|but not|except
 verbs = turn|lock|arm|keep
@@ -335,7 +371,7 @@ here = here|this room
 specific = <room>
 kind lights = light|lights
 kind fan = fan
-kind lock = door
+kind lock = door|house
 kind alarm = house
 
 [lights on]
@@ -424,6 +460,23 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert r.read_all("set the kitchen to 40 and set the bedroom to 40", ["kitchen", "bedroom"])?.len() == 1
         assert next_of(r, "turn off the lights when i leave for work")? == ["do lights off"]
         // What limits a request may not go missing either.
+        // Speech has no commas.
+        for text in ["keep the bedroom on turn off the lights", "leave the bedroom lights on and turn off the lights", "turn off all the lights skip the bedroom", "turn off all the lights and keep the bedroom on"] {
+            let u = r.read_all(text, ["kitchen", "bedroom"])?
+            assert u.len() == 1 && u[0].next == "do" && u[0].intent == "off" && u[0].names.len() == 0 && u[0].except == ["bedroom"]
+        }
+        assert next_of(r, "keep the basement on turn off the lights")? != ["do lights off"]
+        assert next_of(r, "turn off all the lights bedroom on")? == ["unclear lights off"]
+        assert next_of(r, "turn on the bedroom lights and turn off the lights")?.len() == 1
+        assert next_of(r, "turn off the lights in the")? == ["unclear lights off"] && next_of(r, "will the lights off")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights, keep the bedroom off")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights, keep the fan off")? == ["unclear lights off"]
+        assert next_of(r, "keep the door locked turn off the lights")? == ["do lock lock", "do lights off"]
+        assert next_of(r, "turn off the lights skip hello and lock the bedroom door")? == ["do lights off", "do lock lock"]
+        assert r.read("turn off all the fan", [])?.unknown.len() == 0 && r.read("lock lock the house", [])?.unknown.len() == 0
+        // "set" is a word it knows, but not one for the fan.
+        assert r.read("turn off the fan set", [])?.unknown == ["set"] && r.read("turn off the fan", [])?.unknown.len() == 0
+        assert r.read("good job door", [])?.unknown == ["good job"]
         assert next_of(r, "turn off the lights at ten")? == ["confirm lights off"]
         assert next_of(r, "turn off the lights and lock up at ten")? == ["confirm lights off", "confirm lock lock"]
         assert next_of(r, "turn off half the lights")? == ["unclear lights off"] && next_of(r, "turn off some lights")? == ["unclear lights off"]

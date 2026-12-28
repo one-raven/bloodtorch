@@ -14,7 +14,7 @@ blood build commands.main -o ./commands-model
  {"topic":"thermostat","intent":"set","payload":{"degrees":68},"names":["guest bedroom"],"except":[],"unknown":[],"all":false,"text":"set the guest bedroom to 68","chance":99,"next":"do"}]
 ```
 
-The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 50 millionths of a second on an M4 Max.
+The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 70 millionths of a second on an M4 Max.
 
 ## What `next` means
 
@@ -32,7 +32,9 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 
 "Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. "Turn off all the lights, keep the bedroom on" gives the same, and one slip in a word like "except" is forgiven. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
 
-`unknown` lists words that none of your phrases use, and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
+It works without commas too, as speech comes: "keep the bedroom on turn off the lights" and "turn off all the lights skip the bedroom" both leave the bedroom alone. "Turn off the lights bedroom on" is `unclear`.
+
+`unknown` lists every word that the phrases for the answer's own label don't use, such as the "red" in "turn off all the red lights", and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
 ## Words that limit a request
 
@@ -45,6 +47,9 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 | "3 lights", "the 2nd light", "up 5 degrees" | The number is in `unknown`, as is any other that `payload` doesn't use |
 | "in here", "this room" | `"unknown":["here"]`, from your `here` list. If you know which room they're in, use it. If not, ask |
 | "turn them off", with nothing before it | `unclear` |
+| "for a bit", "every night" | `confirm`, from your `careful` list |
+| "turn off the lights in the", cut off | `unclear` |
+| "will the lights turn off?" | `unclear`, from your `question` list, unless the label is an `ask` one |
 
 ## Several requests at once
 
@@ -80,6 +85,7 @@ verbs = turn|set|lock
 specific = <room>|coffee maker
 some = half the|some lights
 here = here|this room
+question = will the|why
 kind lights = light|lights|lamp
 
 [lights off] polite
@@ -98,7 +104,8 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question, and **`kind`** the words for one kind of thing.
+- **Teach each label its everyday words.** If `lights brighter` has no phrase with "raise", then "raise the lights" gets `"unknown":["raise"]`, even though the label is right.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
 - **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.
@@ -132,11 +139,11 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,724 (96.7%) | 130 | 36 |
-| 138 written for this, some of them indirect | 131 | 11 | 4 |
+| 2,818 requests by real people, from MASSIVE | 2,722 (96.6%) | 125 | 44 |
+| 138 written for this, some of them indirect | 132 | 7 | 3 |
 
 - **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 177 of 179 like these, but 44 of 50 written after its phrases were finished. Expect something nearer to that.
+- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 178 of 179 like these, but 44 of 50 written after its phrases were finished. Expect something nearer to that.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 
 ## How it works

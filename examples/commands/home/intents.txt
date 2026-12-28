@@ -15,18 +15,19 @@
 frame polite = <call><start>*<end>
 frame plain = <call>*
 
-careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight|after|before|noon|once|at bedtime|at night
+careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight|after|before|noon|once|at bedtime|at night|every night|every day|every morning|every evening|for a bit|in a bit|for a while|in a while|for a second|in a second
 keep = keep|leave|stay|dont|not
 verbs = turn|switch|shut|lock|unlock|open|close|play|pause|stop|skip|resume|set|dim|brighten|raise|lower|make|put|start|run|activate
 except = except|expect|minus|without|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
 specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
 some = half the|half of|half my|half lights|some of|some lights|some lamps|some doors|some fans|some plugs|a few of|a few lights|few lights|one of|one light|one lamp|a couple lights|a couple of lights|a couple of the|most of|most lights|a light|a lamp|other light|other lights|another
 here = here|this room
+question = will the|is the|are the|did|does|do the|why|should|when will|how come
 kind lights = light|lights|lamp|lamps
 kind lock = lock|locks|door|doors
 kind thermostat = thermostat|temperature|heat|heating|heater|ac|air conditioning
 kind music = music|speaker|speakers|volume|song
-all = all|every|everything|everywhere
+all = all|every|everything|everywhere|in the house|in my house|in my home|in the home
 massive-skip = audio_volume_other|music_settings|music_likeness|music_dislikeness|play_podcasts|play_audiobook
 
 [lock lock] polite
@@ -267,6 +268,14 @@ play {the beatles|drake|beyonce|bach|adele|fleetwood mac|some coldplay|the news|
 {whats|what is} {playing|this song|this called}{| in the <room>| right now}
 who {sings|is singing|plays} this
 is {the |any |}music {on|playing}{| in the <room>}
+
+[lights on] polite
+{put|get} the {<room> |}lights on
+{give me|i need|i want} {some |}light{| in the <room>}
+
+[lights off] polite
+{make|get|shut} the {<room> |}lights off
+shut off the <room> lights
 
 [ignore] plain
 @massive-rest

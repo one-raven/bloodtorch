@@ -72,11 +72,14 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     let then = next(r.spec, label, chance, payload.is_some(), kept)
     if but.is_some() && !is_clear(left_out, said) && (then == "do" || then == "confirm") && parts[parts.len() - 1] != "ask" { then = "unclear" }
     let is_ask = parts[parts.len() - 1] == "ask"
+    let changes = !is_ask && r.spec.labels[label] != IGNORE && !r.spec.cannot[label]
+    if then == "do" && changes && (is_torn(said, names) || is_cut_off(said) || holds(kept, r.spec.question)) { then = "unclear" }
     if timed && then == "do" && !is_ask { then = "confirm" }
     if holds(heard.rest, r.spec.some) && (then == "do" || then == "confirm") && !is_ask { then = "unclear" }
     let unknown = heard.unknown.clone()
     for u in left_out.unknown { if !unknown.contains(u) { unknown.push(u.clone()) } }
     for n in spare { unknown.push(n.clone()) }
+    if changes { for word in without_limits(r.spec, heard.rest) { if !is_counted(r.spec, label, word) && !holds(words(std.text.join(unknown, " ")), [word.clone()]) { unknown.push(word.clone()) } } }
     if holds(kept, r.spec.here) { unknown.push(HERE.clone()) }
     Understood {
         topic: parts[0].clone()
@@ -91,6 +94,54 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
         chance: (chance * 100.0).to_u64()
         next: then
     }
+}
+
+/// `said` without the `careful`, `here` and `some` phrases, which each have their own rule.
+pub fn without_limits(spec: Spec, said: [str]) -> Vec<str> {
+    let gone = [false for _ in said]
+    for list in [spec.careful.clone(), spec.here.clone(), spec.some.clone()] {
+        for phrase in list {
+            let n = words(phrase).len()
+            if n == 0 || n > said.len() { continue }
+            for at in 0..=said.len() - n { if said[at..at + n].to_vec() == words(phrase) { for i in 0..n { gone[at + i] = true } } }
+        }
+    }
+    [said[i].clone() for i in 0..said.len() if !gone[i]]
+}
+
+/// Whether the phrases for `label` have `word`, or any request can, so that the answer accounts for it.
+priv fn is_counted(spec: Spec, label: u64, word: str) -> bool {
+    if spec.own[label].contains(word) || spec.common.contains(word) || is_number([word.clone()], 0) { return true }
+    let topic = spec.labels[label].split(" ")[0].clone()
+    for (kind, kinds) in spec.kinds { if kind == topic && holds([word.clone()], kinds) { return true } }
+    false
+}
+
+/// Whether `said` has one thing on and another off, as in "turn off the lights den on". The "on" in "on the porch" isn't one of those,
+/// unless it's part of "turn on".
+pub fn is_torn(said: [str], names: [str]) -> bool {
+    let (on, off) = (false, false)
+    for i in 0..said.len() {
+        if said[i] == "off" { off = true }
+        if said[i] != "on" { continue }
+        let turns = i > 0 && (said[i - 1] == "turn" || said[i - 1] == "switch")
+        let where = i + 1 < said.len() && (["the", "my", "a"].to_vec().contains(said[i + 1]) || starts_name(said[i + 1..said.len()], names))
+        if turns || !where { on = true }
+    }
+    on && off
+}
+
+priv fn starts_name(said: [str], names: [str]) -> bool {
+    for name in names {
+        let own = words(name.split("=")[0])
+        if own.len() > 0 && own.len() <= said.len() && said[0..own.len()].to_vec() == own { return true }
+    }
+    false
+}
+
+/// Whether `said` stops before it says what, as speech does when it's cut off.
+pub fn is_cut_off(said: [str]) -> bool {
+    said.len() > 0 && holds([said[said.len() - 1].clone()], ["the", "my", "a", "in", "of", "for", "to", "and", "or", "with"])
 }
 
 /// What `unknown` has for the room the person is in, however they say it.
@@ -179,7 +230,8 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     // "in ten minutes" could be about all of it.
     let careful = holds(words(text), r.spec.careful)
     let timed = false
-    let splits = asked.len() > 1
+    // "keep the den off" is about the lights before it, not a request to turn off the den's heating.
+    let splits = asked.len() > 1 && !(kept.is_some() && is_switch(text))
     // Kept whole, "turn the lights and the fan off" would lose one of them, and "lights off in the den and hall lights on" the "on".
     let clash = kept.is_some() || is_opposite(pieces) || is_mixed(r.spec, pieces, names)
     for i in 0..asked.len() {
@@ -214,6 +266,7 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         parts.push(u)
     }
     for i in 0..parts.len() { if (careful || timed) && parts[i].next == "do" && parts[i].intent != "ask" { parts[i].next = "confirm" } }
+    if is_undone(parts) { splits = false; clash = true }
     if splits && parts.len() > 1 { return parts }
     for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
     if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
@@ -222,6 +275,17 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     if pieces.len() > 1 { for word in whole.unknown { if is_number([word.split(" ")[0].clone()], 0) { clash = true } } }
     if clash && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
     [whole]
+}
+
+/// Whether one of `parts` turns some things on and another turns all of them off, or the other way round, as in "the den on and turn off
+/// the lights". "turn off the lights then turn them on" is no accident.
+pub fn is_undone(parts: [Understood]) -> bool {
+    for a in parts {
+        for b in parts {
+            if a.topic == b.topic && a.names.len() > 0 && b.names.len() == 0 && ((a.intent == "on" && b.intent == "off") || (a.intent == "off" && b.intent == "on")) { return true }
+        }
+    }
+    false
 }
 
 /// Whether a later piece of `text`, which was read as `u`, clearly asks for something else, as "hall lights on" does in "lights off in the
@@ -295,23 +359,46 @@ priv fn Reader.keeping(r: Reader, text: str, names: [str]) -> Option<Understood>
     let said = words(text)
     let (_, but) = r.spec.exception(said)
     if but.is_some() { return .None }
+    // "keep the den on turn off the lights" says it the other way round.
+    if said.len() > 0 && r.spec.keep.contains(said[0]) {
+        for i in 2..said.len() {
+            if !r.spec.verbs.contains(said[i]) { continue }
+            let after = hear(r.spec, said[1..i].to_vec(), names)
+            let before = said[i..said.len()].to_vec()
+            let u = r.read(std.text.join(before, " "), names)?
+            if after.names.len() == 0 || u.intent == "ask" || (u.next != "do" && u.next != "confirm") { continue }
+            return .Some(spare(u, after, before, text))
+        }
+    }
     for i in 1..said.len() {
-        if !r.spec.keep.contains(said[i]) { continue }
-        let before = said[0..i].to_vec()
+        let skips = said[i] == "skip"
+        if !skips && !r.spec.keep.contains(said[i]) { continue }
+        // Without the "and" of "turn off the lights and keep the den on".
+        let end: u64 = i
+        while end > 1 && holds([said[end - 1].clone()], ["and", "then", "but"]) { end -= 1 }
+        let before = said[0..end].to_vec()
         let after = hear(r.spec, said[i + 1..said.len()].to_vec(), names)
         if !is_about_things(r.spec, after) { continue }
         let u = r.read(std.text.join(before, " "), names)?
         if u.intent == "ask" || (u.next != "do" && u.next != "confirm") { continue }
-        if leaves_alone(after, before) {
-            u.names = [name.clone() for name in u.names if !after.names.contains(name)]
-            u.except = after.names.clone()
-        } else {
-            u.next = "unclear"
-        }
-        u.text = text.clone()
-        return .Some(u)
+        // "skip the den" is one, and "skip the song" isn't.
+        if skips && !leaves_alone(after, before) { continue }
+        return .Some(spare(u, after, before, text))
     }
     .None
+}
+
+/// `u`, which was read from `before`, without the things that `after` leaves alone.
+priv fn spare(u: Understood, after: Heard, before: [str], text: str) -> Understood {
+    let out = u.clone()
+    if leaves_alone(after, before) {
+        out.names = [name.clone() for name in u.names if !after.names.contains(name)]
+        out.except = after.names.clone()
+    } else {
+        out.next = "unclear"
+    }
+    out.text = text.clone()
+    out
 }
 
 /// Whether what follows a "keep" is about the home. "when I leave for work" isn't.
