@@ -17,6 +17,7 @@ frame plain = <call>*
 
 careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight
 keep = keep|leave|stay|dont|not
+verbs = turn|switch|shut|lock|unlock|open|close|play|pause|stop|skip|resume|set|dim|brighten|raise|lower|make|put|start|run|activate
 except = except|expect|minus|without|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
 specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
 kind lights = light|lights|lamp|lamps
@@ -157,6 +158,10 @@ its {bedtime|dinner time|party time|movie night}
 <mode> {mode|scene|routine} off
 
 [lights on] polite
+{turn|switch} {them|em} on
+{turn|switch} {them|em} {back |all |}on
+
+[lights on] polite
 @massive 5 iot_hue_lighton
 {turn on|switch on|put on|hit|flip on} the {lights|light|lamp|lamps}{| in the <room>}
 {turn on|switch on|put on} the <room> {lights|light|lamp|lamps}
@@ -165,6 +170,10 @@ turn the {<room> |}{lights|light|lamp} on
 light up the <room>
 {give me|i need} some light{| in the <room>}
 {turn on|switch on} the <room> lights {at sunset|at # pm|in the morning|for an hour|when i get home}
+
+[lights off] polite
+{turn|switch} {them|em} off
+{turn|switch} {them|em} {back |all |}off
 
 [lights off] polite
 @massive 5 iot_hue_lightoff

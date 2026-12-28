@@ -50,9 +50,8 @@ pub fn Reader.new(move spec: Spec, move params: bloodtorch.Params<f32>, model: M
 pub fn Reader.open(dir: str) -> Reader needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, SpecError, bloodtorch.safetensors.Error, bloodtorch.Error } {
     let spec = Spec.parse(std.sys.Fs.read_text(std.path.join(dir, "intents.txt"))?)?
     if std.sys.Fs.read_text(std.path.join(dir, LABELS))?.lines() != spec.labels { fail SpecError.TrainAgain }
-    let params = bloodtorch.Params.new<f32>()
-    let model = Model.new(mut params, mut std.rand.seeded(1), spec.labels.len())?
-    bloodtorch.safetensors.decode_into(mut params, std.sys.Fs.read(std.path.join(dir, WEIGHTS))?)?
+    let params = bloodtorch.safetensors.open(std.path.join(dir, WEIGHTS))?
+    let model = Model.saved(mut params, spec.labels.len())?
     Reader.new(spec, params, model)
 }
 
@@ -89,7 +88,7 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
 }
 
 /// Words that say nothing about which things are meant.
-const FILLER: [str; 15] = ["the", "my", "a", "in", "on", "of", "for", "and", "or", "one", "ones", "any", "all", "please", "then"]
+const FILLER: [str; 19] = ["the", "my", "a", "in", "on", "of", "for", "and", "or", "one", "ones", "any", "all", "please", "then", "um", "uh", "er", "erm"]
 
 priv fn is_filler(word: str) -> bool { place(FILLER, word).is_some() }
 
@@ -104,38 +103,112 @@ pub fn is_clear(left_out: Heard, said: [str]) -> bool {
 
 priv fn singular(word: str) -> str { if word.ends_with("s") { word[0..word.len() - 1].clone() } else { word.clone() } }
 
-/// Like `read`, but gives each request in a sentence such as "lock up and turn off the lights". It only splits one if every part is
-/// clear and they differ, so "the kitchen and hall lights" stays whole.
-pub fn Reader.read_all(r: Reader, text: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+/// Like `read`, but gives each request in a sentence such as "lock up and turn off the lights". One of them can be `unclear`, as "arm the
+/// house" is without "stay" or "away". The sentence stays whole if its parts ask for the same thing, as in "the kitchen and hall
+/// lights", or if one makes no sense alone. It's then `unclear` if that part says something the whole doesn't cover.
+pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let text = r.with_and(said, names)?
     let whole = r.read(text, names)?
     let kept = r.keeping(text, names)?
     if kept is .Some(u) { if u.next != "unclear" { return [u.clone()] } }
-    let (asked, parts): (Vec<str>, Vec<Understood>) = (full_requests(r.spec, text, names), [])
-    let pieces = requests(text)
-    if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" {
-        // Kept whole, "turn the lights and the fan off" would lose one of them, and "lights off in the den and hall lights on" the "on".
-        let clash = kept.is_some() || is_opposite(pieces) || is_mixed(r.spec, pieces, names)
-        if asked.len() == 1 {
-            for i in 1..pieces.len() {
-                if !is_request(r.spec, pieces[i], names) { continue }
-                let u = r.read(pieces[i], names)?
-                if (u.next == "do" || u.next == "confirm") && (u.topic != whole.topic || u.intent != whole.intent) { clash = true }
-            }
-        }
-        if clash { whole.next = "unclear" }
-    }
+    let (asked, pieces, parts): (Vec<str>, Vec<str>, Vec<Understood>) = (full_requests(r.spec, text, names), requests(text), [])
+    // "in ten minutes" could be about all of it.
+    let careful = holds(words(text), r.spec.careful)
+    let splits = asked.len() > 1
+    // Kept whole, "turn the lights and the fan off" would lose one of them, and "lights off in the den and hall lights on" the "on".
+    let clash = kept.is_some() || is_opposite(pieces) || is_mixed(r.spec, pieces, names)
     for i in 0..asked.len() {
+        if asked.len() == 1 { break }
         // What follows an exception could be more of it, as in "except the bedroom and kitchen lights".
         let (_, but) = r.spec.exception(words(asked[i]))
-        if but.is_some() && i + 1 < asked.len() { return [whole] }
+        if but.is_some() && i + 1 < asked.len() { splits = false }
         let u = r.read(asked[i], names)?
-        if u.next != "do" && u.next != "confirm" { return [whole] }
-        for other in parts { if other.topic == u.topic && other.intent == u.intent { return [whole] } }
-        // "in ten minutes" could be about all of it.
-        if u.intent != "ask" && holds(words(text), r.spec.careful) { u.next = "confirm" }
+        // "thanks" and the like, but not "den aside".
+        if u.next == "ignore" {
+            if u.names.len() > 0 { clash = true }
+            continue
+        }
+        if u.chance.to_f64() < SURE * 100.0 {
+            splits = false
+            let same = u.topic == whole.topic && u.intent == whole.intent
+            let others = [asked[j].clone() for j in 0..asked.len() if j != i]
+            let odd = hear(r.spec, words(asked[i]), names).unknown.len() > 0
+            if (!same || odd) && says_more(r.spec, asked[i], others, names) { clash = true }
+            continue
+        }
+        if (u.next == "do" || u.next == "confirm") && r.disagrees(u, asked[i], names)? { u.next = "unclear" }
+        if parts.len() > 0 { follow(mut u, parts[parts.len() - 1]) }
+        for other in parts {
+            if other.topic == u.topic && other.intent == u.intent {
+                // The same thing for both is one request, but "the den to 40 and the hall to 60" is two.
+                if other.payload == u.payload { splits = false }
+            }
+        }
+        if careful && u.next == "do" && u.intent != "ask" { u.next = "confirm" }
         parts.push(u)
     }
-    if parts.len() < 2 { [whole] } else { parts }
+    if splits && parts.len() > 1 { return parts }
+    for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
+    if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
+    if clash && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
+    [whole]
+}
+
+/// Whether a later piece of `text`, which was read as `u`, clearly asks for something else, as "hall lights on" does in "lights off in the
+/// den and hall lights on".
+priv fn Reader.disagrees(r: Reader, u: Understood, text: str, names: [str]) -> bool needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let pieces = requests(text)
+    for i in 1..pieces.len() {
+        if !is_request(r.spec, pieces[i], names) { continue }
+        let other = r.read(pieces[i], names)?
+        if (other.next == "do" || other.next == "confirm") && (other.topic != u.topic || other.intent != u.intent) { return true }
+    }
+    false
+}
+
+/// Puts an "and" into "turn off the lights play some music", because speech comes without commas. Only before a word from the `verbs`
+/// list, and only if there's a clear request on each side and the two differ.
+priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let out: Vec<str> = []
+    for piece in requests(text) {
+        let said = words(piece)
+        let from: u64 = 0
+        for i in 1..said.len() {
+            if i <= from || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) { continue }
+            let (left, right) = (r.read(std.text.join(said[from..i].to_vec(), " "), names)?, r.read(std.text.join(said[i..said.len()].to_vec(), " "), names)?)
+            if is_sure(left) && is_sure(right) && (left.topic != right.topic || left.intent != right.intent) {
+                out.push(std.text.join(said[from..i].to_vec(), " "))
+                from = i
+            }
+        }
+        // Nothing to add, so keep the text as they wrote it.
+        if from > 0 { out.push(std.text.join(said[from..said.len()].to_vec(), " ")) } else { out.push(piece.clone()) }
+    }
+    if out.len() == requests(text).len() { text.clone() } else { std.text.join(out, " and ") }
+}
+
+priv fn is_sure(u: Understood) -> bool { u.next != "ignore" && u.intent != "ask" && u.chance.to_f64() >= SURE * 100.0 }
+
+/// Gives "them" in "turn them on" the names from the request before. If that was about another kind of thing, as in "turn off the lights
+/// and lock it", nobody can say what it means.
+pub fn follow(mut u: Understood, before: Understood) {
+    if !holds(words(u.text), ["it", "them"]) || u.names.len() > 0 || (u.next != "do" && u.next != "confirm") { return }
+    if u.topic == before.topic {
+        u.names = before.names.clone()
+        u.except = before.except.clone()
+        u.every = before.every
+        if before.next == "unclear" { u.next = "unclear" }
+    } else {
+        u.next = "unclear"
+    }
+}
+
+/// Whether `part` has words, other than names, numbers and filler, that none of the `others` have.
+pub fn says_more(spec: Spec, part: str, others: [str], names: [str]) -> bool {
+    for word in hear(spec, words(part), names).rest {
+        if !is_filler(word) && number([word.clone()]).is_none() && !holds(words(std.text.join(others.to_vec(), " ")), [word.clone()]) { return true }
+    }
+    false
 }
 
 /// Reads "turn off all the lights, keep the den on" as an exception. Only if what comes before the "keep" is a request already, because

@@ -50,12 +50,14 @@ pub struct Spec {
     pub except: Vec<str>
     /// Words that start one if a request comes before them, such as "keep" in "lights off, keep the den on".
     pub keep: Vec<str>
+    /// Words that can start a second request without an "and".
+    pub verbs: Vec<str>
     /// Places and things a home may not have, which the answer reports unless it has one with that name.
     pub specific: Vec<str>
     /// The words for each kind of thing, so that a request about two kinds isn't taken for one.
     pub kinds: Vec<(str, Vec<str>)>
     /// Every word in the phrases for things the home can do.
-    pub vocabulary: Vec<str>
+    pub vocabulary: Set<str>
 }
 
 pub const IGNORE: str = "ignore"
@@ -78,7 +80,7 @@ priv fn fill(text: str, lists: [(str, str)]) -> str {
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], specific: [], kinds: [], vocabulary: [] }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], kinds: [], vocabulary: Set.new<str>() }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
     let lines = text.lines()
@@ -120,6 +122,8 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                 s.except = value.split("|")
             } else if name == "keep" {
                 s.keep = value.split("|")
+            } else if name == "verbs" {
+                s.verbs = value.split("|")
             } else if name.starts_with("kind ") {
                 s.kinds.push((name[5..name.len()].trim(), value.split("|")))
             } else if name == "specific" {
@@ -143,13 +147,13 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
         s.learn_words(g.frame)
         for way in g.ways { s.learn_words(way) }
     }
-    for phrases in [s.careful.clone(), s.every.clone(), s.except.clone(), s.keep.clone(), FILLER.to_vec(), STILL.to_vec()] { for phrase in phrases { s.learn_words(phrase) } }
+    for phrases in [s.careful.clone(), s.every.clone(), s.keep.clone(), FILLER.to_vec(), STILL.to_vec()] { for phrase in phrases { s.learn_words(phrase) } }
     for values in s.values.clone() { for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_words(phrase) } } } }
     s
 }
 
 priv fn Spec.learn_words(mut s: Spec, text: str) {
-    for word in words(text) { if !s.vocabulary.contains(word) { s.vocabulary.push(word.clone()) } }
+    for word in words(text) { let _ = s.vocabulary.insert(word.clone()) }
 }
 
 /// `said` up to where an exception starts, and what follows that, if there is one.

@@ -25,6 +25,22 @@ pub fn Model.new(mut params: bloodtorch.Params<f32>, mut rng: std.rand.Rng, labe
     }
 }
 
+/// Finds the layers in weights that `train` saved. It doesn't start from `Model.new`, because making up a million random numbers to
+/// overwrite takes longer than everything else at the start.
+pub fn Model.saved(mut params: bloodtorch.Params<f32>, labels: u64) -> Model fails { bloodtorch.Error } {
+    let model = Model {
+        words: bloodtorch.nn.EmbeddingBag { table: params.named("words.weight")? }
+        mix: bloodtorch.nn.Linear { weight: params.named("mix.weight")?, bias: params.named("mix.bias")? }
+        label: bloodtorch.nn.Linear { weight: params.named("label.weight")?, bias: params.named("label.bias")? }
+    }
+    let shapes: Vec<(bloodtorch.Param, Vec<u64>)> = [(model.words.table, [IDS, SIZE]), (model.mix.weight, [HIDDEN, SIZE]), (model.mix.bias, [HIDDEN]), (model.label.weight, [labels, HIDDEN]), (model.label.bias, [labels])]
+    for (param, shape) in shapes {
+        if params.value(param).shape().to_vec() != shape { fail .Mismatch { left: params.value(param).shape().to_vec(), right: shape.clone() } }
+    }
+    params.make_table(model.words.table)
+    model
+}
+
 /// The scores of each label, a row for each command.
 pub fn Model.forward(m: Model, mut t: bloodtorch.Tape<f32>, params: bloodtorch.Params<f32>, move commands: Vec<Vec<u64>>) -> bloodtorch.Var needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let mean = m.words.forward(mut t, params, move commands)?
