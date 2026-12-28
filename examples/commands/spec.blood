@@ -68,6 +68,16 @@ pub struct Spec {
     pub common: Set<str>
     /// Words that make a sentence a question, such as "will the" and "why".
     pub question: Vec<str>
+    /// Words that take something back, such as "wait" and "make that".
+    pub undo: Vec<str>
+    /// Words that are a whole request by themselves, such as "pause".
+    pub alone: Vec<str>
+    /// For each label, lists of words. It needs one out of every list.
+    pub needs: Vec<Vec<Vec<str>>>
+    /// For each label, whether any words will do, as in the name of a scene.
+    pub any: Vec<bool>
+    /// For each label, whether two different payloads in one request make it unclear.
+    pub one: Vec<bool>
 }
 
 /// Words for something that was named before, which have a rule of their own.
@@ -93,7 +103,7 @@ priv fn fill(text: str, lists: [(str, str)]) -> str {
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [] }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], any: [], one: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
     let lines = text.lines()
@@ -117,6 +127,9 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                     s.cannot.push(false)
                     s.values.push([])
                     s.own.push(Set.new<str>())
+                    s.needs.push([])
+                    s.any.push(false)
+                    s.one.push(false)
                     s.labels.len() - 1
                 }
             }
@@ -140,6 +153,10 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                 s.verbs = value.split("|")
             } else if name == "some" {
                 s.some = value.split("|")
+            } else if name == "undo" {
+                s.undo = value.split("|")
+            } else if name == "alone" {
+                s.alone = value.split("|")
             } else if name == "question" {
                 s.question = value.split("|")
             } else if name == "here" {
@@ -232,6 +249,12 @@ priv fn Spec.setting(mut s: Spec, line: str, n: u64) fails { SpecError } {
         s.confirm[label] = true
     } else if line == "@cannot" {
         s.cannot[label] = true
+    } else if line == "@any" {
+        s.any[label] = true
+    } else if line == "@one" {
+        s.one[label] = true
+    } else if parts[0] == "@needs" && parts.len() > 1 {
+        s.needs[label].push(line[6..line.len()].trim().split("|"))
     } else if line == "@massive-rest" {
         s.public_rest = .Some(label)
     } else if parts[0] == "@massive" && parts.len() >= 3 {
@@ -276,9 +299,28 @@ priv fn is_celsius(n: u64, said: [str]) -> bool {
     (n >= 16 && n <= 28) || (n >= 7 && n <= 35 && holds(said, ["celsius", "centigrade", "c", "${n}c"]))
 }
 
+/// Whether the `@words` of `label` give two different payloads, as "stay" and "away" do. The "blue" in "sky blue" isn't one if "sky blue"
+/// comes first in the file.
+priv fn Spec.has_two(s: Spec, label: u64, said: [str]) -> bool {
+    let left = " ${std.text.join(said.to_vec(), " ")} "
+    let found = ""
+    for v in s.values[label] {
+        if v is .Words { phrases, json } {
+            for phrase in phrases {
+                if !left.contains(" $phrase ") { continue }
+                left = left.replace(" $phrase ", " ")
+                if !found.is_empty() && found != json { return true }
+                found = json.clone()
+            }
+        }
+    }
+    false
+}
+
 /// The payload `label` needs, out of `said`: `{}` if it needs none, and `.None` if it needs one that isn't there.
 pub fn Spec.payload(s: Spec, label: u64, said: [str]) -> Option<str> {
     if s.values[label].len() == 0 { return .Some("{}") }
+    if s.one[label] && s.has_two(label, said) { return .None }
     for v in s.values[label] {
         match v {
             .Number { key, low, high, fahrenheit } => {

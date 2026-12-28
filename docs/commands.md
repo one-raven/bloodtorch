@@ -14,7 +14,7 @@ blood build commands.main -o ./commands-model
  {"topic":"thermostat","intent":"set","payload":{"degrees":68},"names":["guest bedroom"],"except":[],"unknown":[],"all":false,"text":"set the guest bedroom to 68","chance":99,"next":"do"}]
 ```
 
-The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 70 millionths of a second on an M4 Max.
+The model starts from nothing, with no pre-trained model underneath and no code but Blood. It has about a million weights, which take 4 MB, and reads a command in about 90 millionths of a second on an M4 Max.
 
 ## What `next` means
 
@@ -51,6 +51,15 @@ It works without commas too, as speech comes: "keep the bedroom on turn off the 
 | "turn off the lights in the", cut off | `unclear` |
 | "will the lights turn off?" | `unclear`, from your `question` list, unless the label is an `ask` one |
 
+## Too little to act on
+
+A request needs something to do and something to do it to. "The lights", "a little", "seventy" and "the fridge" are `unclear`, however sure the model is, because it always picks some label. Words in your `alone` list, such as "pause", are enough by themselves.
+
+- **`@needs arm|alarm`** under a label makes it `unclear` without one of those words. Use it where a mistake is costly: "stay put" once armed an alarm.
+- **`@one`** makes a label `unclear` if two of its `@words` payloads come up, as in "arm the house away or stay".
+- **Taken back:** "no", "wait", "make that" and others from your `undo` list make a request `unclear` if they come after its first word. So does "the den lights uh kitchen", where the "uh" may be a correction.
+- **A clock time is never a value.** "All the lights at ten" is `unclear`, and not 10 percent.
+
 ## Several requests at once
 
 "Lock up and turn off the lights" gives two answers, and each has its own `next`. One can be `unclear` while the other is `do`: "arm the house and turn off the lights" has to ask about staying or leaving, if the home's alarm needs that, but not about the lights.
@@ -58,7 +67,7 @@ It works without commas too, as speech comes: "keep the bedroom on turn off the 
 - **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
-- **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 4 of 2,974 real requests this way or at an "and", all of them rightly.
+- **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
 - **`careful` words** count for every part, so each one that would change something needs a yes.
 
@@ -86,6 +95,8 @@ specific = <room>|coffee maker
 some = half the|some lights
 here = here|this room
 question = will the|why
+undo = no|wait|make that
+alone = pause|brighter
 kind lights = light|lights|lamp
 
 [lights off] polite
@@ -104,10 +115,11 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question, **`undo`** ones that take it back, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
 - **Teach each label its everyday words.** If `lights brighter` has no phrase with "raise", then "raise the lights" gets `"unknown":["raise"]`, even though the label is right.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
+- **`@any`** is for labels where any words will do, such as scenes, which people ask for by name.
 - **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.
 - **`@massive 5 iot_hue_lightoff`** also learns from MASSIVE's requests with that intent, 5 times each. `@massive-rest` gives a label to all the ones no other label takes.
 
@@ -139,11 +151,11 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,722 (96.6%) | 125 | 44 |
-| 138 written for this, some of them indirect | 132 | 7 | 3 |
+| 2,818 requests by real people, from MASSIVE | 2,723 (96.6%) | 143 | 38 |
+| 138 written for this, some of them indirect | 130 | 11 | 5 |
 
 - **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 178 of 179 like these, but 44 of 50 written after its phrases were finished. Expect something nearer to that.
+- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 177 of 179 like these, but 44 of 50 written after its phrases were finished. Expect something nearer to that.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 
 ## How it works
