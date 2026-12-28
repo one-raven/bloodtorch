@@ -103,45 +103,45 @@ pub fn Grads.get_view<T>(g: Grads<T>, v: Var) -> Option<view Tensor<T>> from { g
     g.each.get_view(v.id)
 }
 
-pub fn Tape.new<T: Element + Num + Float>() -> Tape<T> { Tape { nodes: [], picks: [] } }
+pub fn Tape.new<T: Element + std.Storable + Num + Float>() -> Tape<T> { Tape { nodes: [], picks: [] } }
 
-priv fn Tape.push<T: Element>(mut t: Tape<T>, move value: Tensor<T>, move op: Op<T>) -> Var {
+priv fn Tape.push<T: Element + std.Storable>(mut t: Tape<T>, move value: Tensor<T>, move op: Op<T>) -> Var {
     let tracked = t.tracks(op)
     t.nodes.push(Node { value, op, tracked })
     Var { id: t.nodes.len() - 1 }
 }
 
 /// Puts a value on the tape that needs a gradient, such as a parameter.
-pub fn Tape.leaf<T: Element>(mut t: Tape<T>, move value: Tensor<T>) -> Var { t.push(move value, .Leaf) }
+pub fn Tape.leaf<T: Element + std.Storable>(mut t: Tape<T>, move value: Tensor<T>) -> Var { t.push(move value, .Leaf) }
 
 /// Puts a value on the tape that needs no gradient, such as a batch of training data. `backward`
 /// skips the work it would take.
-pub fn Tape.constant<T: Element>(mut t: Tape<T>, move value: Tensor<T>) -> Var { t.push(move value, .Constant) }
+pub fn Tape.constant<T: Element + std.Storable>(mut t: Tape<T>, move value: Tensor<T>) -> Var { t.push(move value, .Constant) }
 
 pub fn Tape.value<T>(t: Tape<T>, v: Var) -> view Tensor<T> from { t } { t.nodes[v.id].value }
 
-pub fn Tape.add<T: Element + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.add<T: Element + std.Storable + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(a).add(t.value(b))?
     t.push(move out, .Add { a, b })
 }
 
-pub fn Tape.sub<T: Element + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.sub<T: Element + std.Storable + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(a).sub(t.value(b))?
     t.push(move out, .Sub { a, b })
 }
 
-pub fn Tape.mul<T: Element + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.mul<T: Element + std.Storable + Num>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(a).mul(t.value(b))?
     t.push(move out, .Mul { a, b })
 }
 
-pub fn Tape.div<T: Element + Num + Float>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.div<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(a).div(t.value(b))?
     t.push(move out, .Div { a, b })
 }
 
 /// The matrix product. Both operands need at least two dimensions.
-pub fn Tape.matmul<T: Element + Num + Precision>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+pub fn Tape.matmul<T: Element + std.Storable + Num + Precision>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let (x, y) = (t.value(a), t.value(b))
     if x.rank() < 2 || y.rank() < 2 { fail Error.MatMul { left: x.shape().to_vec(), right: y.shape().to_vec() } }
     let out = x.matmul(y)?
@@ -149,101 +149,101 @@ pub fn Tape.matmul<T: Element + Num + Precision>(mut t: Tape<T>, a: Var, b: Var)
 }
 
 /// The matrix product of `a` and the transpose of `b`, without a transposed copy. Both are matrices.
-pub fn Tape.matmul_transposed<T: Element + Num + Precision>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+pub fn Tape.matmul_transposed<T: Element + std.Storable + Num + Precision>(mut t: Tape<T>, a: Var, b: Var) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let (x, y) = (t.value(a), t.value(b))
     if x.rank() != 2 || y.rank() != 2 { fail Error.MatMul { left: x.shape().to_vec(), right: y.shape().to_vec() } }
     let out = x.view().matmul(y.view().transpose(0, 1)?)?
     t.push(move out, .MatMulTransposed { a, b })
 }
 
-pub fn Tape.scale<T: Element + Num>(mut t: Tape<T>, x: Var, by: T) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.scale<T: Element + std.Storable + Num>(mut t: Tape<T>, x: Var, by: T) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).mul_scalar(by)
     t.push(move out, .Scale { x, by: Element.to_copy(by) })
 }
 
-pub fn Tape.relu<T: Element + Num>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.relu<T: Element + std.Storable + Num>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).relu()
     t.push(move out, .Relu { x })
 }
 
-pub fn Tape.sigmoid<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.sigmoid<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).sigmoid()
     t.push(move out, .Sigmoid { x })
 }
 
-pub fn Tape.tanh<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.tanh<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).tanh()
     t.push(move out, .Tanh { x })
 }
 
-pub fn Tape.exp<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.exp<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).exp()
     t.push(move out, .Exp { x })
 }
 
-pub fn Tape.ln<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.ln<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).ln()
     t.push(move out, .Ln { x })
 }
 
-pub fn Tape.sqrt<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.sqrt<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).sqrt()
     t.push(move out, .Sqrt { x })
 }
 
 /// Adds up `dims`, which stay in the shape with size 1. No `dims` means all of them.
-pub fn Tape.sum<T: Element + Num>(mut t: Tape<T>, x: Var, dims: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.sum<T: Element + std.Storable + Num>(mut t: Tape<T>, x: Var, dims: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).sum(dims, .Keep)?
     t.push(move out, .Sum { x, dims: dims.to_vec() })
 }
 
 /// The mean over `dims`, which stay in the shape with size 1.
-pub fn Tape.mean<T: Element + Num + Float>(mut t: Tape<T>, x: Var, dims: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.mean<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var, dims: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
     let total = t.sum(x, dims)?
     let count = t.value(x).len().to_f64() / t.value(total).len().to_f64()
     t.scale(total, Num.from_f64<T>(1.0 / count))
 }
 
-pub fn Tape.reshape<T: Element>(mut t: Tape<T>, x: Var, shape: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.reshape<T: Element + std.Storable>(mut t: Tape<T>, x: Var, shape: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).view().reshape(shape)?.to_tensor()
     t.push(move out, .Reshape { x })
 }
 
-pub fn Tape.transpose<T: Element>(mut t: Tape<T>, x: Var, a: i64, b: i64) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.transpose<T: Element + std.Storable>(mut t: Tape<T>, x: Var, a: i64, b: i64) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).view().transpose(a, b)?.to_tensor()
     t.push(move out, .Transpose { x, a, b })
 }
 
-pub fn Tape.log_softmax<T: Element + Num + Float>(mut t: Tape<T>, x: Var, dim: i64) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.log_softmax<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var, dim: i64) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).log_softmax(dim)?
     t.push(move out, .LogSoftmax { x, dim })
 }
 
 /// Picks one element along `dim` for each entry of `index`.
-pub fn Tape.gather<T: Element>(mut t: Tape<T>, x: Var, dim: i64, move index: Tensor<i64>) -> Var fails { Error } {
+pub fn Tape.gather<T: Element + std.Storable>(mut t: Tape<T>, x: Var, dim: i64, move index: Tensor<i64>) -> Var fails { Error } {
     let out = t.value(x).view().gather(dim, index.view())?
     t.push(move out, .Gather { x, dim, index })
 }
 
 /// For each bag, the mean of the rows of `table` it names. An empty bag gives zeros.
-pub fn Tape.embedding_bag<T: Element + Num + Float>(mut t: Tape<T>, table: Var, move bags: Vec<Vec<u64>>) -> Var fails { Error } {
+pub fn Tape.embedding_bag<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, table: Var, move bags: Vec<Vec<u64>>) -> Var fails { Error } {
     let out = t.value(table).embedding_bag(bags)?
     t.push(move out, .EmbeddingBag { table, bags })
 }
 
 /// The given rows of `x`, in order. A row can come up more than once.
-pub fn Tape.index_select<T: Element>(mut t: Tape<T>, x: Var, move rows: Vec<u64>) -> Var fails { Error } {
+pub fn Tape.index_select<T: Element + std.Storable>(mut t: Tape<T>, x: Var, move rows: Vec<u64>) -> Var fails { Error } {
     let out = t.value(x).view().index_select(0, rows)?
     t.push(move out, .IndexSelect { x, rows })
 }
 
-pub fn Tape.gelu<T: Element + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
+pub fn Tape.gelu<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var) -> Var needs { std.tasks.Tasks } {
     let out = t.value(x).gelu()
     t.push(move out, .Gelu { x })
 }
 
 /// `Tensor.conv2d`: slides each filter in `weight` over the images.
-pub fn Tape.conv2d<T: Element + Num + Precision>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, stride: u64, padding: u64) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+pub fn Tape.conv2d<T: Element + std.Storable + Num + Precision>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, stride: u64, padding: u64) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let images = t.value(x).shape().to_vec()
     let p = filters(images, t.value(weight).shape(), t.value(bias).shape(), stride, padding)?
     let g = grid_of(p, images)?
@@ -253,20 +253,20 @@ pub fn Tape.conv2d<T: Element + Num + Precision>(mut t: Tape<T>, x: Var, weight:
 }
 
 /// The largest number in each patch, `size` wide with one every `stride` places.
-pub fn Tape.max_pool2d<T: Element + Num>(mut t: Tape<T>, x: Var, size: u64, stride: u64) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.max_pool2d<T: Element + std.Storable + Num>(mut t: Tape<T>, x: Var, size: u64, stride: u64) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).max_pool2d(size, stride)?
     t.push(move out, .MaxPool { x, patches: Patches { size, stride } })
 }
 
 /// `View.layer_norm`, with a `weight` and `bias` as long as each run.
-pub fn Tape.layer_norm<T: Element + Num + Float>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, epsilon: f64) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.layer_norm<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, x: Var, weight: Var, bias: Var, epsilon: f64) -> Var needs { std.tasks.Tasks } fails { Error } {
     let out = t.value(x).view().layer_norm(epsilon, t.value(weight).as_slice(), t.value(bias).as_slice())?
     t.push(move out, .LayerNorm { x, weight, bias, epsilon })
 }
 
 /// `nn.attend` for several texts at once, laid end to end. `lengths` says how many words each has, and
 /// words only see their own text. `q`, `k`, `v` and the result have a row for each word.
-pub fn Tape.attend<T: Element + Num + Float + Precision>(mut t: Tape<T>, q: Var, k: Var, v: Var, heads: u64, lengths: [u64]) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+pub fn Tape.attend<T: Element + std.Storable + Num + Float + Precision>(mut t: Tape<T>, q: Var, k: Var, v: Var, heads: u64, lengths: [u64]) -> Var needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let shape = t.value(v).shape().to_vec()
     let scale = Num.from_f64<T>(1.0 / (shape[1] / heads).to_f64().sqrt())
     let weights: Vec<Tensor<T>> = []
@@ -284,12 +284,12 @@ pub fn Tape.attend<T: Element + Num + Float + Precision>(mut t: Tape<T>, q: Var,
 }
 
 /// One text's rows of `x`, as `heads x words x numbers`.
-priv fn split<T: Element>(x: Tensor<T>, from: u64, words: u64, heads: u64) -> View<T> fails { Error } {
+priv fn split<T: Element + std.Storable>(x: Tensor<T>, from: u64, words: u64, heads: u64) -> View<T> fails { Error } {
     x.view().slice(0, from, from + words, 1)?.reshape([words.to_i64(), heads.to_i64(), -1])?.transpose(0, 1)?
 }
 
 /// Undoes `split`, adding a row for each word to `out`.
-priv fn join<T: Element>(mut out: Vec<T>, x: Tensor<T>) {
+priv fn join<T: Element + std.Storable>(mut out: Vec<T>, x: Tensor<T>) {
     let (heads, words, size) = (x.shape()[0], x.shape()[1], x.shape()[2])
     for word in 0..words {
         for head in 0..heads {
@@ -300,7 +300,7 @@ priv fn join<T: Element>(mut out: Vec<T>, x: Tensor<T>) {
 }
 
 /// The mean cross-entropy between rows of scores and the class each row should have.
-pub fn Tape.cross_entropy<T: Element + Num + Float>(mut t: Tape<T>, scores: Var, classes: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.cross_entropy<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, scores: Var, classes: [i64]) -> Var needs { std.tasks.Tasks } fails { Error } {
     let index = Tensor.from_vec(classes.to_vec(), [classes.len(), 1])?
     let logs = t.log_softmax(scores, 1)?
     let picked = t.gather(logs, 1, move index)?
@@ -309,14 +309,14 @@ pub fn Tape.cross_entropy<T: Element + Num + Float>(mut t: Tape<T>, scores: Var,
 }
 
 /// The mean of the squared differences.
-pub fn Tape.mse<T: Element + Num + Float>(mut t: Tape<T>, got: Var, want: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
+pub fn Tape.mse<T: Element + std.Storable + Num + Float>(mut t: Tape<T>, got: Var, want: Var) -> Var needs { std.tasks.Tasks } fails { Error } {
     let d = t.sub(got, want)?
     let square = t.mul(d, d)?
     t.mean(square, [])?
 }
 
 /// Works back from `result`, which holds one element, to the gradient of every value behind it.
-pub fn Tape.backward<T: Element + Num + Float + Precision>(t: Tape<T>, result: Var) -> Grads<T> needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+pub fn Tape.backward<T: Element + std.Storable + Num + Float + Precision>(t: Tape<T>, result: Var) -> Grads<T> needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let last = t.value(result)
     if last.len() != 1 { fail Error.Count { expected: 1, actual: last.len() } }
     let grads: Grads<T> = Grads { each: Map.new(), picks: t.picks.clone() }
@@ -333,7 +333,7 @@ pub fn Tape.backward<T: Element + Num + Float + Precision>(t: Tape<T>, result: V
 }
 
 /// Adds one node's share to the gradient of each of its operands.
-priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g: Tensor<T>, mut grads: Grads<T>) needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+priv fn Tape.spread<T: Element + std.Storable + Num + Float + Precision>(t: Tape<T>, id: u64, g: Tensor<T>, mut grads: Grads<T>) needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let out = t.nodes[id].value
     match t.nodes[id].op {
         .Leaf => {}
@@ -365,9 +365,9 @@ priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g
             if t.nodes[b.id].tracked { grads.accumulate(t, b, g.view().transpose(0, 1)?.matmul(t.value(a).view())?)? }
         }
         .Scale { x, by } => grads.accumulate(t, x, g.mul_scalar(by))?
-        .Relu { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => if Num.lt(Num.zero<T>(), y) { Element.to_copy(d) } else { Num.zero<T>() } }?)?
-        .Sigmoid { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => Num.mul(d, Num.mul(y, Num.sub(Num.one<T>(), y))) }?)?
-        .Tanh { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => Num.mul(d, Num.sub(Num.one<T>(), Num.mul(y, y))) }?)?
+        .Relu { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => back_relu(d, y) }?)?
+        .Sigmoid { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => back_sigmoid(d, y) }?)?
+        .Tanh { x } => grads.accumulate(t, x, g.view().zip(out.view()) { d, y => back_tanh(d, y) }?)?
         .Exp { x } => grads.accumulate(t, x, g.mul(out)?)?
         .Ln { x } => grads.accumulate(t, x, g.div(t.value(x))?)?
         .Sqrt { x } => grads.accumulate(t, x, g.div(out.add(out)?)?)?
@@ -429,7 +429,7 @@ priv fn Tape.spread<T: Element + Num + Float + Precision>(t: Tape<T>, id: u64, g
 }
 
 /// Adds `g` to the gradient of `v`, first undoing any broadcasting `v` went through.
-priv fn Grads.accumulate<T: Element + Num>(mut grads: Grads<T>, t: Tape<T>, v: Var, move g: Tensor<T>) needs { std.tasks.Tasks } fails { Error } {
+priv fn Grads.accumulate<T: Element + std.Storable + Num>(mut grads: Grads<T>, t: Tape<T>, v: Var, move g: Tensor<T>) needs { std.tasks.Tasks } fails { Error } {
     if !t.nodes[v.id].tracked { return }
     let own = if g.shape() == t.value(v).shape() { g } else { g.sum_to(t.value(v).shape())? }
     let total = if grads.each.get_view(v.id) is .Some(so_far) { so_far.add(own)? } else { own }
@@ -437,7 +437,7 @@ priv fn Grads.accumulate<T: Element + Num>(mut grads: Grads<T>, t: Tape<T>, v: V
 }
 
 /// The reverse of `gather`: zeros of `shape`, plus each element of `src` at the place `index` names.
-pub fn scatter_add<T: Element + Num>(shape: [u64], dim: i64, index: View<i64>, src: Tensor<T>) -> Tensor<T> fails { Error } {
+pub fn scatter_add<T: Element + std.Storable + Num>(shape: [u64], dim: i64, index: View<i64>, src: Tensor<T>) -> Tensor<T> fails { Error } {
     let d = layout.dim(dim, shape.len())?
     if index.shape() != src.shape() || index.rank() != shape.len() { fail .Mismatch { left: index.shape().to_vec(), right: src.shape().to_vec() } }
     let out = Tensor.zeros<T>(shape)
@@ -454,3 +454,8 @@ pub fn scatter_add<T: Element + Num>(shape: [u64], dim: i64, index: View<i64>, s
     }
     out
 }
+
+// The gradients of single numbers, where `d` is the result's gradient and `y` the result.
+@inline priv fn back_relu<T: Element + std.Storable + Num>(d: T, y: T) -> T from {} { if Num.lt(Num.zero<T>(), y) { Element.to_copy(d) } else { Num.zero<T>() } }
+@inline priv fn back_sigmoid<T: Element + std.Storable + Num>(d: T, y: T) -> T from {} { Num.mul(d, Num.mul(y, Num.sub(Num.one<T>(), y))) }
+@inline priv fn back_tanh<T: Element + std.Storable + Num>(d: T, y: T) -> T from {} { Num.mul(d, Num.sub(Num.one<T>(), Num.mul(y, y))) }

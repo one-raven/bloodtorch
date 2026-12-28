@@ -324,7 +324,7 @@ pub fn Params.new(mut g: Gpu, from: bloodtorch.Params<f32>) -> Params needs { Sy
     for i in 0..from.len() {
         let x = from.value(from.at(i))
         values.push(g.keep(x.as_slice(), x.shape()[x.rank() - 1])?)
-        tables.push(from.tables[i])
+        tables.push(from.is_table(from.at(i)))
     }
     Params { values, tables }
 }
@@ -335,13 +335,13 @@ pub fn Params.take(mut g: Gpu, mut from: bloodtorch.Params<f32>) -> Params needs
     for i in 0..from.len() {
         let x = from.value(from.at(i))
         values.push(g.keep(x.as_slice(), x.shape()[x.rank() - 1])?)
-        tables.push(from.tables[i])
+        tables.push(from.is_table(from.at(i)))
         from.clear(from.at(i))
     }
     Params { values, tables }
 }
 
-pub fn Params.value(p: Params, of: bloodtorch.Param) -> Array { p.values[of.id] }
+pub fn Params.value(p: Params, of: bloodtorch.Param) -> Array { p.values[of.index()] }
 
 /// Copies every weight back, after training.
 pub fn Params.read_into(p: Params, mut g: Gpu, mut to: bloodtorch.Params<f32>) needs { Sys } fails { Error, bloodtorch.Error } {
@@ -356,14 +356,14 @@ pub fn Params.read_into(p: Params, mut g: Gpu, mut to: bloodtorch.Params<f32>) n
 pub fn Params.to_tape(p: Params) -> Tape { Tape { nodes: [Node { value, op: .Leaf, tracked: true } for value in p.values], picks: [] } }
 
 /// Where a tape made by `Params.to_tape` keeps this weight.
-pub fn Tape.param(t: Tape, p: bloodtorch.Param) -> Var { Var { id: p.id } }
+pub fn Tape.param(t: Tape, p: bloodtorch.Param) -> Var { Var { id: p.index() } }
 
 /// The vectors of a table's rows `ids`, like `nn.Embedding`. A tape can only use each table once.
 pub fn Tape.embed(mut t: Tape, mut g: Gpu, table: bloodtorch.Param, ids: [u64]) -> Var needs { Sys } fails { Error } {
     for p in t.picks { assert p.param != table }
     let bags: Vec<Vec<u64>> = [ids.to_vec()]
     let rows = bloodtorch.nn.distinct(mut bags)
-    let used = g.take(t.nodes[table.id].value, rows)?
+    let used = g.take(t.nodes[table.index()].value, rows)?
     let values = t.push(used, .Leaf)
     t.picks.push(Pick { param: table, rows, values })
     t.take(mut g, values, bags[0].clone())?
@@ -406,7 +406,7 @@ pub fn Adam.step(mut o: Adam, mut g: Gpu, params: Params, grads: Grads) needs { 
     }
     for p in grads.picks {
         let .Some(by) = grads.get(p.values) else { continue }
-        let i = p.param.id
+        let i = p.param.index()
         settings[0] = by.cols.to_u32()
         let small = [r.to_u32() for r in p.rows]
         let rows = upload_ids(mut g, small)?

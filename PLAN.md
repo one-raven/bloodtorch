@@ -2,7 +2,7 @@
 
 A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, or 99.44% with convolution, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. GLiDE, DistilBERT and the convolution model also run on a Mac's GPU.
 
-Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21 (pre-alpha, so expect breaking changes).
+Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21. The project now uses Blood 0.0.25 (pre-alpha, so expect breaking changes); timed in turns on the same Mac, the two versions ran at the same speed to within the noise.
 
 ## Size of the original
 

@@ -4,6 +4,9 @@ namespace bloodtorch
 @derive(Copy, Eq)
 pub struct Param { priv id: u64 }
 
+/// Which one it is, counting from 0 in the order they were added.
+pub fn Param.index(p: Param) -> u64 { p.id }
+
 /// Every trainable tensor of a model, by name. Layers hold a `Param` and the values live here, so
 /// optimizers and files can reach all of them.
 pub struct Params<T> {
@@ -13,9 +16,9 @@ pub struct Params<T> {
     priv tables: Vec<bool>
 }
 
-pub fn Params.new<T: Element>() -> Params<T> { Params { names: [], values: [], tables: [] } }
+pub fn Params.new<T: Element + std.Storable>() -> Params<T> { Params { names: [], values: [], tables: [] } }
 
-pub fn Params.add<T: Element>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param {
+pub fn Params.add<T: Element + std.Storable>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param {
     p.names.push(name.clone())
     p.values.push(move value)
     p.tables.push(false)
@@ -24,7 +27,7 @@ pub fn Params.add<T: Element>(mut p: Params<T>, name: str, move value: Tensor<T>
 
 /// Adds a matrix that each step uses only a few rows of, such as one vector per word. Read it with
 /// `Tape.pick_rows`. Tapes don't copy the rest of it, and optimizers leave the rest alone.
-pub fn Params.add_table<T: Element>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param requires value.rank() == 2 {
+pub fn Params.add_table<T: Element + std.Storable>(mut p: Params<T>, name: str, move value: Tensor<T>) -> Param requires value.rank() == 2 {
     let param = p.add(name, move value)
     p.tables[param.id] = true
     param
@@ -32,6 +35,9 @@ pub fn Params.add_table<T: Element>(mut p: Params<T>, name: str, move value: Ten
 
 /// Makes a matrix that's already here a table, as if `add_table` had added it.
 pub fn Params.make_table<T>(mut p: Params<T>, of: Param) requires p.value(of).rank() == 2 { p.tables[of.id] = true }
+
+/// Whether it's a table, as `add_table` makes.
+pub fn Params.is_table<T>(p: Params<T>, of: Param) -> bool { p.tables[of.id] }
 
 /// Drops every parameter whose name starts with `prefix`. Any `Param` from before no longer counts.
 pub fn Params.drop<T>(mut p: Params<T>, prefix: str) {
@@ -58,7 +64,7 @@ pub fn Params.element_count<T>(p: Params<T>) -> u64 {
 pub fn Params.value<T>(p: Params<T>, of: Param) -> view Tensor<T> from { p } { p.values[of.id] }
 
 /// A new tape that starts with a copy of every parameter, except that tables are left empty.
-pub fn Params.to_tape<T: Element + Num + Float>(p: Params<T>) -> Tape<T> needs { std.tasks.Tasks } {
+pub fn Params.to_tape<T: Element + std.Storable + Num + Float>(p: Params<T>) -> Tape<T> needs { std.tasks.Tasks } {
     let t = Tape.new<T>()
     for i in 0..p.values.len() {
         let _ = if p.tables[i] { t.constant(Tensor.zeros<T>([0, p.values[i].shape()[1]])) } else { t.leaf(p.values[i].view().to_tensor()) }
@@ -68,7 +74,7 @@ pub fn Params.to_tape<T: Element + Num + Float>(p: Params<T>) -> Tape<T> needs {
 
 /// Puts the given rows of a table on the tape, in order. The rows have to be different from each
 /// other, and a tape can only pick from each table once.
-pub fn Tape.pick_rows<T: Element>(mut t: Tape<T>, params: Params<T>, table: Param, move rows: Vec<u64>) -> Var fails { Error } {
+pub fn Tape.pick_rows<T: Element + std.Storable>(mut t: Tape<T>, params: Params<T>, table: Param, move rows: Vec<u64>) -> Var fails { Error } {
     assert params.tables[table.id]
     for p in t.picks { assert p.param != table }
     let values = t.leaf(params.values[table.id].view().index_select(0, rows)?)
@@ -91,13 +97,13 @@ pub fn Params.named<T>(p: Params<T>, name: str) -> Param fails { Error } {
 pub fn Params.at<T>(p: Params<T>, i: u64) -> Param requires i < p.values.len() { Param { id: i } }
 
 /// Swaps a matrix's rows and columns, and frees the old copy.
-pub fn Params.turn<T: Element>(mut p: Params<T>, of: Param) needs { std.tasks.Tasks } fails { Error } {
+pub fn Params.turn<T: Element + std.Storable>(mut p: Params<T>, of: Param) needs { std.tasks.Tasks } fails { Error } {
     let turned = p.values[of.id].view().transpose(0, 1)?.to_tensor()
     p.values[of.id] = move turned
 }
 
 /// Replaces a parameter's values. The shape has to stay the same.
-pub fn Params.set<T: Element>(mut p: Params<T>, of: Param, move value: Tensor<T>) fails { Error } {
+pub fn Params.set<T: Element + std.Storable>(mut p: Params<T>, of: Param, move value: Tensor<T>) fails { Error } {
     if value.shape() != p.values[of.id].shape() {
         fail .Mismatch { left: p.values[of.id].shape().to_vec(), right: value.shape().to_vec() }
     }
@@ -105,7 +111,7 @@ pub fn Params.set<T: Element>(mut p: Params<T>, of: Param, move value: Tensor<T>
 }
 
 /// Frees a parameter's values, for when they've been copied somewhere else. It keeps its name and place, with nothing in it.
-pub fn Params.clear<T: Element + Num>(mut p: Params<T>, of: Param) { p.values[of.id] = Tensor.zeros<T>([0]) }
+pub fn Params.clear<T: Element + std.Storable + Num>(mut p: Params<T>, of: Param) { p.values[of.id] = Tensor.zeros<T>([0]) }
 
 /// A parameter's elements, to change in place.
 pub fn Params.as_mut_slice<T>(mut p: Params<T>, of: Param) -> [T] from { p } { p.values[of.id].data.view_of_mut() }

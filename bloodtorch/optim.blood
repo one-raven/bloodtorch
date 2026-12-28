@@ -13,13 +13,13 @@ pub struct Sgd.Options {
     pub weight_decay: f64 = 0.0
 }
 
-pub fn Sgd.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params<T>, options: Sgd.Options) -> Sgd<T> {
+pub fn Sgd.new<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(params: bloodtorch.Params<T>, options: Sgd.Options) -> Sgd<T> {
     Sgd { options, velocity: zeros_like(params) }
 }
 
 /// Moves every parameter that has a gradient one step downhill.
 /// In a table, that means only the rows the tape picked: the others keep their values and momentum.
-pub fn Sgd.step<T: bloodtorch.Element + bloodtorch.Num>(mut o: Sgd<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
+pub fn Sgd.step<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(mut o: Sgd<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) {
     let rate = bloodtorch.Num.from_f64<T>(-o.options.rate)
     let momentum = bloodtorch.Num.from_f64<T>(o.options.momentum)
     let decay = bloodtorch.Num.from_f64<T>(o.options.weight_decay)
@@ -40,7 +40,7 @@ pub fn Sgd.step<T: bloodtorch.Element + bloodtorch.Num>(mut o: Sgd<T>, mut param
 }
 
 /// Steps one parameter, or one row of a table.
-priv fn sgd_run<T: bloodtorch.Element + bloodtorch.Num>(mut xs: [T], g: [T], mut velocity: [T], rate: T, momentum: T, decay: T)
+priv fn sgd_run<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(mut xs: [T], g: [T], mut velocity: [T], rate: T, momentum: T, decay: T)
     requires g.len() == xs.len() && velocity.len() == xs.len()
 {
     for k in 0..xs.len() {
@@ -68,13 +68,13 @@ pub struct Adam.Options {
     pub epsilon: f64 = 0.00000001
 }
 
-pub fn Adam.new<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params<T>, options: Adam.Options) -> Adam<T> {
+pub fn Adam.new<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(params: bloodtorch.Params<T>, options: Adam.Options) -> Adam<T> {
     Adam { options, steps: 0, mean: zeros_like(params), square: zeros_like(params) }
 }
 
 /// Moves every parameter that has a gradient one step downhill.
 /// In a table, that means only the rows the tape picked, like PyTorch's `SparseAdam`.
-pub fn Adam.step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut o: Adam<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) needs { std.tasks.Tasks } {
+pub fn Adam.step<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(mut o: Adam<T>, mut params: bloodtorch.Params<T>, grads: bloodtorch.Grads<T>) needs { std.tasks.Tasks } {
     o.steps += 1
     let n = o.steps.to_f64()
     let scales = Scales {
@@ -127,7 +127,7 @@ priv struct Scales<T> {
 }
 
 /// Steps one parameter, or one row of a table. Equal lengths let the compiler drop the bounds checks and use SIMD.
-priv fn adam_run<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>)
+priv fn adam_run<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>)
     requires g.len() == xs.len() && mean.len() == xs.len() && square.len() == xs.len()
 {
     for k in 0..xs.len() {
@@ -140,7 +140,7 @@ priv fn adam_run<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut 
 
 /// `adam_run` on several threads, `size` weights at a time. A thread can only be handed a piece of one
 /// array to change, so each array gets a turn.
-priv fn adam_split<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>, size: u64) needs { std.tasks.Tasks }
+priv fn adam_split<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], g: [T], mut mean: [T], mut square: [T], s: Scales<T>, size: u64) needs { std.tasks.Tasks }
     requires g.len() == xs.len() && mean.len() == xs.len() && square.len() == xs.len()
 {
     std.tasks.par_for_chunks_mut(mut mean, size) { i, mut to => blend(mut to, g[i * size..i * size + to.len()], s.keep1, s.take1) }
@@ -151,15 +151,15 @@ priv fn adam_split<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mu
     }
 }
 
-priv fn blend<T: bloodtorch.Element + bloodtorch.Num>(mut to: [T], g: [T], keep: T, take: T) -> () from {} requires g.len() == to.len() {
+priv fn blend<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(mut to: [T], g: [T], keep: T, take: T) -> () from {} requires g.len() == to.len() {
     for k in 0..to.len() { to[k] = plus_scaled(bloodtorch.Num.mul(to[k], keep), g[k], take) }
 }
 
-priv fn blend_squares<T: bloodtorch.Element + bloodtorch.Num>(mut to: [T], g: [T], keep: T, take: T) -> () from {} requires g.len() == to.len() {
+priv fn blend_squares<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(mut to: [T], g: [T], keep: T, take: T) -> () from {} requires g.len() == to.len() {
     for k in 0..to.len() { to[k] = plus_scaled(bloodtorch.Num.mul(to[k], keep), bloodtorch.Num.mul(g[k], g[k]), take) }
 }
 
-priv fn adam_move<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], mean: [T], square: [T], s: Scales<T>) requires mean.len() == xs.len() && square.len() == xs.len() {
+priv fn adam_move<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], mean: [T], square: [T], s: Scales<T>) requires mean.len() == xs.len() && square.len() == xs.len() {
     for k in 0..xs.len() {
         let spread = bloodtorch.Num.add(bloodtorch.Num.mul(bloodtorch.Float.sqrt(square[k]), s.unbias), s.epsilon)
         xs[k] = plus_scaled(xs[k], bloodtorch.Float.div(mean[k], spread), s.rate)
@@ -168,14 +168,14 @@ priv fn adam_move<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut
 
 /// One weight's new value, and its new running averages of the gradient and of its square.
 @inline
-priv fn adam_step<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(x: T, d: T, mean: T, square: T, s: Scales<T>) -> (T, T, T) from {} {
+priv fn adam_step<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(x: T, d: T, mean: T, square: T, s: Scales<T>) -> (T, T, T) from {} {
     let m = plus_scaled(bloodtorch.Num.mul(mean, s.keep1), d, s.take1)
     let v = plus_scaled(bloodtorch.Num.mul(square, s.keep2), bloodtorch.Num.mul(d, d), s.take2)
     let spread = bloodtorch.Num.add(bloodtorch.Num.mul(bloodtorch.Float.sqrt(v), s.unbias), s.epsilon)
     (plus_scaled(x, bloodtorch.Float.div(m, spread), s.rate), m, v)
 }
 
-priv fn zeros_like<T: bloodtorch.Element + bloodtorch.Num>(params: bloodtorch.Params<T>) -> Vec<Vec<T>> {
+priv fn zeros_like<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(params: bloodtorch.Params<T>) -> Vec<Vec<T>> {
     [Vec.filled(v.len(), bloodtorch.Num.zero<T>()) for v in params.values]
 }
 

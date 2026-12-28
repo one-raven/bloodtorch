@@ -223,8 +223,8 @@ pub struct Turn { priv cos: Array, priv sin: Array }
 
 /// `places` says where in the text each word is.
 pub fn Gpu.turn(mut g: Gpu, by: bloodtorch.nn.Rotary<f32>, places: [u64]) -> Turn needs { Sys } fails { Error, bloodtorch.Error } {
-    let half = by.cos.shape()[1]
-    let (cos, sin) = (by.cos.view().index_select(0, places)?, by.sin.view().index_select(0, places)?)
+    let (cos, sin) = by.angles(places)?
+    let half = cos.shape()[1]
     Turn { cos: g.upload(cos.as_slice(), half)?, sin: g.upload(sin.as_slice(), half)? }
 }
 

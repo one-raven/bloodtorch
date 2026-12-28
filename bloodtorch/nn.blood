@@ -8,7 +8,7 @@ pub struct Linear {
 }
 
 /// Adds the layer's parameters as `name.weight` and `name.bias`.
-pub fn Linear.new<T: bloodtorch.Element + bloodtorch.Num>(
+pub fn Linear.new<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(
     mut params: bloodtorch.Params<T>,
     mut rng: std.rand.Rng,
     name: str,
@@ -25,7 +25,7 @@ pub fn Linear.new<T: bloodtorch.Element + bloodtorch.Num>(
 }
 
 /// Runs the layer on a tape made by `Params.to_tape`. `x` is `batch x inputs`.
-pub fn Linear.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precision>(
+pub fn Linear.forward<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Precision>(
     l: Linear,
     mut t: bloodtorch.Tape<T>,
     x: bloodtorch.Var,
@@ -40,7 +40,7 @@ pub fn Linear.named<T>(params: bloodtorch.Params<T>, name: str) -> Linear fails 
 }
 
 /// Runs the layer without a tape, for a model that isn't being trained.
-pub fn Linear.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precision>(
+pub fn Linear.infer<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Precision>(
     l: Linear,
     params: bloodtorch.Params<T>,
     x: bloodtorch.View<T>,
@@ -68,7 +68,7 @@ pub struct Conv2d.Options {
 }
 
 /// Adds the layer's parameters as `name.weight` and `name.bias`.
-pub fn Conv2d.new<T: bloodtorch.Element + bloodtorch.Num>(
+pub fn Conv2d.new<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(
     mut params: bloodtorch.Params<T>,
     mut rng: std.rand.Rng,
     name: str,
@@ -88,7 +88,7 @@ pub fn Conv2d.new<T: bloodtorch.Element + bloodtorch.Num>(
 }
 
 /// Runs the layer on a tape. `x` is `images x inputs x height x width`.
-pub fn Conv2d.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Precision>(
+pub fn Conv2d.forward<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Precision>(
     c: Conv2d,
     mut t: bloodtorch.Tape<T>,
     x: bloodtorch.Var,
@@ -108,7 +108,7 @@ pub fn LayerNorm.named<T>(params: bloodtorch.Params<T>, name: str, epsilon: f64)
 }
 
 /// Runs the layer without a tape.
-pub fn LayerNorm.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
+pub fn LayerNorm.infer<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(
     l: LayerNorm,
     params: bloodtorch.Params<T>,
     x: bloodtorch.View<T>,
@@ -117,7 +117,7 @@ pub fn LayerNorm.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
 }
 
 /// Runs the layer on a tape made by `Params.to_tape`.
-pub fn LayerNorm.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
+pub fn LayerNorm.forward<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(
     l: LayerNorm,
     mut t: bloodtorch.Tape<T>,
     x: bloodtorch.Var,
@@ -139,7 +139,7 @@ pub struct Attention {
 }
 
 /// Runs the layer without a tape. `x` has a row for each word, and `heads` divides its width.
-pub fn Attention.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+pub fn Attention.infer<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
     a: Attention,
     params: bloodtorch.Params<T>,
     x: bloodtorch.View<T>,
@@ -154,7 +154,7 @@ pub fn Attention.infer<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float
 
 /// Runs the layer on a tape made by `Params.to_tape`. `x` holds one or more texts, end to end, with
 /// `lengths` words each.
-pub fn Attention.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+pub fn Attention.forward<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
     a: Attention,
     mut t: bloodtorch.Tape<T>,
     x: bloodtorch.Var,
@@ -176,7 +176,7 @@ const BLOCK: u64 = 128
 /// `q`, `k` and `v` are `heads x words x numbers`, and the result has a row for each word. With a
 /// `window`, words only see others at most that many places away. The work is done a block of words
 /// at a time, so memory grows with the length of the text and not with its square.
-pub fn attend<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+pub fn attend<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
     q: bloodtorch.View<T>,
     k: bloodtorch.View<T>,
     v: bloodtorch.View<T>,
@@ -240,7 +240,7 @@ pub fn Parts.seen_by(p: Parts, word: u64, window: Option<u64>) -> Vec<(u64, u64)
 }
 
 /// `attend` for a text that splits into `parts`.
-pub fn attend_parts<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
+pub fn attend_parts<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float + bloodtorch.Precision>(
     q: bloodtorch.View<T>,
     k: bloodtorch.View<T>,
     v: bloodtorch.View<T>,
@@ -288,7 +288,7 @@ const COPIES: u64 = 100_000
 
 /// Turns whole rows of scores into weights, starting at row `first` of a block. The block has `rows` words
 /// for each head, starting at word `at`, scored against the words from `from` up to `to`.
-priv fn weigh_rows<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], first: u64, at: u64, rows: u64, from: u64, to: u64, window: Option<u64>, parts: Parts, scale: T) {
+priv fn weigh_rows<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(mut xs: [T], first: u64, at: u64, rows: u64, from: u64, to: u64, window: Option<u64>, parts: Parts, scale: T) {
     let columns = to - from
     let reach = window ?? FAR
     for r in 0..xs.len() / columns {
@@ -328,7 +328,7 @@ priv struct Seen { from: u64, begin: u64, end: u64 }
 
 /// Lets the row see the words from `near` up to `far`, which come after the ones it already sees. Words
 /// before the first get no weight. Those in between score minus infinity, which softmax gives none either.
-priv fn Seen.show<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut s: Seen, mut row: [T], near: u64, far: u64) {
+priv fn Seen.show<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(mut s: Seen, mut row: [T], near: u64, far: u64) {
     if far <= near { return }
     let (a, b) = (s.end - s.from, near - s.from)
     if s.begin == s.end {
@@ -340,12 +340,12 @@ priv fn Seen.show<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(mut
     s.end = far
 }
 
-priv fn fill<T: bloodtorch.Element + bloodtorch.Num>(mut xs: [T], x: f64) {
+priv fn fill<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(mut xs: [T], x: f64) {
     let to = bloodtorch.Num.from_f64<T>(x)
     for i in 0..xs.len() { xs[i] = bloodtorch.Element.to_copy(to) }
 }
 
-priv fn copy_run<T: bloodtorch.Element>(mut to: [T], from: [T]) -> () from {} requires to.len() == from.len() {
+priv fn copy_run<T: bloodtorch.Element + std.Storable>(mut to: [T], from: [T]) -> () from {} requires to.len() == from.len() {
     for i in 0..to.len() { to[i] = bloodtorch.Element.to_copy(from[i]) }
 }
 
@@ -358,7 +358,7 @@ pub struct Rotary<T> {
 
 /// For texts of up to `words` words, and heads of `size` numbers. Later numbers turn more slowly, down
 /// to about `base` times slower than the first.
-pub fn Rotary.new<T: bloodtorch.Element + bloodtorch.Num>(words: u64, size: u64, base: f64) -> Rotary<T> fails { bloodtorch.Error } requires size % 2 == 0 {
+pub fn Rotary.new<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(words: u64, size: u64, base: f64) -> Rotary<T> fails { bloodtorch.Error } requires size % 2 == 0 {
     let half = size / 2
     let angles = [(i / half).to_f64() / base.pow((i % half).to_f64() / half.to_f64()) for i in 0..words * half]
     Rotary {
@@ -367,8 +367,13 @@ pub fn Rotary.new<T: bloodtorch.Element + bloodtorch.Num>(words: u64, size: u64,
     }
 }
 
+/// How far to turn the words at `places`: the cosines and the sines, with a row for each word.
+pub fn Rotary.angles<T: bloodtorch.Element + std.Storable>(r: Rotary<T>, places: [u64]) -> (bloodtorch.Tensor<T>, bloodtorch.Tensor<T>) fails { bloodtorch.Error } {
+    (r.cos.view().index_select(0, places)?, r.sin.view().index_select(0, places)?)
+}
+
 /// Turns the numbers of the text's `word`th word in place. `xs` holds them for one or more heads.
-pub fn Rotary.turn<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, word: u64, mut xs: [T]) {
+pub fn Rotary.turn<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(r: Rotary<T>, word: u64, mut xs: [T]) {
     let half = r.cos.shape()[1]
     let cos = r.cos.as_slice()[word * half..(word + 1) * half]
     let sin = r.sin.as_slice()[word * half..(word + 1) * half]
@@ -383,7 +388,7 @@ pub fn Rotary.turn<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, word: u
 }
 
 /// Turns the first `turned` numbers of each row in place. `places` says where in the text each row's word is.
-pub fn Rotary.turn_rows<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, mut xs: bloodtorch.Tensor<T>, turned: u64, places: [u64]) needs { std.tasks.Tasks } requires xs.rank() == 2 && places.len() == xs.shape()[0] && turned <= xs.shape()[1] {
+pub fn Rotary.turn_rows<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(r: Rotary<T>, mut xs: bloodtorch.Tensor<T>, turned: u64, places: [u64]) needs { std.tasks.Tasks } requires xs.rank() == 2 && places.len() == xs.shape()[0] && turned <= xs.shape()[1] {
     let width = xs.shape()[1]
     let all = xs.as_mut_slice()
     if all.len() == 0 { return }
@@ -398,7 +403,7 @@ pub fn Rotary.turn_rows<T: bloodtorch.Element + bloodtorch.Num>(r: Rotary<T>, mu
 pub struct EmbeddingBag { pub table: bloodtorch.Param }
 
 /// Adds `count` vectors of `size` numbers as `name.weight`, with PyTorch's starting values.
-pub fn EmbeddingBag.new<T: bloodtorch.Element + bloodtorch.Num>(
+pub fn EmbeddingBag.new<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(
     mut params: bloodtorch.Params<T>,
     mut rng: std.rand.Rng,
     name: str,
@@ -409,7 +414,7 @@ pub fn EmbeddingBag.new<T: bloodtorch.Element + bloodtorch.Num>(
 }
 
 /// Runs the layer on a tape made by `Params.to_tape`. Gives one row per bag. A tape can only run it once.
-pub fn EmbeddingBag.forward<T: bloodtorch.Element + bloodtorch.Num + bloodtorch.Float>(
+pub fn EmbeddingBag.forward<T: bloodtorch.Element + std.Storable + bloodtorch.Num + bloodtorch.Float>(
     e: EmbeddingBag,
     mut t: bloodtorch.Tape<T>,
     params: bloodtorch.Params<T>,
@@ -444,7 +449,7 @@ pub fn distinct(mut bags: Vec<Vec<u64>>) -> Vec<u64> {
 pub struct Embedding { pub table: bloodtorch.Param }
 
 /// Runs the layer on a tape made by `Params.to_tape`. Gives one row per id. A tape can only run it once.
-pub fn Embedding.forward<T: bloodtorch.Element>(
+pub fn Embedding.forward<T: bloodtorch.Element + std.Storable>(
     e: Embedding,
     mut t: bloodtorch.Tape<T>,
     params: bloodtorch.Params<T>,
@@ -457,7 +462,7 @@ pub fn Embedding.forward<T: bloodtorch.Element>(
 }
 
 /// Uniform between `-bound` and `bound`.
-pub fn uniform<T: bloodtorch.Element + bloodtorch.Num>(mut rng: std.rand.Rng, shape: [u64], bound: f64) -> bloodtorch.Tensor<T> {
+pub fn uniform<T: bloodtorch.Element + std.Storable + bloodtorch.Num>(mut rng: std.rand.Rng, shape: [u64], bound: f64) -> bloodtorch.Tensor<T> {
     let unit = bloodtorch.Tensor.rand<f64>(mut rng, shape)
     unit.view().map { x => bloodtorch.Num.from_f64<T>((x * 2.0 - 1.0) * bound) }
 }
