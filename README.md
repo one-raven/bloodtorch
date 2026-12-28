@@ -23,7 +23,7 @@ GLiDE, DistilBERT and the digit filters can also use the Mac's GPU, which is 4 t
 
 ## Try it
 
-You need Blood 0.0.21 (`blood toolchain install 0.0.21`).
+You need Blood 0.0.25. With [mise](https://mise.jdx.dev), `mise install` in this folder gets it, because `mise.toml` pins the version.
 
 ```sh
 blood test

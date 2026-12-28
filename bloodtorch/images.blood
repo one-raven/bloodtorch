@@ -39,7 +39,7 @@ priv fn grid_of(p: Patches, shape: [u64]) -> Grid fails { Error } {
 /// every patch of every image.
 ///
 /// One product for the whole batch is about twice as fast as one for each image, once there are a few dozen filters.
-priv fn unfold<T: Element + Num>(x: Tensor<T>, p: Patches, g: Grid) -> Tensor<T> needs { std.tasks.Tasks } {
+priv fn unfold<T: Element + std.Storable + Num>(x: Tensor<T>, p: Patches, g: Grid) -> Tensor<T> needs { std.tasks.Tasks } {
     let (images, places, count) = (x.shape[0], g.channels * p.size * p.size, g.down * g.across)
     let (each, long) = (g.channels * g.height * g.width, images * count)
     let out = Tensor.zeros<T>([places, long])
@@ -58,7 +58,7 @@ priv fn unfold<T: Element + Num>(x: Tensor<T>, p: Patches, g: Grid) -> Tensor<T>
 priv fn Patches.steady(p: Patches, g: Grid) -> bool { p.stride == 1 && g.across == g.width }
 
 /// Puts zeros outside `left..right` in every row. That's where a shifted copy runs on into the next row.
-priv fn clear_edges<T: Element + Num>(mut xs: [T], width: u64, left: u64, right: u64) -> () from {} {
+priv fn clear_edges<T: Element + std.Storable + Num>(mut xs: [T], width: u64, left: u64, right: u64) -> () from {} {
     for y in 0..xs.len() / width {
         for x in 0..left { xs[y * width + x] = Num.zero<T>() }
         for x in right..width { xs[y * width + x] = Num.zero<T>() }
@@ -66,7 +66,7 @@ priv fn clear_edges<T: Element + Num>(mut xs: [T], width: u64, left: u64, right:
 }
 
 /// Copies the numbers at one place in every patch of one image.
-priv fn lift<T: Element + Num>(p: Patches, g: Grid, place: u64, from: [T], mut to: [T]) -> () from {} {
+priv fn lift<T: Element + std.Storable + Num>(p: Patches, g: Grid, place: u64, from: [T], mut to: [T]) -> () from {} {
     let (channel, ky, kx) = (place / (p.size * p.size), place / p.size % p.size, place % p.size)
     let (top, bottom) = p.inside(ky, g.height, g.down)
     let (left, right) = p.inside(kx, g.width, g.across)
@@ -85,10 +85,10 @@ priv fn lift<T: Element + Num>(p: Patches, g: Grid, place: u64, from: [T], mut t
     }
 }
 
-priv fn copy_run<T: Element>(mut to: [T], from: [T]) -> () from {} requires to.len() == from.len() { for i in 0..to.len() { to[i] = Element.to_copy(from[i]) } }
+priv fn copy_run<T: Element + std.Storable>(mut to: [T], from: [T]) -> () from {} requires to.len() == from.len() { for i in 0..to.len() { to[i] = Element.to_copy(from[i]) } }
 
 /// Undoes `unfold`, adding up the places where patches overlap. It gives this many images.
-priv fn fold<T: Element + Num>(move patches: Tensor<T>, p: Patches, g: Grid, images: u64) -> Tensor<T> needs { std.tasks.Tasks } {
+priv fn fold<T: Element + std.Storable + Num>(move patches: Tensor<T>, p: Patches, g: Grid, images: u64) -> Tensor<T> needs { std.tasks.Tasks } {
     let (places, count, each) = (g.channels * p.size * p.size, g.down * g.across, g.channels * g.height * g.width)
     let out = Tensor.zeros<T>([images, g.channels, g.height, g.width])
     if out.data.len() == 0 { return out }
@@ -116,7 +116,7 @@ priv fn fold<T: Element + Num>(move patches: Tensor<T>, p: Patches, g: Grid, ima
 }
 
 /// Undoes `lift`, adding to what's there.
-priv fn lower<T: Element + Num>(p: Patches, g: Grid, place: u64, from: [T], mut to: [T]) -> () from {} {
+priv fn lower<T: Element + std.Storable + Num>(p: Patches, g: Grid, place: u64, from: [T], mut to: [T]) -> () from {} {
     let (channel, ky, kx) = (place / (p.size * p.size), place / p.size % p.size, place % p.size)
     let (top, bottom) = p.inside(ky, g.height, g.down)
     let (left, right) = p.inside(kx, g.width, g.across)
@@ -136,7 +136,7 @@ priv fn lower<T: Element + Num>(p: Patches, g: Grid, place: u64, from: [T], mut 
 
 /// Swaps the first two dimensions of `a x b x run` numbers. `extra` is empty, or has a number for each of the first dimension to
 /// add on the way.
-priv fn swap<T: Element + Num>(xs: [T], a: u64, b: u64, run: u64, extra: [T]) -> Vec<T> needs { std.tasks.Tasks } {
+priv fn swap<T: Element + std.Storable + Num>(xs: [T], a: u64, b: u64, run: u64, extra: [T]) -> Vec<T> needs { std.tasks.Tasks } {
     let out = Vec.filled(xs.len(), Num.zero<T>())
     if xs.len() == 0 { return out }
     let size = threads.share(xs.len(), run, PATCHED)
@@ -150,17 +150,17 @@ priv fn swap<T: Element + Num>(xs: [T], a: u64, b: u64, run: u64, extra: [T]) ->
     out
 }
 
-priv fn shift_run<T: Element + Num>(mut to: [T], from: [T], by: T) -> () from {} requires to.len() == from.len() { for i in 0..to.len() { to[i] = Num.add(from[i], by) } }
+priv fn shift_run<T: Element + std.Storable + Num>(mut to: [T], from: [T], by: T) -> () from {} requires to.len() == from.len() { for i in 0..to.len() { to[i] = Num.add(from[i], by) } }
 
 /// Slides each of `weight`'s filters over the images, and adds its `bias`. `weight` is `outputs x channels x size x size`.
-pub fn Tensor.conv2d<T: Element + Num + Precision>(x: Tensor<T>, weight: Tensor<T>, bias: Tensor<T>, stride: u64, padding: u64) -> Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+pub fn Tensor.conv2d<T: Element + std.Storable + Num + Precision>(x: Tensor<T>, weight: Tensor<T>, bias: Tensor<T>, stride: u64, padding: u64) -> Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let p = filters(x.shape, weight.shape, bias.shape, stride, padding)?
     let g = grid_of(p, x.shape)?
     slide(unfold(x, p, g), weight, bias, g)?
 }
 
 /// `conv2d` for what `unfold` gave.
-priv fn slide<T: Element + Num + Precision>(patches: Tensor<T>, weight: Tensor<T>, bias: Tensor<T>, g: Grid) -> Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+priv fn slide<T: Element + std.Storable + Num + Precision>(patches: Tensor<T>, weight: Tensor<T>, bias: Tensor<T>, g: Grid) -> Tensor<T> needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let (outputs, count) = (weight.shape[0], g.down * g.across)
     let long = patches.shape[1]
     let found = weight.view().reshape([outputs.to_i64(), -1])?.matmul(patches.view())?
@@ -169,7 +169,7 @@ priv fn slide<T: Element + Num + Precision>(patches: Tensor<T>, weight: Tensor<T
 
 /// The gradients of `slide` for its patches, weight and bias, given `d`, the gradient of its result. The first takes the most
 /// work, so it's left out unless it's wanted.
-priv fn slide_back<T: Element + Num + Precision>(patches: Tensor<T>, weight: Tensor<T>, d: Tensor<T>, wanted: bool) -> (Option<Tensor<T>>, Tensor<T>, Tensor<T>) needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
+priv fn slide_back<T: Element + std.Storable + Num + Precision>(patches: Tensor<T>, weight: Tensor<T>, d: Tensor<T>, wanted: bool) -> (Option<Tensor<T>>, Tensor<T>, Tensor<T>) needs { blas.Blas, std.tasks.Tasks } fails { Error, blas.Error } {
     let (outputs, long) = (weight.shape[0], patches.shape[1])
     let pull = Tensor.from_vec(swap(d.data, d.shape[0], outputs, d.shape[2] * d.shape[3], []), [outputs, long])?
     let by_weight = pull.view().matmul(patches.view().transpose(0, 1)?)?
@@ -192,7 +192,7 @@ priv fn filters(images: [u64], weight: [u64], bias: [u64], stride: u64, padding:
 }
 
 /// The largest number in each patch, `size` wide with one every `stride` places. It takes no padding.
-pub fn Tensor.max_pool2d<T: Element + Num>(x: Tensor<T>, size: u64, stride: u64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+pub fn Tensor.max_pool2d<T: Element + std.Storable + Num>(x: Tensor<T>, size: u64, stride: u64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     let p = Patches { size, stride }
     let g = grid_of(p, x.shape)?
     let out = Tensor.zeros<T>([x.shape[0], g.channels, g.down, g.across])
@@ -213,11 +213,11 @@ pub fn Tensor.max_pool2d<T: Element + Num>(x: Tensor<T>, size: u64, stride: u64)
 }
 
 /// Replaces each number with the one in `by`, if that's larger.
-priv fn raise<T: Element + Num>(mut xs: [T], by: [T]) -> () from {} requires xs.len() == by.len() {
+priv fn raise<T: Element + std.Storable + Num>(mut xs: [T], by: [T]) -> () from {} requires xs.len() == by.len() {
     for i in 0..xs.len() { xs[i] = if Num.lt(xs[i], by[i]) { Element.to_copy(by[i]) } else { Element.to_copy(xs[i]) } }
 }
 
-priv fn across<T: Element + Num>(p: Patches, row: [T], mut to: [T]) -> () from {} {
+priv fn across<T: Element + std.Storable + Num>(p: Patches, row: [T], mut to: [T]) -> () from {} {
     for i in 0..to.len() {
         let top = Element.to_copy(row[i * p.stride])
         for x in 1..p.size { top = if Num.lt(top, row[i * p.stride + x]) { Element.to_copy(row[i * p.stride + x]) } else { top } }
@@ -226,13 +226,13 @@ priv fn across<T: Element + Num>(p: Patches, row: [T], mut to: [T]) -> () from {
 }
 
 /// `across` for the usual size and stride of 2. Knowing them is what lets the compiler use SIMD.
-priv fn pairs<T: Element + Num>(row: [T], mut to: [T]) -> () from {} requires row.len() == to.len() * 2 {
+priv fn pairs<T: Element + std.Storable + Num>(row: [T], mut to: [T]) -> () from {} requires row.len() == to.len() * 2 {
     for i in 0..to.len() { to[i] = if Num.lt(row[2 * i], row[2 * i + 1]) { Element.to_copy(row[2 * i + 1]) } else { Element.to_copy(row[2 * i]) } }
 }
 
 /// The gradient of `max_pool2d`, given `d`, the gradient of its result `out`. It all goes to the largest number in each patch, or
 /// the first of them if several are equal.
-priv fn unpool<T: Element + Num>(x: Tensor<T>, p: Patches, out: Tensor<T>, d: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+priv fn unpool<T: Element + std.Storable + Num>(x: Tensor<T>, p: Patches, out: Tensor<T>, d: Tensor<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     let g = grid_of(p, x.shape)?
     let back = Tensor.zeros<T>(x.shape)
     if back.data.len() == 0 { return back }
@@ -248,7 +248,7 @@ priv fn unpool<T: Element + Num>(x: Tensor<T>, p: Patches, out: Tensor<T>, d: Te
 }
 
 /// `unpool` for one channel of one image.
-priv fn unpool_one<T: Element + Num>(p: Patches, g: Grid, xs: [T], out: [T], d: [T], mut back: [T]) -> () from {} {
+priv fn unpool_one<T: Element + std.Storable + Num>(p: Patches, g: Grid, xs: [T], out: [T], d: [T], mut back: [T]) -> () from {} {
     if p.size == 2 && p.stride == 2 {
         let n = g.across
         for y in 0..g.down {
@@ -271,7 +271,7 @@ priv fn unpool_one<T: Element + Num>(p: Patches, g: Grid, xs: [T], out: [T], d: 
 }
 
 /// `unpool_one` for two rows of an image, in patches of 2 x 2. Knowing the size makes it several times faster.
-priv fn unpool_pairs<T: Element + Num>(xs: [T], width: u64, out: [T], d: [T], mut back: [T]) -> () from {} {
+priv fn unpool_pairs<T: Element + std.Storable + Num>(xs: [T], width: u64, out: [T], d: [T], mut back: [T]) -> () from {} {
     for i in 0..out.len() {
         let place = width + 2 * i + 1
         place = if Num.lt(xs[width + 2 * i], out[i]) { place } else { width + 2 * i }

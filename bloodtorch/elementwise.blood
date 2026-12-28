@@ -8,7 +8,7 @@ const BLOCK: u64 = 1024
 /// Calling `f` from one place in an `@inline` function lets the compiler build it into the loop
 /// and use SIMD. `zip` does the same. Zeroed outputs are cheap: the system hands out zeroed memory.
 @inline
-pub fn View.map<T: Element, U: Element>(v: View<T>, f: T -> U) -> Tensor<U> {
+pub fn View.map<T: Element + std.Storable, U: Element + std.Storable>(v: View<T>, f: T -> U) -> Tensor<U> {
     let n = v.len()
     let whole = v.is_contiguous()
     let copied: Vec<T> = if whole { [] } else { v.to_vec() }
@@ -21,7 +21,7 @@ pub fn View.map<T: Element, U: Element>(v: View<T>, f: T -> U) -> Tensor<U> {
 
 /// Broadcasts the operands together and applies `f` to each pair.
 @inline
-pub fn View.zip<T: Element, S: Element, U: Element>(a: View<T>, b: View<S>, f: (T, S) -> U) -> Tensor<U> fails { Error } {
+pub fn View.zip<T: Element + std.Storable, S: Element + std.Storable, U: Element + std.Storable>(a: View<T>, b: View<S>, f: (T, S) -> U) -> Tensor<U> fails { Error } {
     let pair = Pair.new(a, b)?
     let n = layout.len(pair.shape)
     let out = Vec.filled(n, Element.blank<U>())
@@ -69,19 +69,19 @@ priv fn Pair.new<T, S>(a: View<T>, b: View<S>) -> Pair fails { Error } {
 
 /// `len` elements, `step` apart: borrowed where they are if they touch, and copied to `spare` if not.
 @inline
-priv fn run_of<T: Element>(data: [T], at: u64, step: u64, len: u64, mut spare: [T]) -> [T] from { data, spare } {
+priv fn run_of<T: Element + std.Storable>(data: [T], at: u64, step: u64, len: u64, mut spare: [T]) -> [T] from { data, spare } {
     if step == 1 { return data[at..at + len] }
     copy_spaced(mut spare[0..len], data[at..data.len()], step)
     spare[0..len]
 }
 
 /// Converts between element types. Floats become integers by dropping the fraction.
-pub fn View.cast<T: Element + Num, U: Element + Num>(v: View<T>) -> Tensor<U> {
+pub fn View.cast<T: Element + std.Storable + Num, U: Element + std.Storable + Num>(v: View<T>) -> Tensor<U> {
     v.map { x => Num.from_f64<U>(Num.to_f64(x)) }
 }
 
 /// Takes from `a` where `mask` is true and from `b` elsewhere, broadcasting all three.
-pub fn choose<T: Element>(mask: View<bool>, a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+pub fn choose<T: Element + std.Storable>(mask: View<bool>, a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
     let shape = layout.broadcast(mask.shape, layout.broadcast(a.shape, b.shape)?)?
     let m = mask.expand(shape)?.to_vec()
     let x = a.expand(shape)?.to_vec()
@@ -151,23 +151,23 @@ priv enum SmoothPairing<T> { Div, Pow, Atan2 }
 
 /// Sets each of `to` to `f` of the element of `xs` in the same place.
 @inline
-priv fn each<T: Element, U: Element>(xs: [T], mut to: [U], f: T -> U) requires xs.len() == to.len() { for i in 0..to.len() { to[i] = f(xs[i]) } }
+priv fn each<T: Element + std.Storable, U: Element + std.Storable>(xs: [T], mut to: [U], f: T -> U) requires xs.len() == to.len() { for i in 0..to.len() { to[i] = f(xs[i]) } }
 
 /// Combines each of `to` with the element of `ys` in the same place.
 @inline
-priv fn each_pair<T: Element, U: Element>(xs: [T], ys: [T], mut to: [U], f: (T, T) -> U) requires xs.len() == to.len() && ys.len() == to.len() { for i in 0..to.len() { to[i] = f(xs[i], ys[i]) } }
+priv fn each_pair<T: Element + std.Storable, U: Element + std.Storable>(xs: [T], ys: [T], mut to: [U], f: (T, T) -> U) requires xs.len() == to.len() && ys.len() == to.len() { for i in 0..to.len() { to[i] = f(xs[i], ys[i]) } }
 
 // These use numbers from outside, which `each` can't take without losing SIMD.
 
-priv fn add_number<T: Element + Num>(xs: [T], n: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = Num.add(xs[i], n) } }
+priv fn add_number<T: Element + std.Storable + Num>(xs: [T], n: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = Num.add(xs[i], n) } }
 
-priv fn times_number<T: Element + Num>(xs: [T], n: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = Num.mul(xs[i], n) } }
+priv fn times_number<T: Element + std.Storable + Num>(xs: [T], n: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = Num.mul(xs[i], n) } }
 
-priv fn power_each<T: Element + Num + Float>(xs: [T], n: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = Float.pow(xs[i], n) } }
+priv fn power_each<T: Element + std.Storable + Num + Float>(xs: [T], n: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = Float.pow(xs[i], n) } }
 
-priv fn clamp_each<T: Element + Num>(xs: [T], lo: T, hi: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = if Num.lt(xs[i], lo) { Element.to_copy(lo) } else if Num.lt(hi, xs[i]) { Element.to_copy(hi) } else { Element.to_copy(xs[i]) } } }
+priv fn clamp_each<T: Element + std.Storable + Num>(xs: [T], lo: T, hi: T, mut to: [T]) -> () from {} requires xs.len() == to.len() { for i in 0..to.len() { to[i] = if Num.lt(xs[i], lo) { Element.to_copy(lo) } else if Num.lt(hi, xs[i]) { Element.to_copy(hi) } else { Element.to_copy(xs[i]) } } }
 
-impl<T: Element + Num> Single<T> for Simple<T> {
+impl<T: Element + std.Storable + Num> Single<T> for Simple<T> {
     fn run(op: Simple<T>, xs: [T], mut to: [T]) {
         match op {
             .Neg => each(xs, mut to) { x => Num.neg(x) }
@@ -182,7 +182,7 @@ impl<T: Element + Num> Single<T> for Simple<T> {
     }
 }
 
-impl<T: Element + Num + Float> Single<T> for Smooth<T> {
+impl<T: Element + std.Storable + Num + Float> Single<T> for Smooth<T> {
     fn run(op: Smooth<T>, xs: [T], mut to: [T]) {
         match op {
             .Exp => each(xs, mut to) { x => Float.exp(x) }
@@ -216,7 +216,7 @@ impl<T: Element + Num + Float> Single<T> for Smooth<T> {
     }
 }
 
-impl<T: Element + Num> Double<T> for Pairing<T> {
+impl<T: Element + std.Storable + Num> Double<T> for Pairing<T> {
     fn run(op: Pairing<T>, xs: [T], ys: [T], mut to: [T]) {
         match op {
             .Add => each_pair(xs, ys, mut to) { x, y => Num.add(x, y) }
@@ -228,7 +228,7 @@ impl<T: Element + Num> Double<T> for Pairing<T> {
     }
 }
 
-impl<T: Element + Num + Float> Double<T> for SmoothPairing<T> {
+impl<T: Element + std.Storable + Num + Float> Double<T> for SmoothPairing<T> {
     fn run(op: SmoothPairing<T>, xs: [T], ys: [T], mut to: [T]) {
         match op {
             .Div => each_pair(xs, ys, mut to) { x, y => Float.div(x, y) }
@@ -239,7 +239,7 @@ impl<T: Element + Num + Float> Double<T> for SmoothPairing<T> {
 }
 
 /// Runs an operator on every element. `worth` is how many take one thread about 10 microseconds.
-priv fn View.single<T: Element, O: Single<T>>(v: View<T>, op: O, worth: u64) -> Tensor<T> needs { std.tasks.Tasks } {
+priv fn View.single<T: Element + std.Storable, O: Single<T>>(v: View<T>, op: O, worth: u64) -> Tensor<T> needs { std.tasks.Tasks } {
     let copied: Vec<T> = if v.is_contiguous() { [] } else { v.to_vec() }
     let n = v.len()
     let xs: [T] = if copied.len() == 0 && n > 0 { v.data[v.offset..v.offset + n] } else { copied.view_of() }
@@ -268,7 +268,7 @@ priv fn Spread.new<T>(a: View<T>, b: View<T>) -> Spread<T> fails { Error } {
 }
 
 /// Runs `op` for the part of the result that `to` holds, which starts `at` elements in.
-priv fn Spread.run<T: Element, O: Double<T>>(s: Spread<T>, op: O, at: u64, mut to: [T]) {
+priv fn Spread.run<T: Element + std.Storable, O: Double<T>>(s: Spread<T>, op: O, at: u64, mut to: [T]) {
     if s.a.is_contiguous() && s.b.is_contiguous() {
         Double.run(op, s.a.data[s.a.offset + at..s.a.offset + at + to.len()], s.b.data[s.b.offset + at..s.b.offset + at + to.len()], mut to)
         return
@@ -293,7 +293,7 @@ priv fn Spread.run<T: Element, O: Double<T>>(s: Spread<T>, op: O, at: u64, mut t
     }
 }
 
-priv fn View.double<T: Element, O: Double<T>>(a: View<T>, b: View<T>, op: O, worth: u64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
+priv fn View.double<T: Element + std.Storable, O: Double<T>>(a: View<T>, b: View<T>, op: O, worth: u64) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } {
     let s = Spread.new(a, b)?
     let out = Vec.filled(layout.len(s.shape), Element.blank<T>())
     let size = threads.share(out.len(), s.len, worth)
@@ -302,7 +302,7 @@ priv fn View.double<T: Element, O: Double<T>>(a: View<T>, b: View<T>, op: O, wor
 }
 
 /// Adds `by` to `t` where it is, which saves making a new tensor. Both have the same shape, or `by` is one row.
-pub fn Tensor.add_here<T: Element + Num>(mut t: Tensor<T>, by: Tensor<T>) needs { std.tasks.Tasks } fails { Error } {
+pub fn Tensor.add_here<T: Element + std.Storable + Num>(mut t: Tensor<T>, by: Tensor<T>) needs { std.tasks.Tasks } fails { Error } {
     let n = by.data.len()
     if t.shape != by.shape && !(by.rank() == 1 && t.rank() > 0 && t.shape[t.rank() - 1] == n) { fail .Broadcast { left: t.shape.clone(), right: by.shape.clone() } }
     if n == 0 { return }
@@ -316,110 +316,110 @@ pub fn Tensor.add_here<T: Element + Num>(mut t: Tensor<T>, by: Tensor<T>) needs 
     }
 }
 
-priv fn plus<T: Element + Num>(mut to: [T], ys: [T]) -> () from {} requires to.len() == ys.len() { for i in 0..to.len() { to[i] = Num.add(to[i], ys[i]) } }
+priv fn plus<T: Element + std.Storable + Num>(mut to: [T], ys: [T]) -> () from {} requires to.len() == ys.len() { for i in 0..to.len() { to[i] = Num.add(to[i], ys[i]) } }
 
 // ---- one operand
 
-pub fn View.neg<T: Element + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Neg, CHEAP) }
+pub fn View.neg<T: Element + std.Storable + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Neg, CHEAP) }
 
-pub fn View.abs<T: Element + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Abs, CHEAP) }
+pub fn View.abs<T: Element + std.Storable + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Abs, CHEAP) }
 
-pub fn View.sign<T: Element + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Sign, CHEAP) }
+pub fn View.sign<T: Element + std.Storable + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Sign, CHEAP) }
 
-pub fn View.square<T: Element + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Square, CHEAP) }
+pub fn View.square<T: Element + std.Storable + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Square, CHEAP) }
 
-pub fn View.relu<T: Element + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Relu, CHEAP) }
+pub fn View.relu<T: Element + std.Storable + Num>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Relu, CHEAP) }
 
-pub fn View.exp<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Exp, COSTLY) }
+pub fn View.exp<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Exp, COSTLY) }
 
-pub fn View.ln<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Ln, COSTLY) }
+pub fn View.ln<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Ln, COSTLY) }
 
-pub fn View.log2<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Log2, COSTLY) }
+pub fn View.log2<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Log2, COSTLY) }
 
-pub fn View.log10<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Log10, COSTLY) }
+pub fn View.log10<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Log10, COSTLY) }
 
-pub fn View.log1p<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Log1p, COSTLY) }
+pub fn View.log1p<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Log1p, COSTLY) }
 
-pub fn View.expm1<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Expm1, COSTLY) }
+pub fn View.expm1<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Expm1, COSTLY) }
 
-pub fn View.sqrt<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sqrt, COSTLY) }
+pub fn View.sqrt<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sqrt, COSTLY) }
 
-pub fn View.sin<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sin, COSTLY) }
+pub fn View.sin<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sin, COSTLY) }
 
-pub fn View.cos<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Cos, COSTLY) }
+pub fn View.cos<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Cos, COSTLY) }
 
-pub fn View.tan<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Tan, COSTLY) }
+pub fn View.tan<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Tan, COSTLY) }
 
-pub fn View.asin<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Asin, COSTLY) }
+pub fn View.asin<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Asin, COSTLY) }
 
-pub fn View.acos<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Acos, COSTLY) }
+pub fn View.acos<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Acos, COSTLY) }
 
-pub fn View.atan<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Atan, COSTLY) }
+pub fn View.atan<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Atan, COSTLY) }
 
-pub fn View.sinh<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sinh, COSTLY) }
+pub fn View.sinh<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sinh, COSTLY) }
 
-pub fn View.cosh<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Cosh, COSTLY) }
+pub fn View.cosh<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Cosh, COSTLY) }
 
-pub fn View.tanh<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Tanh, COSTLY) }
+pub fn View.tanh<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Tanh, COSTLY) }
 
-pub fn View.erf<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Erf, COSTLY) }
+pub fn View.erf<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Erf, COSTLY) }
 
-pub fn View.floor<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Floor, COSTLY) }
+pub fn View.floor<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Floor, COSTLY) }
 
-pub fn View.ceil<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Ceil, COSTLY) }
+pub fn View.ceil<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Ceil, COSTLY) }
 
-pub fn View.trunc<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Trunc, COSTLY) }
+pub fn View.trunc<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Trunc, COSTLY) }
 
 /// Rounds halves to even.
-pub fn View.round<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Round, COSTLY) }
+pub fn View.round<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Round, COSTLY) }
 
-pub fn View.recip<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Recip, COSTLY) }
+pub fn View.recip<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Recip, COSTLY) }
 
-pub fn View.rsqrt<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Rsqrt, COSTLY) }
+pub fn View.rsqrt<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Rsqrt, COSTLY) }
 
-pub fn View.sigmoid<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sigmoid, COSTLY) }
+pub fn View.sigmoid<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Sigmoid, COSTLY) }
 
 /// `x` times the chance that a normally distributed number is below `x`: a smooth `relu`.
-pub fn View.gelu<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Gelu, COSTLY) }
+pub fn View.gelu<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Gelu, COSTLY) }
 
 /// How fast `gelu` rises at each element, for working out gradients.
-pub fn View.gelu_slope<T: Element + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.GeluSlope, COSTLY) }
+pub fn View.gelu_slope<T: Element + std.Storable + Num + Float>(v: View<T>) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.GeluSlope, COSTLY) }
 
-pub fn View.is_nan<T: Element + Num>(v: View<T>) -> Tensor<bool> { v.map { x => Num.is_nan(x) } }
+pub fn View.is_nan<T: Element + std.Storable + Num>(v: View<T>) -> Tensor<bool> { v.map { x => Num.is_nan(x) } }
 
 pub fn View.not(v: View<bool>) -> Tensor<bool> { v.map { x => !x } }
 
 // ---- two operands
 
-pub fn View.add<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Add, CHEAP)? }
+pub fn View.add<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Add, CHEAP)? }
 
-pub fn View.sub<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Sub, CHEAP)? }
+pub fn View.sub<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Sub, CHEAP)? }
 
-pub fn View.mul<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Mul, CHEAP)? }
+pub fn View.mul<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Mul, CHEAP)? }
 
 /// The larger of each pair. NaN wins.
-pub fn View.maximum<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Maximum, CHEAP)? }
+pub fn View.maximum<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Maximum, CHEAP)? }
 
 /// The smaller of each pair. NaN wins.
-pub fn View.minimum<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Minimum, CHEAP)? }
+pub fn View.minimum<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, Pairing<T>.Minimum, CHEAP)? }
 
-pub fn View.div<T: Element + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, SmoothPairing<T>.Div, CHEAP)? }
+pub fn View.div<T: Element + std.Storable + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, SmoothPairing<T>.Div, CHEAP)? }
 
-pub fn View.pow<T: Element + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, SmoothPairing<T>.Pow, COSTLY)? }
+pub fn View.pow<T: Element + std.Storable + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, SmoothPairing<T>.Pow, COSTLY)? }
 
-pub fn View.atan2<T: Element + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, SmoothPairing<T>.Atan2, COSTLY)? }
+pub fn View.atan2<T: Element + std.Storable + Num + Float>(a: View<T>, b: View<T>) -> Tensor<T> needs { std.tasks.Tasks } fails { Error } { a.double(b, SmoothPairing<T>.Atan2, COSTLY)? }
 
-pub fn View.equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.eq(x, y) }? }
+pub fn View.equal<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.eq(x, y) }? }
 
-pub fn View.not_equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => !Num.eq(x, y) }? }
+pub fn View.not_equal<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => !Num.eq(x, y) }? }
 
-pub fn View.less<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.lt(x, y) }? }
+pub fn View.less<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.lt(x, y) }? }
 
-pub fn View.less_equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.le(x, y) }? }
+pub fn View.less_equal<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.le(x, y) }? }
 
-pub fn View.greater<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.lt(y, x) }? }
+pub fn View.greater<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.lt(y, x) }? }
 
-pub fn View.greater_equal<T: Element + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.le(y, x) }? }
+pub fn View.greater_equal<T: Element + std.Storable + Num>(a: View<T>, b: View<T>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => Num.le(y, x) }? }
 
 pub fn View.and(a: View<bool>, b: View<bool>) -> Tensor<bool> fails { Error } { a.zip(b) { x, y => x && y }? }
 
@@ -429,11 +429,11 @@ pub fn View.xor(a: View<bool>, b: View<bool>) -> Tensor<bool> fails { Error } { 
 
 // ---- a tensor and a number
 
-pub fn View.add_scalar<T: Element + Num>(v: View<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Plus { n: Element.to_copy(n) }, CHEAP) }
+pub fn View.add_scalar<T: Element + std.Storable + Num>(v: View<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Plus { n: Element.to_copy(n) }, CHEAP) }
 
-pub fn View.mul_scalar<T: Element + Num>(v: View<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Times { n: Element.to_copy(n) }, CHEAP) }
+pub fn View.mul_scalar<T: Element + std.Storable + Num>(v: View<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Times { n: Element.to_copy(n) }, CHEAP) }
 
-pub fn View.pow_scalar<T: Element + Num + Float>(v: View<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Power { n: Element.to_copy(n) }, COSTLY) }
+pub fn View.pow_scalar<T: Element + std.Storable + Num + Float>(v: View<T>, n: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Smooth<T>.Power { n: Element.to_copy(n) }, COSTLY) }
 
 /// Limits each element to `lo..=hi`. NaN stays NaN.
-pub fn View.clamp<T: Element + Num>(v: View<T>, lo: T, hi: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Clamp { lo: Element.to_copy(lo), hi: Element.to_copy(hi) }, CHEAP) }
+pub fn View.clamp<T: Element + std.Storable + Num>(v: View<T>, lo: T, hi: T) -> Tensor<T> needs { std.tasks.Tasks } { v.single(Simple<T>.Clamp { lo: Element.to_copy(lo), hi: Element.to_copy(hi) }, CHEAP) }

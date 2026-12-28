@@ -23,43 +23,43 @@ const COPY: u64 = 25_000
 // ---- making tensors
 
 /// Takes over `data`, which has to hold exactly as many elements as `shape` asks for.
-pub fn Tensor.from_vec<T: Element>(move data: Vec<T>, shape: [u64]) -> Tensor<T> fails { Error } {
+pub fn Tensor.from_vec<T: Element + std.Storable>(move data: Vec<T>, shape: [u64]) -> Tensor<T> fails { Error } {
     let n = layout.len(shape)
     if n != data.len() { fail .Count { expected: n, actual: data.len() } }
     Tensor { data, shape: shape.to_vec() }
 }
 
-pub fn Tensor.scalar<T: Element>(move x: T) -> Tensor<T> { Tensor { data: [x], shape: [] } }
+pub fn Tensor.scalar<T: Element + std.Storable>(move x: T) -> Tensor<T> { Tensor { data: [x], shape: [] } }
 
-pub fn Tensor.full<T: Element>(shape: [u64], move x: T) -> Tensor<T> {
+pub fn Tensor.full<T: Element + std.Storable>(shape: [u64], move x: T) -> Tensor<T> {
     Tensor { data: Vec.filled(layout.len(shape), x), shape: shape.to_vec() }
 }
 
-pub fn Tensor.zeros<T: Element + Num>(shape: [u64]) -> Tensor<T> { Tensor.full(shape, Num.zero<T>()) }
+pub fn Tensor.zeros<T: Element + std.Storable + Num>(shape: [u64]) -> Tensor<T> { Tensor.full(shape, Num.zero<T>()) }
 
-pub fn Tensor.ones<T: Element + Num>(shape: [u64]) -> Tensor<T> { Tensor.full(shape, Num.one<T>()) }
+pub fn Tensor.ones<T: Element + std.Storable + Num>(shape: [u64]) -> Tensor<T> { Tensor.full(shape, Num.one<T>()) }
 
 /// The `n x n` identity matrix.
-pub fn Tensor.eye<T: Element + Num>(n: u64) -> Tensor<T> {
+pub fn Tensor.eye<T: Element + std.Storable + Num>(n: u64) -> Tensor<T> {
     let t = Tensor.zeros<T>([n, n])
     for i in 0..n { t.data[i * n + i] = Num.one<T>() }
     t
 }
 
 /// `start`, `start + step`, ... for `n` elements.
-pub fn Tensor.arange<T: Element + Num>(start: f64, step: f64, n: u64) -> Tensor<T> {
+pub fn Tensor.arange<T: Element + std.Storable + Num>(start: f64, step: f64, n: u64) -> Tensor<T> {
     let data = [Num.from_f64<T>(start + step * i.to_f64()) for i in 0..n]
     Tensor { data, shape: [n] }
 }
 
 /// Uniform in `[0, 1)`.
-pub fn Tensor.rand<T: Element + Num>(mut rng: std.rand.Rng, shape: [u64]) -> Tensor<T> {
+pub fn Tensor.rand<T: Element + std.Storable + Num>(mut rng: std.rand.Rng, shape: [u64]) -> Tensor<T> {
     let data = [Num.from_f64<T>(rng.unit_f32().to_f64()) for _ in 0..layout.len(shape)]
     Tensor { data, shape: shape.to_vec() }
 }
 
 /// Normal with mean 0 and standard deviation 1.
-pub fn Tensor.randn<T: Element + Num>(mut rng: std.rand.Rng, shape: [u64]) -> Tensor<T> {
+pub fn Tensor.randn<T: Element + std.Storable + Num>(mut rng: std.rand.Rng, shape: [u64]) -> Tensor<T> {
     let data = [Num.from_f64<T>(rng.normal()) for _ in 0..layout.len(shape)]
     Tensor { data, shape: shape.to_vec() }
 }
@@ -82,20 +82,20 @@ pub fn Tensor.into_vec<T>(move t: Tensor<T>) -> Vec<T> {
     data
 }
 
-pub fn Tensor.view<T: Element>(t: Tensor<T>) -> View<T> {
+pub fn Tensor.view<T: Element + std.Storable>(t: Tensor<T>) -> View<T> {
     View { data: t.data.view_of(), shape: t.shape.clone(), strides: layout.strides(t.shape), offset: 0 }
 }
 
 /// The only element of a one-element tensor.
-pub fn Tensor.item<T: Element>(t: Tensor<T>) -> T fails { Error } {
+pub fn Tensor.item<T: Element + std.Storable>(t: Tensor<T>) -> T fails { Error } {
     if t.data.len() != 1 { fail .Count { expected: 1, actual: t.data.len() } }
     Element.to_copy(t.data[0])
 }
 
-pub fn Tensor.at<T: Element>(t: Tensor<T>, index: [u64]) -> T fails { Error } { t.view().at(index)? }
+pub fn Tensor.at<T: Element + std.Storable>(t: Tensor<T>, index: [u64]) -> T fails { Error } { t.view().at(index)? }
 
 /// The same elements under a new shape, without a copy. One size may be `-1`.
-pub fn Tensor.reshape<T: Element>(move t: Tensor<T>, shape: [i64]) -> Tensor<T> fails { Error } {
+pub fn Tensor.reshape<T: Element + std.Storable>(move t: Tensor<T>, shape: [i64]) -> Tensor<T> fails { Error } {
     let to = layout.infer(shape, t.data.len())?
     let Tensor { data, .. } = move t
     Tensor { data, shape: to }
@@ -111,7 +111,7 @@ pub fn View.rank<T>(v: View<T>) -> u64 { v.shape.len() }
 
 pub fn View.len<T>(v: View<T>) -> u64 { layout.len(v.shape) }
 
-pub fn View.at<T: Element>(v: View<T>, index: [u64]) -> T fails { Error } {
+pub fn View.at<T: Element + std.Storable>(v: View<T>, index: [u64]) -> T fails { Error } {
     if index.len() != v.shape.len() { fail .Dim { dim: index.len().to_i64(), rank: v.shape.len() } }
     let at = v.offset
     for i in 0..index.len() {
@@ -134,7 +134,7 @@ pub fn View.is_contiguous<T>(v: View<T>) -> bool {
 }
 
 /// Copies the elements out in row-major order.
-pub fn View.to_vec<T: Element>(v: View<T>) -> Vec<T> from {} {
+pub fn View.to_vec<T: Element + std.Storable>(v: View<T>) -> Vec<T> from {} {
     let n = v.len()
     if n == 0 { return [] }
     let rank = v.shape.len()
@@ -155,7 +155,7 @@ pub fn View.to_vec<T: Element>(v: View<T>) -> Vec<T> from {} {
 }
 
 /// Copies the last two dimensions a small square at a time, so a transposed read stays in cache.
-priv fn View.to_vec_tiled<T: Element>(v: View<T>) -> Vec<T> from {} {
+priv fn View.to_vec_tiled<T: Element + std.Storable>(v: View<T>) -> Vec<T> from {} {
     let n = v.len()
     let rank = v.shape.len()
     let (rows, cols) = (v.shape[rank - 2], v.shape[rank - 1])
@@ -175,7 +175,7 @@ priv fn View.to_vec_tiled<T: Element>(v: View<T>) -> Vec<T> from {} {
 }
 
 /// Fills `out` with rows of `cols` elements, which are `across` apart in `xs`. Its rows start `down` apart.
-priv fn copy_tiled<T: Element>(mut out: [T], xs: [T], cols: u64, down: u64, across: u64) {
+priv fn copy_tiled<T: Element + std.Storable>(mut out: [T], xs: [T], cols: u64, down: u64, across: u64) {
     let rows = out.len() / cols
     for top in 0..(rows + TILE - 1) / TILE {
         for left in 0..(cols + TILE - 1) / TILE {
@@ -189,12 +189,12 @@ priv fn copy_tiled<T: Element>(mut out: [T], xs: [T], cols: u64, down: u64, acro
 
 /// Fills `out` with every `step`th element of `xs`.
 @inline
-priv fn copy_spaced<T: Element>(mut out: [T], xs: [T], step: u64) {
+priv fn copy_spaced<T: Element + std.Storable>(mut out: [T], xs: [T], step: u64) {
     for i in 0..out.len() { out[i] = Element.to_copy(xs[i * step]) }
 }
 
 /// A copy that owns its elements. Large transposed copies use several threads.
-pub fn View.to_tensor<T: Element>(v: View<T>) -> Tensor<T> from {} needs { std.tasks.Tasks } {
+pub fn View.to_tensor<T: Element + std.Storable>(v: View<T>) -> Tensor<T> from {} needs { std.tasks.Tasks } {
     let rank = v.shape.len()
     let n = v.len()
     if rank != 2 || n < COPY || v.is_contiguous() || v.strides[1] == 1 { return Tensor { data: v.to_vec(), shape: v.shape.clone() } }
