@@ -8,6 +8,7 @@ careful = dont|not|in # minutes
 all = all|everything
 massive-skip = music_likeness
 except = but not|but|except
+keep = keep|leave|stay
 specific = <spot>|guest room|tv
 kind lights = light|lights|lamp
 kind fan = fan
@@ -273,6 +274,9 @@ test "a shared verb goes to each thing, and things that share a value stay toget
     assert commands.full_requests(s, "lock up and dim the kitchen and den lights", names) == ["lock up", "dim the kitchen and den lights"]
     assert commands.full_requests(s, "lights on in the kitchen, turn off the den", names) == ["lights on in the kitchen", "turn off the den"]
     assert commands.full_requests(s, "the lights and the fan", names).len() == 0
+    assert commands.full_requests(s, "turn off the lights, the den on", names).len() == 0
+    assert commands.full_requests(s, "dim the lights, the den can stay up", names).len() == 0
+    assert commands.full_requests(s, "turn the lights and the fan off", names) == ["turn the lights", "turn the fan off"]
 }
 
 test "a line that isn't text is an empty command" {
@@ -290,9 +294,11 @@ priv const SMALL: str = "<room> = kitchen|bedroom|basement|hall
 careful = not|minutes
 all = all|everything
 except = but|but not|except
+keep = keep|leave|stay
 specific = <room>
 kind lights = light|lights
 kind fan = fan
+kind lock = door
 
 [lights on]
 {turn on|switch on} {the|all the} {<room> |}lights{| in the <room>| in five minutes}
@@ -309,6 +315,7 @@ kind fan = fan
 
 [lock lock]
 lock {up|the door|all the doors}{| in five minutes}
+keep the door locked
 
 [ignore]
 {hello|good job|what time is it|call my mom}
@@ -336,5 +343,41 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         // Wordy, so that the model is sure of the whole thing and only the rules can stop it: first a room that should go on, then a fan.
         assert next_of(r, "turn off turn off the lights turn off the lights in the kitchen and bedroom lights on")? == ["unclear lights off"]
         assert next_of(r, "the light and turn off the fan turn off the fan")? == ["unclear fan off"]
+        let keep = r.read_all("turn off all the lights, keep the bedroom on", ["kitchen", "bedroom"])?
+        assert keep.len() == 1 && keep[0].next == "do" && keep[0].names.len() == 0 && keep[0].except == ["bedroom"] && keep[0].every
+        assert keep[0].text == "turn off all the lights, keep the bedroom on"
+        assert next_of(r, "turn off all the lights, keep the basement on")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights the bedroom can stay on")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights, the bedroom on")? == ["unclear lights off"]
+        assert next_of(r, "keep the door locked")? == ["do lock lock"] && next_of(r, "please keep the door locked")? == ["do lock lock"]
+        assert next_of(r, "turn off all the lights, leave the bedroom lights off")? == ["unclear lights off"]
+        assert next_of(r, "turn off turn off all the lights turn off the lights, the bedroom on")? == ["unclear lights off"]
+        let one = r.read_all("turn off all the lights turn off the lights in the kitchen and bedroom, keep the bedroom on", ["kitchen", "bedroom"])?
+        assert one.len() == 1 && one[0].names == ["kitchen"] && one[0].except == ["bedroom"]
+        assert next_of(r, "turn off the lights when i leave for work")? == ["do lights off"]
     }
+}
+
+priv fn alone(after: str, before: str) -> bool fails { commands.SpecError } {
+    commands.leaves_alone(commands.hear(home()?, commands.words(after), ["den", "kitchen"]), commands.words(before))
+}
+
+test "keeping something only leaves it alone if it says nothing else" {
+    assert alone("the den on", "all the lights off")? && alone("the den and the kitchen as it is", "all the lights off")? && alone("the den off", "all the lights on")?
+    assert !alone("the den off", "all the lights off")? && !alone("the den on", "all the lights on")?
+    assert !alone("the den at 40", "all the lights off")? && !alone("the hall on", "all the lights off")?
+}
+
+test "on in one piece and off in another are opposite" {
+    assert commands.is_opposite(["lights off", "the den on"]) && !commands.is_opposite(["lights off", "fan off"])
+    assert !commands.is_opposite(["turn off the lights on the porch", "fan off"]) && !commands.is_opposite(["lights off", "the den"])
+}
+
+test "one slip in a long word is a typo" {
+    for said in ["ecxept", "exept", "exccept", "axcept", "excepf"] { assert commands.is_typo(said, "except") }
+    for said in ["expect", "accept", "excite", "excepted", "exckkpt", "exc", ""] { assert !commands.is_typo(said, "except") }
+    assert !commands.is_typo("bud", "but")
+    let s = home()?
+    let (_, but) = s.exception(commands.words("lights off exept the den"))
+    assert but == .Some(["the", "den"])
 }

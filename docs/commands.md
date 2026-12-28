@@ -30,13 +30,13 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 
 ## Exceptions, and things the home doesn't have
 
-"Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
+"Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. "Turn off all the lights, keep the bedroom on" gives the same, and one slip in a word like "except" is forgiven. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
 
 `unknown` lists words that none of your phrases use, and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
 ## Several requests at once
 
-"Lock up and turn off the lights" gives two answers. "Turn off the lights and the fan" does too, with the verb put back into the second, while "dim the kitchen and living room lights to 30" stays one with two names. If a sentence mixes kinds of things and can't be split cleanly, it's `unclear`. If any part has a `careful` word, every part that would change something needs a yes.
+"Lock up and turn off the lights" gives two answers. "Turn off the lights and the fan" does too, with the verb put back into the second, while "dim the kitchen and living room lights to 30" stays one with two names. If a sentence mixes kinds of things and can't be split cleanly, it's `unclear`. So is one that says "on" in one part and "off" in another without a clear split, as in "all the lights off, the den on". If any part has a `careful` word, every part that would change something needs a yes.
 
 ## Your own commands
 
@@ -56,6 +56,7 @@ frame polite = {please |can you |}*{ now|}
 careful = dont|not|never|minutes
 all = all|every
 except = except|but|but not
+keep = keep|leave
 specific = <room>|coffee maker
 kind lights = light|lights|lamp
 
@@ -75,7 +76,7 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`specific`** what a home may not have, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`specific`** what a home may not have, and **`kind`** the words for one kind of thing.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
 - **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.

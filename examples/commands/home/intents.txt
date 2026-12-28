@@ -16,7 +16,8 @@ frame polite = <call><start>*<end>
 frame plain = <call>*
 
 careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight
-except = except|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
+keep = keep|leave|stay|dont|not
+except = except|expect|minus|without|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
 specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
 kind lights = light|lights|lamp|lamps
 kind lock = lock|locks|door|doors
