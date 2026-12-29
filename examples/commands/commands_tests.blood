@@ -437,6 +437,9 @@ test "all of something and one more by name is two different things" {
 test "a name straight after all of something is one more thing" {
     let s = home()?
     for text in ["lock everything the den", "turn off all the lights the den", "all the lights off my hall"] { assert commands.runs_on(s, commands.words(text), ["Den", "Hall"]) }
+    // A light by name after all the lights is one more, and a room only says where.
+    assert commands.runs_on(s, commands.words("all the lights hall light"), ["Hall light=lamp"]) && !commands.runs_on(s, commands.words("the lights hall light"), ["Hall light=lamp"])
+    assert !commands.runs_on(s, commands.words("all the fan hall light"), ["Hall light=lamp"]) && !commands.runs_on(s, commands.words("all hall lights"), ["Hall lights=lamp"])
     for text in ["all the den lights", "everything in the den", "all the lights hall", "the lights the den", "all the lights the fan", "all"] { assert !commands.runs_on(s, commands.words(text), ["Den", "Hall"]) }
 }
 
@@ -444,6 +447,15 @@ test "an order tells the home to do something, and a question doesn't" {
     let s = home()?
     for text in ["turn off the red lights", "can you please turn off the lights", "i want to lock up"] { assert commands.is_order(s, commands.words(text)) }
     for text in ["did you turn off the lights", "is it on", "please", ""] { assert !commands.is_order(s, commands.words(text)) }
+    let siri = commands.Spec.parse("frame call = {hey siri |}*\nverbs = turn|lock\n[a b] call\nturn it\n[ignore]\nhello")?
+    assert commands.is_order(siri, commands.words("hey siri turn it")) && commands.is_plain_order(siri, commands.words("hey siri turn it"))
+    assert !commands.is_order(siri, commands.words("hey bob turn it")) && !commands.is_plain_order(siri, commands.words("hey bob turn it"))
+}
+
+test "only a plain way to ask is enough for a label with @order" {
+    let s = home()?
+    for text in ["lock up", "please lock up", "can you please lock up", "could you just lock up", "i want you to lock up", "id like to lock up", "go ahead and lock up"] { assert commands.is_plain_order(s, commands.words(text)) }
+    for text in ["i would lock up", "you can lock up", "we could lock up", "i like to lock up", "i can lock up", "can you i can lock up", "can you", ""] { assert !commands.is_plain_order(s, commands.words(text)) }
 }
 
 priv fn scrap(text: str) -> bool fails { commands.SpecError } {
@@ -695,6 +707,9 @@ test "pieces that aren't requests don't become ones" {
         assert next_of(r, "turn off all the red lights")? == ["unclear lights ask"]
         assert next_of(r, "i want to lock up")?.len() == 1
         // Only an order arms it, and nothing in that may be news.
+        for text in ["i would arm the house", "you can arm the house"] { assert next_of(r, text)? != ["do alarm arm"] }
+        let words = ["lock up" for _ in 0..31]
+        assert next_of(r, std.text.join(words, " "))? == ["unclear lock lock"] && next_of(r, std.text.join(words[0..30].to_vec(), " "))? == ["do lock lock"]
         assert next_of(r, "arm the house")? == ["do alarm arm"] && next_of(r, "can you arm the house")? == ["do alarm arm"]
         for text in ["the house arm", "they arm the house", "arm the tall house", "arm the house in here"] { assert next_of(r, text)? == ["unclear alarm arm"] }
         assert next_of(r, "never mind the door")? == ["unclear lock lock"]
@@ -737,8 +752,8 @@ test "on in one piece and off in another are opposite" {
 priv fn told(text: str) -> bool fails { commands.SpecError } { commands.is_told(home()?, commands.words(text)) }
 
 test "saying what someone did isn't asking for it" {
-    for text in ["i already turn it off", "they turn the lights off", "he turned the lights off", "who locked it", "i think i lock it", "the kids locked the door"] { assert told(text)? }
-    for text in ["turn off the lights", "can you turn off the lights", "i want you to turn it off", "i need it locked", "just turn off the lights", "hello", "lock the den they locked"] { assert !told(text)? }
+    for text in ["i already turn it off", "they turn the lights off", "he turned the lights off", "who locked it", "i think i lock it", "the kids locked the door", "we have turned it off", "i have already turned it off", "the kids have turned it off", "i would have locked it", "i had to turn it off", "i asked them to turn it off"] { assert told(text)? }
+    for text in ["turn off the lights", "can you turn off the lights", "i want you to turn it off", "i need it locked", "i want to have it locked", "have it turned off", "just turn off the lights", "hello", "lock the den they locked"] { assert !told(text)? }
 }
 
 test "a remark is about something the phrases don't know, or isn't how the label is said" {
@@ -784,12 +799,12 @@ priv fn only_switch(text: str) -> bool { commands.is_only_switch(commands.words(
 test "turning something needs a way to turn it" {
     assert aimless("{}", "turn the lights") && aimless("{}", "switch og the lights")
     assert !aimless("{}", "turn the lights up") && !aimless("{\"hue\":0}", "turn the lights red") && !aimless("{}", "the lights")
-    assert only_switch("turn on") && !only_switch("please switch it off now") && only_switch("please switch off now") && !only_switch("turn") && !only_switch("turn on the den")
+    assert only_switch("turn on") && !only_switch("please switch it off now") && only_switch("please switch off now") && !only_switch("turn") && !only_switch("turn on the den") && !only_switch("turn off all")
 }
 
 test "a slip is what fingers do, and leaves other words alone" {
-    for (said, word) in [("trun", "turn"), ("tunr", "turn"), ("offf", "off"), ("onn", "on"), ("lok", "lock"), ("locl", "lock"), ("unlcok", "unlock"), ("ofd", "off"), ("tirn", "turn")] { assert commands.is_slip(said, word) }
-    for (said, word) in [("look", "lock"), ("lopck", "lock"), ("clock", "lock"), ("burn", "turn"), ("turn", "turn"), ("witch", "switch"), ("o", "on"), ("om", "on"), ("odd", "off"), ("torn", "turn"), ("turnip", "turn"), ("", "off"), ("lo", "lock"), ("0ff", "off"), ("trnu", "turn")] { assert !commands.is_slip(said, word) }
+    for (said, word) in [("trun", "turn"), ("tunr", "turn"), ("offf", "off"), ("onn", "on"), ("lok", "lock"), ("unlcok", "unlock")] { assert commands.is_slip(said, word) }
+    for (said, word) in [("look", "lock"), ("lopck", "lock"), ("lick", "lock"), ("dum", "dim"), ("locl", "lock"), ("ofd", "off"), ("clock", "lock"), ("burn", "turn"), ("turn", "turn"), ("witch", "switch"), ("o", "on"), ("om", "on"), ("odd", "off"), ("torn", "turn"), ("turnip", "turn"), ("", "off"), ("lo", "lock"), ("0ff", "off"), ("trnu", "turn")] { assert !commands.is_slip(said, word) }
 }
 
 priv fn fixed(text: str) -> str fails { commands.SpecError } { commands.corrected(home()?, text, ["Trun Hall"]) }
@@ -798,6 +813,15 @@ test "slips are put right, but not in names or in words the phrases use" {
     assert fixed("tunr of the den lights, Loc it")? == "turn off the den lights, lock it"
     assert fixed("Turn the lights of")? == "turn the lights off" && fixed("switch of it")? == "switch off it"
     for text in ["Trun hall lights, OUT!", "turn off all of the lights", "out of the den", "most of", "on of", "turn on the lights of"] { assert fixed(text)? == text }
+    for (text, wanted) in [("turn of the lights", "turn off the lights"), ("please turn of the lights", "please turn off the lights"), ("lock up and turn of the lights", "lock up and turn off the lights"), ("turn the kitchen lights of", "turn the kitchen lights off"), ("turn all the lights of", "turn all the lights off"), ("now switch the trun hall lights of", "now switch the trun hall lights off")] { assert fixed(text)? == wanted }
+    // These were cut off, or have a switch in them, or go on to say something else than off.
+    for text in ["turn up the lights of", "turn the lights to 40 of", "turn the lights half of", "flip the switch of the lights", "the light switch of the den", "hit the switch of it", "turn of the lights up", "my turn of it"] { assert fixed(text)? == text }
+    let s = home()?
+    assert commands.corrected(s, "switch to best of", ["Best Of"]) == "switch to best of" && commands.corrected(s, "turn of trun", []) == "turn off turn"
+    // "luck" is a slip for no other word here, but the phrases for some label have "open".
+    let own = commands.Spec.parse("typos = lock\n[a b]\nlok it\n[ignore]\nhello")?
+    own.vocabulary = Set.new<str>()
+    assert commands.corrected(own, "lok it", []) == "lok it"
     // Two words fit, so nobody can say which.
     assert fixed("lck")? == "lck"
 }

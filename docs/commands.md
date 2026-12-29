@@ -74,12 +74,12 @@ A request needs something to do and something to do it to. "The lights", "a litt
 | "Turn off all the fans", read as the lights | It's about another `kind` of thing |
 | "Turn the lights", "turn on" | It doesn't say which way, or what |
 
-- **`@order`** is for labels where a mistake costs most, such as arming an alarm. The label then needs an order, such as "arm the house", with nothing in `unknown`. "The alarm goes to stay at night" is `unclear`.
+- **`@order`** is for labels where a mistake costs most, such as arming an alarm. The label then needs an order, such as "arm the house", with nothing in `unknown`. "Please", "can you", "could you", "I want to" and the like can come first, but "I can arm the house" and "the alarm goes to stay at night" are `unclear`.
 - **`@never that is|thats`** makes a label `unclear` with one of those phrases. The thermostat needs it for "that is hot", and to keep "it's too cool" from making it cooler.
 
 ## Typing mistakes
 
-"Turn of the lights" means off, though every word in it is spelled right. "Trun", "offf" and "lok" are read as the words in your `typos` list, if only one fits: two letters swapped, one missing or doubled, or the key next to it. The answer's `text` has the corrected words. "Turn og the lights" could be on or off, so it's `unclear`.
+"Turn of the lights" means off, though every word in it is spelled right. "Flip the switch of the lights" and "turn up the lights of", which was cut off, stay as they are. "Trun", "offf" and "lok" are read as the words in your `typos` list, if only one fits: two letters swapped, or one missing or doubled. A wrong letter isn't put right, because "lick" and "dum" are words too. The answer's `text` has the corrected words. "Turn og the lights" could be on or off, so it's `unclear`.
 
 Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by mistake is costly, unless its label has `@confirm`: "unlok" only leads to a question.
 
@@ -89,7 +89,7 @@ Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by 
 
 - **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
-- **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, with or without the "and". As one request it could be read as only the kitchen. "All the kitchen lights" is fine.
+- **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, and so are "lock everything the kitchen" and "lock all the doors front door". As one request they could be read as only the kitchen, or only that door. "All the kitchen lights" and "all the lights hall" are fine. "Turn off everything kitchen" is read as everything in the kitchen.
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
 - **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".

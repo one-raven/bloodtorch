@@ -368,11 +368,9 @@ pub fn is_typo(said: str, word: str) -> bool {
 
 priv fn same_after(a: [u8], x: u64, b: [u8], y: u64) -> bool { a[x..a.len()].to_vec() == b[y..b.len()].to_vec() }
 
-/// Letters next to each other on a keyboard, a row at a time, with the ones that a finger can hit in the row below.
-const KEYS: [str; 26] = ["qwsz", "vghn", "xdfv", "serfcx", "wsdr", "drtgvc", "ftyhbv", "gyujnb", "ujko", "huikmn", "jiolm", "kop", "njk", "bhjm", "iklp0", "ol", "wa", "edft", "awedxz", "rfgy", "yhji", "cfgb", "qase", "zsdc", "tghu", "asx"]
-
-/// Whether `said` is `word` with a slip that fingers make: two letters swapped, one left out, one twice, or the key next to it. The first
-/// letter has to be right, unless it was swapped, so that "witch" isn't "switch". Stricter than `is_typo`, because it's for short words.
+/// Whether `said` is `word` with a slip that fingers make: two letters swapped, one left out, or one twice. The first letter has
+/// to be right, unless it was swapped, so that "witch" isn't "switch". A wrong letter doesn't count, because in short words it gives other
+/// ones, such as "dum" for "dim" and "lick" for "lock".
 pub fn is_slip(said: str, word: str) -> bool {
     let (a, b) = (std.bytes.of_str(said), std.bytes.of_str(word))
     let i: u64 = 0
@@ -381,10 +379,7 @@ pub fn is_slip(said: str, word: str) -> bool {
     if b.len() < 3 { return false }
     if a.len() + 1 == b.len() { return i > 0 && same_after(a, i, b, i + 1) }
     if a.len() != b.len() || i == a.len() { return false }
-    if i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && same_after(a, i + 2, b, i + 2) { return true }
-    if i == 0 || b[i] < 'a' || b[i] > 'z' || !same_after(a, i + 1, b, i + 1) { return false }
-    for key in std.bytes.of_str(KEYS[(b[i] - 'a').to_u64()]) { if key == a[i] { return true } }
-    false
+    i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && same_after(a, i + 2, b, i + 2)
 }
 
 /// `text` with slips in the `typos` words put right, if only one of them fits, and with the "of" in "turn of the lights" as "off". Words the
@@ -399,14 +394,48 @@ pub fn corrected(spec: Spec, text: str, names: [str]) -> str {
             let fits = [word.clone() for word in spec.typos if is_slip(said[i], word)]
             if fits.len() == 1 { said[i] = fits[0].clone(); changed = true }
         }
-        for i in 1..said.len() {
-            if said[i] != "of" { continue }
-            let is_last = i + 1 == said.len() && holds(said[0..i], TURNS.to_vec()) && !holds(said, ["on", "off"])
-            if is_last || place(TURNS, said[i - 1]).is_some() { said[i] = "off"; changed = true }
-        }
+        for i in 1..said.len() { if said[i] == "of" && is_off(spec, said, i, names) { said[i] = "off"; changed = true } }
         pieces.push(std.text.join(said, " "))
     }
     if changed { std.text.join(pieces, ", ") } else { text.clone() }
+}
+
+/// Whether the "of" at `at` in `said` is a slip for "off": straight after a "turn" that's the verb, as in "turn of the lights", or last,
+/// as in "turn the lights of". Not if anything else says what to do, as in "turn up the lights of", which was cut off.
+priv fn is_off(spec: Spec, said: [str], at: u64, names: [str]) -> bool {
+    let turn = at
+    while turn > 0 && place(TURNS, said[turn - 1]).is_none() { turn -= 1 }
+    if turn == 0 || (turn > 1 && place(OWNERS, said[turn - 2]).is_some()) { return false }
+    // "the switch of the fan", "the light switch of the den".
+    if !starts_request(spec, said[0..turn - 1]) { return false }
+    for name in names { if name.contains(" ") && holds(words(name), ["of"]) && holds(said, [name.split("=")[0].clone()]) { return false } }
+    if turn == at {
+        // The "up" in "lock up and turn of the lights" is about something else.
+        let end = at
+        while end < said.len() && said[end] != "and" && said[end] != "then" { end += 1 }
+        return !holds(said[at..end], MORE.to_vec())
+    }
+    at + 1 == said.len() && !holds(said[turn..at], ["on", "off"]) && says_only_what(spec, said[turn..at], names)
+}
+
+/// Ways to turn something other than on or off.
+const MORE: [str; 14] = ["up", "down", "brighter", "dimmer", "warmer", "cooler", "hotter", "colder", "louder", "quieter", "darker", "lighter", "higher", "lower"]
+
+/// Whether a request can start after `said`: at the beginning, after "please" and the like, or after "and".
+priv fn starts_request(spec: Spec, said: [str]) -> bool {
+    let from: u64 = 0
+    for i in 0..said.len() { if said[i] == "and" || said[i] == "then" { from = i + 1 } }
+    start_of(said[from..said.len()]) == said.len() - from || is_order_start(spec, said[from..said.len()])
+}
+
+/// Whether `said` has only names, kinds of thing, and words such as "the", "all" and "in".
+priv fn says_only_what(spec: Spec, said: [str], names: [str]) -> bool {
+    for word in without(hear(spec, said, names).rest, spec.every) {
+        let known = is_filler(word)
+        for (_, kinds) in spec.kinds { if holds([word.clone()], kinds) { known = true } }
+        if !known { return false }
+    }
+    true
 }
 
 /// Whether one of `phrases` comes up in `said`, as whole words.

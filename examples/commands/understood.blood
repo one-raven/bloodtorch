@@ -95,7 +95,7 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     // The time already needs a yes, so "half past" isn't news.
     if timed { unknown = [u.clone() for u in unknown if [true for word in words(u) if place(CLOCK, word).is_none() && place(TIMES, word).is_none()].len() > 0] }
     if holds(kept, r.spec.here) { unknown.push(HERE.clone()) }
-    if r.spec.order[label] && (unknown.len() > 0 || !is_order(r.spec, said)) && (then == "do" || then == "confirm") { then = "unclear" }
+    if r.spec.order[label] && (unknown.len() > 0 || !is_plain_order(r.spec, said)) && (then == "do" || then == "confirm") { then = "unclear" }
     Understood {
         topic: parts[0].clone()
         intent: parts[parts.len() - 1].clone()
@@ -200,10 +200,16 @@ pub fn is_taken_back(spec: Spec, said: [str], names: [str]) -> bool {
 const STARTS: [str; 12] = ["i", "you", "want", "need", "id", "like", "would", "to", "can", "could", "will", "go"]
 
 /// Where the request in `said` starts: after words such as "please" and "can you". The length of `said` if it has nothing else.
-priv fn start_of(said: [str]) -> u64 {
+pub fn start_of(said: [str]) -> u64 {
     let i: u64 = 0
     while i < said.len() && (is_filler(said[i]) || place(STARTS, said[i]).is_some()) { i += 1 }
     i
+}
+
+/// Whether `said` is only what can come before a request, with "hey siri" and the like, which the frames have.
+pub fn is_order_start(spec: Spec, said: [str]) -> bool {
+    for word in said { if spec.verbs.contains(word) || !(is_filler(word) || spec.common.contains(word) || place(STARTS, word).is_some()) || place(OWNERS, word).is_some() { return false } }
+    true
 }
 
 /// Whether `said` tells the home to do something, as "can you turn off the red lights" does, and "did you turn off the lights" doesn't.
@@ -213,6 +219,24 @@ pub fn is_order(spec: Spec, said: [str]) -> bool {
     while i < said.len() && !spec.verbs.contains(said[i]) && spec.common.contains(said[i]) { i += 1 }
     i < said.len() && spec.verbs.contains(said[i])
 }
+
+/// Ways to ask for something before its verb. "i can", "you could" and "i would" tell what someone may do, so they aren't here.
+const ASKING: [str; 13] = ["can you", "could you", "will you", "would you", "can we", "i want to", "i want you to", "i need to", "i need you to", "id like to", "id like you to", "i would like to", "go ahead"]
+
+/// Like `is_order`, but only for the plainest ways to ask. For labels with `@order`.
+pub fn is_plain_order(spec: Spec, said: [str]) -> bool {
+    let i: u64 = 0
+    let asked = false
+    while i < said.len() && !spec.verbs.contains(said[i]) {
+        let skip: u64 = 0
+        for phrase in ASKING { if !asked && words(phrase).len() > skip && holds_at(said, i, words(phrase)) { skip = words(phrase).len() } }
+        if skip > 0 { asked = true } else if is_filler(said[i]) || (spec.common.contains(said[i]) && place(STARTS, said[i]).is_none()) { skip = 1 } else { return false }
+        i += skip
+    }
+    i < said.len()
+}
+
+priv fn holds_at(said: [str], at: u64, phrase: [str]) -> bool { at + phrase.len() <= said.len() && said[at..at + phrase.len()].to_vec() == phrase.to_vec() }
 
 /// Whether the phrases for `label` have `word`, or any request can, so that the answer accounts for it.
 priv fn is_counted(spec: Spec, label: u64, word: str) -> bool {
@@ -246,9 +270,11 @@ pub fn is_told(spec: Spec, said: [str]) -> bool {
     for i in 0..said.len() {
         let is_done = place(DONE, said[i]).is_some()
         if !is_done && !spec.verbs.contains(said[i]) { continue }
-        if holds(said[0..i], WISHES.to_vec()) { return false }
         let at = i
         while at > 0 && place(ALREADY, said[at - 1]).is_some() { at -= 1 }
+        // "we have turned it off" and "i had to turn it off", but not "have the lights turned off".
+        if (is_done && holds(said[at..i], ["have", "has", "had"])) || holds(said[0..i], ["had to", "asked", "told"]) { return true }
+        if holds(said[0..i], WISHES.to_vec()) { return false }
         return is_done || (at > 0 && place(WHO, said[at - 1]).is_some())
     }
     false
@@ -299,9 +325,9 @@ pub fn is_aimless(payload: str, said: [str]) -> bool {
     payload == "{}" && holds(said, ["turn", "switch"]) && !holds(said, WAYS.to_vec())
 }
 
-/// Whether `said` is only "turn on" or "switch off".
+/// Whether `said` is only "turn on" or "switch off". "turn off all" says what.
 pub fn is_only_switch(said: [str]) -> bool {
-    let rest = [word.clone() for word in said if !is_filler(word) && place(TURNS, word).is_none() && word != "off"]
+    let rest = [word.clone() for word in said if (!is_filler(word) || word == "all") && place(TURNS, word).is_none() && word != "off"]
     said.len() > 0 && rest.len() == 0 && holds(said, ["on", "off"])
 }
 
@@ -445,10 +471,19 @@ pub fn is_clear(left_out: Heard, said: [str]) -> bool {
 
 priv fn singular(word: str) -> str { if word.ends_with("s") { word[0..word.len() - 1].clone() } else { word.clone() } }
 
+/// The most words that `read_all` looks for requests in.
+const LONGEST: u64 = 60
+
 /// Like `read`, but gives each request in a sentence such as "lock up and turn off the lights". One of them can be `unclear`, as "arm the
 /// house" is without "stay" or "away". The sentence stays whole if its parts ask for the same thing, as in "the kitchen and hall
 /// lights", or if one makes no sense alone. It's then `unclear` if that part says something the whole doesn't cover.
 pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    // Nobody says this much to a home, and the time it takes grows with the square of the length.
+    if words(said).len() > LONGEST {
+        let whole = r.read(said, names)?
+        whole.next = "unclear"
+        return [whole]
+    }
     let text = r.with_and(with_limits(r.spec, corrected(r.spec, said, names)), names)?
     let whole = r.read(text, names)?
     if is_taken_back(r.spec, words(text), names) {
@@ -533,6 +568,11 @@ const WHERE: [str; 14] = ["in", "on", "at", "of", "for", "to", "from", "by", "ne
 /// upstairs" and "all the kitchen lights" don't.
 pub fn runs_on(spec: Spec, said: [str], names: [str]) -> bool {
     for i in 2..said.len() {
+        // "all the doors front door": a door by name, after all of them. "All the lights hall" says where.
+        for (_, kinds) in spec.kinds {
+            if !holds([said[i - 1].clone()], kinds) || !holds(said[0..i], spec.every) { continue }
+            for name in names { if holds_at(said, i, words(name.split("=")[0])) && holds(words(name.split("=")[0]), kinds) { return true } }
+        }
         if !holds([said[i - 1].clone()], ["the", "my"]) || place(WHERE, said[i - 2]).is_some() { continue }
         if starts_name(said[i..said.len()], names) && holds(said[0..i - 1], spec.every) { return true }
     }
