@@ -515,15 +515,15 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         whole.next = "unclear"
         return [whole]
     }
-    let text = r.with_and(with_limits(r.spec, with_short_names(with_whole_names(corrected(r.spec, with_commas(without_but(r.spec, said), names), names), names), names)), names)?
+    let text = r.with_and(with_limits(r.spec, with_short_names(r.spec, with_whole_names(corrected(r.spec, with_commas(without_but(r.spec, said), names), names), names), names)), names)?
     let whole = r.read(text, names)?
     if is_taken_back(r.spec, words(text), names) {
         if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
         return [whole]
     }
     // What it says of a room could be a reason to leave it alone.
-    if has_stray(r.spec, text, names) {
-        if whole.next == "do" || whole.next == "confirm" { whole.next = "unclear" }
+    if has_stray(r.spec, text, names) || is_missing_thing(r.spec, text, names) {
+        if whole.next == "do" || whole.next == "confirm" || has_order(r.spec, text) { whole.next = "unclear" }
         return [whole]
     }
     if r.leaving(text, names)? is .Some(parts) {
@@ -567,6 +567,8 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
             continue
         }
         if (u.next == "do" || u.next == "confirm") && r.disagrees(u, asked[i], names)? { u.next = "unclear" }
+        // Nor is "set the lights to 40 and set the den to 60", which could be about the den's lights.
+        for other in parts { if other.topic != u.topic && has_number(without_times(r.spec, words(other.text))) && is_bare_number(r.spec, asked[i], names) { splits = false; clash = true } }
         // "the lights to 40 and the den to 60" isn't about the den's heating, and "lock the front door and back" isn't about a scene.
         if parts.len() > 0 && u.topic != parts[parts.len() - 1].topic && is_borrowed(r.spec, asked[i], pieces, names) { splits = false; clash = true }
         if parts.len() > 0 { follow(mut u, parts[parts.len() - 1]) } else if is_dangling(r.spec, u) { u.next = "unclear" }
@@ -594,7 +596,7 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     if pieces.len() > 1 { for word in whole.unknown { if is_number([word.split(" ")[0].clone()], 0) { clash = true } } }
     // "leave the den, kill the lights" as one request, which would turn the den off.
     let kills = whole.intent == "off" && whole.except.len() == 0 && is_kept_from(r.spec, text, names)
-    if (clash || kills) && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
+    if (clash || kills) && (((whole.next == "do" || whole.next == "confirm") && whole.intent != "ask") || (pieces.len() > 1 && has_order(r.spec, text))) { whole.next = "unclear" }
     [whole]
 }
 
@@ -645,6 +647,41 @@ pub fn is_aside(spec: Spec, said: [str], names: [str]) -> bool {
             if spec.verbs.contains(said[j]) && said[j - 1] != "to" && hear(spec, said[0..j], names).names.len() > 0 && j + 1 < said.len() && place(WHO, said[j - 1]).is_none() && (place(OWNERS, said[j + 1]).is_some() || place(WAYS, said[j + 1]).is_some()) { return true }
         }
     }
+    false
+}
+
+/// Verbs that say nothing about what kind of thing gets a number. "Dim" and "warm" do.
+const SETTERS: [str; 12] = ["set", "put", "turn", "make", "get", "bring", "change", "move", "switch", "have", "leave", "keep"]
+
+priv fn has_number(said: [str]) -> bool {
+    for word in said { if number([word.clone()]).is_some() || is_number([word.clone()], 0) { return true } }
+    false
+}
+
+/// Whether `part` gives something by name a number without saying what it's a number of, as "set the den to 60" does.
+pub fn is_bare_number(spec: Spec, part: str, names: [str]) -> bool {
+    let heard = hear(spec, words(part), names)
+    if heard.names.len() == 0 || !has_number(heard.rest) || is_kind_given(heard.names, names) { return false }
+    for word in heard.rest { if !is_filler(word) && !has_number([word.clone()]) && place(SETTERS, word).is_none() && place(["to", "at", "up", "down"], word).is_none() && !spec.common.contains(word) { return false } }
+    true
+}
+
+/// Whether `text` has an exception to a thing that the home doesn't have by that name, as in "lock the gate but not the back door". Without
+/// the gate that would be every other door.
+pub fn is_missing_thing(spec: Spec, text: str, names: [str]) -> bool {
+    let (first, but) = spec.exception(words(text))
+    if but.is_none() { return false }
+    let pieces = requests(std.text.join(first, " "))
+    if pieces.len() == 0 { return false }
+    let said = words(pieces[pieces.len() - 1])
+    if holds(said, spec.every) || hear(spec, said, names).names.len() > 0 { return false }
+    for i in 1..said.len() { if holds([said[i - 1].clone()], ["the", "my"]) && !is_only_home(said[i..=i]) && !is_more(spec, said[i..=i], names) { return true } }
+    false
+}
+
+/// Whether part of `text` tells the home to do something.
+pub fn has_order(spec: Spec, text: str) -> bool {
+    for piece in requests(text) { if is_plain_order(spec, words(piece)) { return true } }
     false
 }
 
@@ -795,7 +832,7 @@ pub fn with_whole_names(text: str, names: [str]) -> str {
 
 /// `text` with a name in full where only its last word is missing, so that "lock the front" and "lock the front door and back" have the
 /// home's doors. Only if the rest of `text` has that word, or what kind of thing it is, as "lock" is for a "Front Door=lock".
-pub fn with_short_names(text: str, names: [str]) -> str {
+pub fn with_short_names(spec: Spec, text: str, names: [str]) -> str {
     let homes = [words(name.split("=")[0]) for name in names]
     let all = words(text)
     let out: Vec<str> = []
@@ -805,7 +842,10 @@ pub fn with_short_names(text: str, names: [str]) -> str {
         let full: Vec<str> = []
         for i in 0..said.len() {
             full.push(said[i].clone())
-            if i + 1 < said.len() && said[i + 1] != "and" && said[i + 1] != "or" { continue }
+            // "lock the front but not the back" is about two doors.
+            let is_end = i + 1 == said.len() || said[i + 1] == "and" || said[i + 1] == "or"
+            for phrase in spec.except { if holds_at(said, i + 1, words(phrase)) { is_end = true } }
+            if !is_end { continue }
             let fits: Vec<str> = []
             for h in 0..homes.len() {
                 let n = homes[h].len()
@@ -919,6 +959,12 @@ priv fn Reader.disagrees(r: Reader, u: Understood, text: str, names: [str]) -> b
     false
 }
 
+/// Whether `said` only names the home, as in "house, turn off the lights". That's no request of its own.
+pub fn is_only_home(said: [str]) -> bool {
+    for word in said { if !is_filler(word) && place(["the", "my", "house", "home", "place"], word).is_none() { return false } }
+    true
+}
+
 /// Puts an "and" into "turn off the lights play some music", because speech comes without commas. Only before a word from the `verbs`
 /// list, and only if there's a clear request on each side and the two differ.
 priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
@@ -928,7 +974,7 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         let from: u64 = 0
         for i in 1..said.len() {
             // "his arm" is no request.
-            if i <= from || place(OWNERS, said[i - 1]).is_some() || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) || start_of(said[from..i]) == i - from || is_only_limit(r.spec, said[from..i]) { continue }
+            if i <= from || place(OWNERS, said[i - 1]).is_some() || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) || start_of(said[from..i]) == i - from || is_only_limit(r.spec, said[from..i]) || is_only_home(said[from..i]) { continue }
             let (left, right) = (r.read(std.text.join(said[from..i].to_vec(), " "), names)?, r.read(std.text.join(said[i..said.len()].to_vec(), " "), names)?)
             if is_sure(left) && is_sure(right) && !is_only_when(r.spec, left, names) && !is_bare(r.spec, right) && (left.topic != right.topic || left.intent != right.intent) {
                 out.push(std.text.join(said[from..i].to_vec(), " "))

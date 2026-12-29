@@ -1153,14 +1153,23 @@ test "a part with a borrowed verb and no thing of its own is about what the part
     assert !borrowed("set the den to 60", "set the den to 60")? && !borrowed("cool the den", "cool the den")? && !borrowed("hello there", "hello there")?
 }
 
+test "a number needs a kind of thing, unless the verb says which" {
+    let s = commands.Spec.parse(PARTS)?
+    for text in ["set the den to 60", "put the den at 60", "make the den 60", "turn the den down to sixty", "den to 60"] { assert commands.is_bare_number(s, text, HOMES) }
+    for text in ["set the den to 60 percent", "dim the den to 60", "set the den lights to 60", "set the den", "set it to 60", "set the vault to 60"] { assert !commands.is_bare_number(s, text, HOMES) }
+    for text in ["lock the gate but not the back door", "turn off the lights and lock the gate except the den"] { assert commands.is_missing_thing(s, text, HOMES) }
+    for text in ["lock the door but not the back door", "lock the gate", "lock all the gates except the den", "lock the front door but not the den", "turn off the lights except the den", "lock the house except the den"] { assert !commands.is_missing_thing(s, text, HOMES) }
+    assert commands.has_order(s, "the den is nice, turn off the lights") && !commands.has_order(s, "the den is nice, hello")
+}
+
 test "a name is put in full where only its last word is missing" {
-    for (text, wanted) in [("lock the front", "lock the front door"), ("lock the front door and back", "lock the front door and back door"), ("lock the front, the back", "lock the front door, the back door"), ("unlock the front and lock the back door", "unlock the front door and lock the back door"), ("lock front", "lock front door")] {
-        assert commands.with_short_names(text, HOMES) == wanted
+    for (text, wanted) in [("lock the front", "lock the front door"), ("lock the front door and back", "lock the front door and back door"), ("lock the front, the back", "lock the front door, the back door"), ("unlock the front and lock the back door", "unlock the front door and lock the back door"), ("lock front", "lock front door"), ("lock the front but not the back", "lock the front door but not the back door")] {
+        assert commands.with_short_names(commands.Spec.parse(PARTS)?, text, HOMES) == wanted
     }
-    for text in ["turn it back on", "lock up in the back", "turn off the lights in the front and lock up", "the back", "lock the side", "start the movie", "lock the front door"] { assert commands.with_short_names(text, HOMES) == text }
+    for text in ["turn it back on", "lock up in the back", "turn off the lights in the front and lock up", "the back", "lock the side", "start the movie", "lock the front door"] { assert commands.with_short_names(commands.Spec.parse(PARTS)?, text, HOMES) == text }
     // Two could be meant, or the short one is a name too.
-    assert commands.with_short_names("lock the front", ["Front Door=lock", "Front Gate=lock"]) == "lock the front"
-    assert commands.with_short_names("lock the front", ["Front Door=lock", "Front"]) == "lock the front"
+    assert commands.with_short_names(commands.Spec.parse(PARTS)?, "lock the front", ["Front Door=lock", "Front Gate=lock"]) == "lock the front"
+    assert commands.with_short_names(commands.Spec.parse(PARTS)?, "lock the front", ["Front Door=lock", "Front"]) == "lock the front"
 }
 
 test "signs in a name don't split it, and but except is one exception" {
@@ -1171,3 +1180,63 @@ test "signs in a name don't split it, and but except is one exception" {
     assert commands.without_but(s, "lights off but except the den") == "lights off except the den" && commands.without_but(s, "lights off but not the den") == "lights off but not the den"
     assert commands.is_about_name("the den's fine", ["Den=room"]) && !commands.is_about_name("the den is fine", ["Den"])
 }
+
+test "a part is read as the wrong kind of thing, or lost, only if a rule is missing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.Ref } {
+        let r = commands.learn(commands.Spec.parse(LEVELS)?, "no such folder")?
+        let rooms: Vec<str> = ["kitchen", "bedroom", "kitchen/bed room"]
+        // It could be the bedroom's lights too.
+        for text in ["set the kitchen lights to 40 and set the bedroom to 60", "dim the kitchen to 20. set the bedroom to 60."] { for u in r.read_all(text, rooms)? { assert u.next == "unclear" } }
+        for text in ["set the heat to 70 and set the bedroom to 65", "set the bedroom to 68, dim the kitchen to 20", "lock up and set the bedroom to 68"] {
+            let two = r.read_all(text, rooms)?
+            assert two.len() == 2 && two[0].next == "do" && two[1].next == "do"
+        }
+        // The 9 is a time.
+        let timed = r.read_all("turn on the lights at 9 and set the bedroom to 68", rooms)?
+        assert timed.len() == 2 && timed[1].topic == "heat" && timed[1].next == "confirm"
+        // An order next to something that isn't one is a question, not nothing.
+        for text in ["lock up and call my mom", "thanks and turn off the fan but not the kitchen"] { assert r.read_all(text, rooms)?[0].next == "unclear" }
+        assert r.read_all("call my mom", rooms)?[0].next == "ignore"
+        for u in r.read_all("lock the gate but not the kitchen", rooms)? { assert u.next == "unclear" }
+        let whole = r.read_all("turn on the kitchen/bed room lights and lock up", rooms)?
+        assert whole.len() == 2 && whole[0].names == ["kitchen/bed room"]
+    }
+}
+
+test "a word for the home isn't a scene in front of an order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.Ref } {
+        let r = commands.learn(commands.Spec.parse(LEVELS.replace("[ignore]", "[scene run]\n{home|im home|movie time}\n\n[ignore]"))?, "no such folder")?
+        assert r.read_all("home", [])?[0].topic == "scene" && r.read_all("movie time lock up", [])?.len() == 2
+        for u in r.read_all("home lock up", [])? { assert u.topic != "scene" }
+    }
+}
+
+/// Two kinds of thing that take a number, one of them without saying so.
+priv const LEVELS: str = "<room> = kitchen|bedroom|hall
+careful = minutes
+all = all
+except = but not|except
+verbs = turn|lock|set|dim
+kind lights = light|lights
+kind heat = heat
+kind lock = door
+
+[lights set]
+@number brightness 0 100
+{set|dim|turn} the {<room> |}lights to {10|20|30|40|50|60|80}
+dim the <room> to {10|20|30|40|50|60|80}
+
+[lights on]
+turn on the {<room> |}lights{| at ten| at 9}
+
+[heat set]
+@number temp 45 95
+set the {heat|<room>} to {55|60|65|68|70|72}
+{turn|put} the {heat|<room>} {to|at} {60|65|68|70|72}
+
+[lock lock]
+lock {up|the door|all the doors}
+
+[ignore]
+{hello|good job|thanks|call my mom}
+"
