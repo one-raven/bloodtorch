@@ -1,11 +1,11 @@
-"""Times PyTorch on the four models at several thread counts, to compare with Blood. docs/threads.md has the results.
+"""Times PyTorch on three models at several thread counts, to compare with Blood. docs/threads.md has the results.
 
-    uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 --with numpy --with xxhash python tools/bench_models.py [glide | sentiment | mnist | news]...
+    uv run --no-project --with torch --with transformers==5.17.0 --with numpy --with xxhash python tools/bench_models.py [sentiment | mnist | news]...
 """
-import csv, gzip, json, pathlib, random, re, sys, time, numpy as np, torch
+import csv, gzip, pathlib, re, sys, time, numpy as np, torch
 
 THREADS = (1, 2, 4, 6, 8, 12)
-wanted = sys.argv[1:] or ["glide", "sentiment", "mnist", "news"]
+wanted = sys.argv[1:] or ["sentiment", "mnist", "news"]
 
 
 def sweep(name, run):
@@ -19,15 +19,6 @@ def sweep(name, run):
             run()
             times.append((time.perf_counter() - start) * 1000)
         print(f"{name}, {threads} threads: {min(times):.0f} ms", flush=True)
-
-
-def glide():
-    sys.path.insert(0, "data/glide")
-    from glide import Glide
-    model = Glide.from_pretrained("data/glide", device="cpu", dtype=torch.float32)
-    stories = random.Random(1).sample(list(csv.reader(open("data/news-test.csv", encoding="utf8", newline=""))), 20)
-    question = {"q": {"type": "choice", "instructions": "What is this text about?", "criteria": dict.fromkeys(["World", "Sports", "Business", "Sci/Tech"])}}
-    return lambda: [model.decide(f"{s[1]} {s[2]}", question) for s in stories]
 
 
 def sentiment():

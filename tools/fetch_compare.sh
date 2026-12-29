@@ -1,6 +1,5 @@
 #!/bin/sh
 # Downloads what tools/compare_decide.py needs into data/compare: the RTE yes/no questions and three models (2.6 GB).
-# The fourth, GLiDE, comes from tools/fetch_glide.sh.
 # The models come with their own Python code, which the comparison runs. The versions are pinned to the ones that were tested.
 set -eu
 mkdir -p data/compare

@@ -1,6 +1,6 @@
 # Choosing a stronger decision model
 
-The first [decision model](decide.md) got too much wrong. Four newer models went through the same tests on PyTorch, to find one worth building in Blood. GLiDE was picked, and [now runs in Blood](glide.md).
+The first [decision model](decide.md) got too much wrong. Four newer models went through the same tests on PyTorch, to find one worth building in Blood. GLiDE was picked, and ran in Blood for a while. GLiDE is no longer in this repo, which has its own licence, so its results here can't be repeated with these tools.
 
 **`GLiDE-0.4B` did best on customer messages and short yes/no statements**, the closest tests to real use, and it's the only one that copes with a "something else" option. Its costs are a custom licence and about three times the time per question. `vela3.1-pico-150m` is the one to pick if speed or an open licence matters more.
 
@@ -23,7 +23,7 @@ The first [decision model](decide.md) got too much wrong. Four newer models went
 
 Times are the middle of 40 runs in PyTorch on an M4 Max, one CPU thread, one question at a time. Answering "no" every time would get 75% on the 2,000 news questions, so GLiDE is worse than that there: it says yes to 37% of the wrong topics.
 
-**That score is partly the wording's fault.** These tests ask "is this statement true? This text is about Sports". Asked "Is this text about Sports?", GLiDE says yes to 11% of the wrong topics, and gets 87% right on 120 of the stories, against 71% with the first wording. [Its guide](glide.md#how-far-to-trust-the-percentages) has the details. The other models weren't tried with the second wording.
+**That score is partly the wording's fault.** These tests ask "is this statement true? This text is about Sports". Asked "Is this text about Sports?", GLiDE says yes to 11% of the wrong topics, and gets 87% right on 120 of the stories, against 71% with the first wording. The other models weren't tried with the second wording.
 
 ## How far to trust this
 
@@ -40,19 +40,18 @@ Times are the middle of 40 runs in PyTorch on an M4 Max, one CPU thread, one que
 | Reads options | All together, in one pass | All together, in one pass |
 | New to this repo | Byte-level tokenizer, rotary positions, attention limited to nearby words | The same, plus different normalisation and activation layers |
 
-GLiDE's licence allows free use, but companies with over $10M in yearly revenue need a paid agreement to use it commercially in production, and any commercial use has to display "Built with Fastino GLiDE". The model wouldn't be in this repo; a script would download it.
+GLiDE's licence allows free use, but companies with over $10M in yearly revenue need a paid agreement to use it commercially in production, and any commercial use has to display "Built with Fastino GLiDE".
 
 ## Run it again
 
 ```sh
 tools/fetch_news.sh
 tools/fetch_decide.sh
-tools/fetch_glide.sh     # 0.8 GB
 tools/fetch_compare.sh   # 2.6 GB
 uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 \
-  python tools/compare_decide.py glide data/glide
+  python tools/compare_decide.py vela data/compare/vela3.1-pico-150m
 ```
 
-Use `nli` for `data/decide` and `data/compare/UltraBERT-150M-nli`, and `vela` for the two Vela folders. Add `speed` at the end to time a model on one CPU thread.
+Use `vela` for the other Vela folder too, and `nli` for `data/decide` and `data/compare/UltraBERT-150M-nli`. Add `speed` at the end to time a model on one CPU thread.
 
-All four new models run Python code from their authors. It was scanned for network and file access but not reviewed line by line. These runs had no network access, and the download scripts pin the same versions.
+The new models run Python code from their authors. It was scanned for network and file access but not reviewed line by line. These runs had no network access, and the download scripts pin the same versions.

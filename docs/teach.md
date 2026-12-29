@@ -13,7 +13,7 @@ blood build teach.main -o ./teach-model
 ./teach-model review data/my-examples.csv data/to-check.csv    # examples that may be labelled wrong
 ```
 
-To use your own examples, [label them with some help from GLiDE](label.md), or put them in a CSV file with a header row, then a text and its label on each row:
+To use your own examples, put them in a CSV file with a header row, then a text and its label on each row:
 
 ```csv
 text,label
@@ -21,7 +21,7 @@ text,label
 "The app closes when I open settings",bug
 ```
 
-More columns are fine if two of them are called `text` and `label`, so it can also learn from [what GLiDE's `sort` writes](glide.md#try-it).
+More columns are fine if two of them are called `text` and `label`, so it can also learn from what `sort` writes.
 
 `check` says how many labels in a file the model gets right, and which ones it mixes up most. If two labels often swap, they may need more examples, or to be one label.
 
@@ -31,7 +31,7 @@ More columns are fine if two of them are called `text` and `label`, so it can al
 
 ## Do you need to teach one at all?
 
-GLiDE can [sort a file](glide.md#try-it) without any examples: `./ask-model sort`. On the same test messages, giving it only the labels' names:
+Some larger models can sort texts without any examples. [GLiDE](https://huggingface.co/fastino/GLiDE-0.4B) is one. It used to run in this repo, and has [a licence with conditions](decide-models.md#what-theyd-take-to-build). On the same test messages, giving it only the labels' names:
 
 | Labels | GLiDE, no examples | Taught model | Time for all of them |
 |---|---|---|---|
@@ -52,9 +52,7 @@ With all 77 labels, a taught model came close to GLiDE at 20 examples of each (8
 
 For film reviews, 100 labelled examples were nowhere near GLiDE with none. Guessing gets 50% there.
 
-So try GLiDE first. With fewer than about 50 examples of each label, [tuning GLiDE](glide.md#learning-from-your-examples) beat teaching a model in nearly every test. Teach a model when you have 30 to 50 examples of each label and they are topics, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
-
-You can also have both: [let GLiDE label the texts and teach a fast model from that](your-own-texts.md#3-teach-a-fast-model), or combine its labels with yours.
+So a model like that is worth trying first. Teach one of your own when you have 30 to 50 examples of each label and they are topics, when labels need knowledge that their names don't give away, or when you have a lot of texts to get through. BANKING77 is well known, so GLiDE may have seen some of it in training, and could do worse on your texts.
 
 ## How many examples does it need?
 
@@ -160,7 +158,7 @@ So about half of what it lists is fine as it is. The list is for you to read, no
 
 The first line it prints, how many labels the models agreed with, is also a rough guide to how good a model taught with these examples would be. It takes about 20 seconds for 100 to 400 examples, and a minute and a half for 10,003.
 
-`compare` is another way to find them. It lists the texts that two labelled files disagree on, such as GLiDE's labels and a taught model's. [Sorting your own texts](your-own-texts.md#4-check-only-the-texts-that-need-it) shows when that's worth doing, and `tools/check_compare.py` has the measurements.
+`compare` is another way to find them. It lists the texts that two labelled files disagree on, such as yours and another person's: `./teach-model compare first.csv second.csv differ.csv`.
 
 ## How it works
 

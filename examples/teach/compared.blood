@@ -10,7 +10,7 @@ pub fn differences(a: Examples, b: Examples) -> Vec<u64> fails { DataError } {
     [i for i in 0..a.texts.len() if a.labels[i] != b.labels[i]]
 }
 
-/// Rows count the header as row 1. `label` reads the `text` column of this.
+/// Rows count the header as row 1. `sort` can read the `text` column of this.
 pub fn encode_differences(a: Examples, b: Examples, places: [u64]) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
     let options = csv.Options.rfc4180()

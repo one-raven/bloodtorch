@@ -1,6 +1,6 @@
 # bloodtorch
 
-A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, or 99.44% with convolution, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. GLiDE-0.4B, a stronger model for such questions, runs too. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. GLiDE, DistilBERT and the convolution model also run on a Mac's GPU.
+A rewrite of PyTorch in Blood. Status: the small core trains an MNIST classifier to 97.74%, in less time per epoch than PyTorch, or 99.44% with convolution, and a news topic classifier to 92.24%. It also runs pre-trained DistilBERTs with the same scores as PyTorch: one for sentiment, and one that answers questions it wasn't trained on. DistilBERT can also be taught new labels: 92.47% on BANKING77, in less time per step than PyTorch. DistilBERT and the convolution model also run on a Mac's GPU.
 
 Measured against pytorch/pytorch `7f8d66436db4` (2026-12-25) with Blood 0.0.21. The project now uses Blood 0.0.25 (pre-alpha, so expect breaking changes); timed in turns on the same Mac, the two versions ran at the same speed to within the noise.
 
@@ -49,7 +49,7 @@ Not done:
 
 ### Speed
 
-Measured 2026-12-26 on an M4 Max against PyTorch 2.16.0. With at most 4 threads, all four models are faster than PyTorch is at any number of threads: GLiDE by 11%, DistilBERT by 6%, MNIST by 25% and the news classifier by 61%. [docs/threads.md](docs/threads.md) has the numbers, and those for single operators, where PyTorch still wins most. `add`, `relu`, `gelu` and transposed copies are the ones to improve.
+Measured 2026-12-26 on an M4 Max against PyTorch 2.16.0. With at most 4 threads, these models are faster than PyTorch is at any number of threads: DistilBERT by 6%, MNIST by 25% and the news classifier by 61%. [docs/threads.md](docs/threads.md) has the numbers, and those for single operators, where PyTorch still wins most. `add`, `relu`, `gelu` and transposed copies are the ones to improve.
 
 The news times on both sides update only the word vectors a batch uses, about 6,400 of 524,288.
 
@@ -57,14 +57,14 @@ Matrix products use Accelerate in both. Blood's own `blas.Ref` is about 500x slo
 
 A closure is only built into a loop, where SIMD can reach it, if the function taking it is `@inline`, calls it from one place, and has no `from {}` on the closure's type.
 
-On the GPU, against PyTorch on the same one: teaching DistilBERT takes 22 ms a step against 52, GLiDE takes 10% less time and DistilBERT 5% less. [docs/gpu.md](docs/gpu.md) has the details. The digit filters train in 0.47 s a pass against 0.48. The news classifier doesn't use the GPU yet, and the plain MNIST model is too small to gain.
+On the GPU, against PyTorch on the same one: teaching DistilBERT takes 22 ms a step against 52, and running it takes 5% less time. [docs/gpu.md](docs/gpu.md) has the details. The digit filters train in 0.47 s a pass against 0.48. The news classifier doesn't use the GPU yet, and the plain MNIST model is too small to gain.
 
 Not included: GPUs other than a Mac's, `torch.compile`, distributed, quantization, ONNX, Python bindings.
 
 ## Commands
 
 ```sh
-blood test                 # 361 tests, 191 of them generated from PyTorch's answers
+blood test                 # 332 tests, 191 of them generated from PyTorch's answers
 tools/fetch_mnist.sh
 blood build mnist.main -o ./mnist-train && ./mnist-train data
 ./mnist-train --filters data   # the one with convolution
@@ -90,31 +90,16 @@ tools/fetch_decide.sh
 blood build decide.main -o ./decide-model
 ./decide-model pick "My card was charged twice" billing shipping "a bug in the app"
 uv run --no-project --with torch --with transformers python tools/verify_decide.py
-tools/fetch_glide.sh
-blood build ask.main -o ./ask-model
-./ask-model choose "My card was charged twice" "What is this message about?" billing shipping "a bug in the app"
-./ask-model sort data/messages.txt data/sorted.csv "What is this message about?" billing shipping bug   # a whole file
-./ask-model tune data/examples.csv data/tuned.json "What is this message about?" billing shipping bug   # learn from your examples
-uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/verify_glide.py
-blood build label.main -o ./label-texts
-./label-texts data/messages.txt data/examples.csv billing shipping bug   # label your own texts for teach-model
 tools/fetch_commands.sh
 blood build commands.main -o ./commands-model
 ./commands-model train examples/commands/home   # keeps the new model only if it does as well as the old one
 ./commands-model check examples/commands/home   # and lists every miss
-tools/fetch_chances.sh
 python3 tools/check_teach.py     # how far to trust a taught model
-python3 tools/check_compare.py   # how far to trust labels that GLiDE and a taught model agree on
-python3 tools/check_combine.py   # whether to add GLiDE's labels to your own
 python3 tools/check_review.py    # whether `teach review` finds wrong labels
-python3 tools/check_tune.py      # what `ask tune` adds
-python3 tools/check_chances.py   # how far to trust GLiDE's percentages
-uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/try_shared_read.py   # several questions in one read; add `blood` to check Blood's
-python3 tools/bench_shared_read.py
 blood build ops.main -o ./ops-times && ./ops-times   # compare with the next line
 uv run --no-project --with torch --with numpy python tools/bench_ops.py
-uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 --with numpy --with xxhash python tools/bench_models.py   # about 2 minutes
-uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/bench_gpu.py   # about a minute
+uv run --no-project --with torch --with transformers==5.17.0 --with numpy --with xxhash python tools/bench_models.py
+uv run --no-project --with torch --with transformers==5.17.0 python tools/bench_gpu.py   # about a minute
 python3 tools/usage.py     # five-hour Claude usage; exits 1 at 90%
 ```
 

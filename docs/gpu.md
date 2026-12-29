@@ -1,17 +1,17 @@
 # Using the GPU
 
-`ask`, `sentiment`, `teach` and `mnist --filters` run on a Mac's GPU, and fall back to the CPU if there isn't one that works. Put `--cpu` first to leave the GPU alone:
+`sentiment`, `teach` and `mnist --filters` run on a Mac's GPU, and fall back to the CPU if there isn't one that works. Put `--cpu` first to leave the GPU alone:
 
 ```sh
-./ask-model choose "Where is my parcel?" "What is this message about?" billing shipping "something else"
-./ask-model --cpu choose "Where is my parcel?" "What is this message about?" billing shipping "something else"
+./sentiment-classifier classify "A warm, funny and surprisingly moving film"
+./sentiment-classifier --cpu classify "A warm, funny and surprisingly moving film"
 ```
 
 The answers are the same either way, to within rounding. The plain MNIST model, the news classifier and `decide` only use the CPU.
 
 ## How much faster is it?
 
-On an M4 Max:
+On an M4 Max. GLiDE, a larger language model, used to be in this repo, and its timings show what a bigger model gains:
 
 | | Blood, CPU | Blood, GPU | |
 |---|---|---|---|
@@ -24,11 +24,11 @@ On an M4 Max:
 
 DistilBERT gains most because the GPU version reads many texts at once.
 
-**For a single short question, the CPU is quicker** if you count starting the program: `ask` takes 0.25 seconds with the GPU and 0.16 without, because it has to compile the GPU's programs and copy the weights over. The GPU pays off from the third question or so. `ask` also needs more memory: 2.6 GB at its peak for a short question, against 1.6. For the longest texts it's 4.1 against 2.3, because attention needs room to work in.
+**For a single short question, the CPU is quicker** if you count starting the program: GLiDE took 0.25 seconds with the GPU and 0.16 without, because it has to compile the GPU's programs and copy the weights over. The GPU paid off from the third question or so. It also needed more memory: 2.6 GB at its peak for a short question, against 1.6. For the longest texts it was 4.1 against 2.3, because attention needs room to work in.
 
 ## Against PyTorch on the same GPU
 
-`tools/bench_gpu.py` runs both, one after the other, in about a minute:
+`tools/bench_gpu.py` runs both on DistilBERT, one after the other:
 
 | | Blood | PyTorch 2.16.0 |
 |---|---|---|
@@ -56,7 +56,7 @@ Yes, as closely as the CPU version does. Differences are the largest found:
 
 Accuracy is the same on every set. When this was measured, the model taught on the GPU got 2,850 of 3,080 bank messages right, give or take one from run to run, and the one taught on the CPU got 2,848.
 
-`tools/verify_glide.py`, `verify_sentiment.py` and `verify_teach.py` check both the GPU and the CPU.
+`tools/verify_sentiment.py` and `verify_teach.py` check both the GPU and the CPU.
 
 ## How it works
 
@@ -67,7 +67,7 @@ The [`metal`](../metal) package talks to Metal, Apple's interface to the GPU, st
 - **`ops.blood`** has the operations that models use: matrix products, attention, layer norm and so on.
 - **`tape.blood`** records operations and works out gradients, like `bloodtorch.Tape`, and has Adam.
 
-`distilbert.Runner` and `glide.Runner` hold a model wherever it runs, so a program is written once for both.
+`distilbert.Runner` holds a model wherever it runs, so a program is written once for both.
 
 **Matrix products** take most of the time, so Apple's own kernel does them. The first version here used one of ours for all but the biggest, because Apple's looked slow to start. That was a mistake in the timing: it counted the CPU's work to set up each product, which in a real model happens while the GPU is busy with earlier ones. On the GPU alone, Apple's kernel is about twice as fast at every size we tried. Dropping ours made GLiDE about 30% faster on a short text.
 

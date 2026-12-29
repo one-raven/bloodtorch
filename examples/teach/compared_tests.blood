@@ -9,7 +9,7 @@ test "only texts with different labels are listed, with both labels" {
     assert places == [1, 2]
     let bytes = teach.encode_differences(a, b, places)
     assert tables.records("f", bytes.view_of())? == [["row", "text", "first", "second"], ["3", "two, too", "x", "y"], ["4", "three", "y", "z"]]
-    // This is how `label` gets the texts to ask about.
+    // Other commands read the texts back from this.
     assert tables.texts("f.csv", bytes.view_of())? == ["two, too", "three"]
     assert teach.is_differences(bytes.view_of()) && !teach.is_differences(std.bytes.of_str("text,label\n").view_of())
 }

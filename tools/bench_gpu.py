@@ -1,9 +1,9 @@
 """Times Blood and PyTorch on this Mac's GPU, one after the other. Takes about a minute. docs/gpu.md has the results.
 
-    blood build ask.main -o ./ask-model && blood build sentiment.main -o ./sentiment-classifier && blood build teach.main -o ./teach-model
-    uv run --no-project --with torch --with transformers==5.17.0 --with pillow --with jinja2 python tools/bench_gpu.py [glide | sentiment | teach]...
+    blood build sentiment.main -o ./sentiment-classifier && blood build teach.main -o ./teach-model
+    uv run --no-project --with torch --with transformers==5.17.0 python tools/bench_gpu.py [sentiment | teach]...
 """
-import csv, json, os, pathlib, random, statistics, subprocess, sys, tempfile, time, torch
+import csv, os, pathlib, random, statistics, subprocess, sys, tempfile, time, torch
 os.environ["HF_HUB_OFFLINE"] = "1"
 
 GPU = torch.device("mps")
@@ -34,18 +34,6 @@ def best(run, times=4):
         run()
         took.append((time.perf_counter() - start) * 1000)
     return min(took)
-
-
-def glide():
-    sys.path.insert(0, "data/glide")
-    from glide import Glide
-    stories = random.Random(1).sample(list(csv.reader(open("data/news-test.csv", encoding="utf8", newline=""))), 100)
-    topics = ["World", "Sports", "Business", "Sci/Tech"]
-    ours, first = warm("./ask-model", "file", [json.dumps(dict(text=f"{s[1]} {s[2]}", question="What is this text about?", options=topics)) for s in stories])
-    print(f"GLiDE, 100 questions one at a time: Blood {ours} ms, or {first} in a new process", flush=True)
-    question = {"q": {"type": "choice", "instructions": "What is this text about?", "criteria": dict.fromkeys(topics)}}
-    model = Glide.from_pretrained("data/glide", device="mps", dtype=torch.float32)
-    print(f"  PyTorch: {best(lambda: [model.decide(f'{s[1]} {s[2]}', question) for s in stories]):.0f} ms", flush=True)
 
 
 def sentiment():
@@ -100,5 +88,5 @@ def teach():
     print(f"  PyTorch: {min(times):.1f} ms", flush=True)
 
 
-for name in sys.argv[1:] or ["glide", "sentiment", "teach"]:
+for name in sys.argv[1:] or ["sentiment", "teach"]:
     globals()[name]()

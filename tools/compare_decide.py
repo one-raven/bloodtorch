@@ -2,7 +2,7 @@
 
     python tools/compare_decide.py <kind> <model folder> [speed]
 
-kind is nli (asks "does this follow?" once per option), vela or glide (read the question and every option together).
+kind is nli (asks "does this follow?" once per option) or vela (reads the question and every option together).
 """
 import csv, json, pathlib, random, sys, time, torch
 
@@ -30,24 +30,21 @@ if kind == "nli":
 
     def check(text, statement):
         return scores(text, [statement])[0, [follows, contradicts]].softmax(0)[0].item()
-else:
+elif kind == "vela":
     sys.path.insert(0, folder)
-    if kind == "vela":
-        from vela3_encoder import DecisionEncoder
-        model = DecisionEncoder.load(folder, device=device)
-        logits = model._logits
-        model._logits = lambda hidden, records: [x.cpu() for x in logits(hidden, records)]  # it goes on to use float64, which Apple's GPU doesn't have
-        ask = lambda text, q: model.predict(text, {"q": q})[0]["q"]
-    else:
-        from glide import Glide
-        model = Glide.from_pretrained(folder, device=device, dtype=torch.float32)
-        ask = lambda text, q: model.decide(text, {"q": q})["answers"]["q"]
+    from vela3_encoder import DecisionEncoder
+    model = DecisionEncoder.load(folder, device=device)
+    logits = model._logits
+    model._logits = lambda hidden, records: [x.cpu() for x in logits(hidden, records)]  # it goes on to use float64, which Apple's GPU doesn't have
+    ask = lambda text, q: model.predict(text, {"q": q})[0]["q"]
 
     def pick(text, options):
         return list(ask(text, {"type": "choice", "instructions": "What is this text about?", "criteria": {o: None for o in options}})["probabilities"].values())
 
     def check(text, statement):
         return ask(text, {"type": "noul", "instructions": f"According to the text, is this statement true? {statement}"})["noul"]
+else:
+    sys.exit(__doc__)
 
 
 def rows(path):

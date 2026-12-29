@@ -13,9 +13,7 @@ mnist-train
 news-classifier
 sentiment-classifier
 decide-model
-ask-model
 commands-model
 ops-times
 teach-model
-label-texts
 examples/commands/home/labels.txt

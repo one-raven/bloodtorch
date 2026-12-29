@@ -1,12 +1,12 @@
 # Using several threads
 
-This is about the CPU. `ask`, `sentiment` and `teach` use [the GPU](gpu.md) if there is one, so add `--cpu` first to repeat these timings.
+This is about the CPU. `sentiment` and `teach` use [the GPU](gpu.md) if there is one, so add `--cpu` first to repeat these timings.
 
 Blood splits big operations across up to 4 threads. On all four models here, it's faster than PyTorch is at any number of threads. On single operations it isn't always: PyTorch wins most of those.
 
 ## Whole models
 
-In milliseconds, on an M4 Max, against PyTorch 2.16.0. Lower is better, and PyTorch's best is in bold.
+In milliseconds, on an M4 Max, against PyTorch 2.16.0. Lower is better, and PyTorch's best is in bold. GLiDE, a larger language model, is no longer in this repo, but its timings show what threads do for a bigger one.
 
 | Threads | GLiDE, 20 questions | DistilBERT, 200 sentences | MNIST, one pass | News, one pass |
 |---|---|---|---|---|
@@ -25,7 +25,7 @@ GLiDE took 1,960 ms before this work, and DistilBERT 1,135. MNIST and news took 
 
 Both sides hand matrix products to Apple's Accelerate library, which uses about two cores whatever these settings say. The thread counts leave that out for both.
 
-`tools/bench_models.py` has PyTorch's side. Blood's programs print their own times.
+`tools/bench_models.py` has PyTorch's side for the other three. Blood's programs print their own times.
 
 ## Single operations
 
@@ -66,7 +66,7 @@ Two threads already beat PyTorch's best. Going from 4 to 6 saves only 2% more an
 
 GLiDE's file holds its weights at half size (BF16), so each number has to be widened to an `f32`. [`safetensors.open`](../bloodtorch/safetensors.blood) reads one tensor at a time. Up to 4 threads each read and widen their own part of it, 262,144 numbers at a time.
 
-One short question to `ask`, counting starting the program, the middle of 9 runs:
+One short question to GLiDE, counting starting the program, the middle of 9 runs:
 
 | | One thread, a whole tensor at a time | Now |
 |---|---|---|
