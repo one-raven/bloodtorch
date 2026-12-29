@@ -351,6 +351,11 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
         return [whole]
     }
+    if r.leaving(text, names)? is .Some(parts) {
+        if parts.len() > 0 { return parts }
+        if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
+        return [whole]
+    }
     // "but leave the den and the kitchen on" is one exception, though it has an "and" and an "on". Only after a single request, because
     // it could be about just the last of several.
     let (first, but) = r.spec.exception(words(text))
@@ -541,6 +546,70 @@ pub fn says_more(spec: Spec, part: str, others: [str], names: [str]) -> bool {
         if !is_filler(word) && number([word.clone()]).is_none() && !holds(words(std.text.join(others.to_vec(), " ")), [word.clone()]) { return true }
     }
     false
+}
+
+/// Reads several requests with a clause such as "and leave the den on" before or after them. Gives the requests, with the exception on each
+/// that it's about, or none if nobody can say which that is. `.None` if there's no such clause, or only one request.
+priv fn Reader.leaving(r: Reader, text: str, names: [str]) -> Option<Vec<Understood>> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let said = words(text.replace(",", " and "))
+    for i in 0..said.len() {
+        // "dont" and "not" are for what a request is, and not for what stays.
+        if !r.spec.keep.contains(said[i]) || r.spec.careful.contains(said[i]) { continue }
+        let end = i + 1
+        while end < said.len() && !r.spec.verbs.contains(said[end]) { end += 1 }
+        let after = hear(r.spec, said[i + 1..end].to_vec(), names)
+        let turns = holds(after.rest, ["on", "off"])
+        // "keep the door locked" and "leave for work" aren't about what stays on.
+        if !(after.names.len() > 0 && (turns || is_plain(r.spec, after))) && !(turns && after.unknown.len() > 0) { continue }
+        let is_first = is_all_filler(said[0..i])
+        let before = if is_first { said[end..said.len()].to_vec() } else { said[0..i].to_vec() }
+        while before.len() > 0 && holds([before[before.len() - 1].clone()], ["and", "then", "but"]) { before = before[0..before.len() - 1].to_vec() }
+        // Speech has no commas, and the clause can have hidden where a request starts.
+        let rest = r.with_and(std.text.join(before, " "), names)?
+        if requests(rest).len() < 2 { continue }
+        let parts = r.read_all(rest, names)?
+        // Such as "turn off the kitchen and hall lights", which is one.
+        if parts.len() == 1 && parts[0].next != "unclear" { continue }
+        if parts.len() == 1 || (!is_first && end < said.len()) || !is_plain(r.spec, after) || !leave(mut parts, after) { return .Some([]) }
+        return .Some(parts)
+    }
+    .None
+}
+
+/// Whether `after`, which follows a "leave", has only names, what kind of thing they are, and "on", "off" or "alone".
+priv fn is_plain(spec: Spec, after: Heard) -> bool {
+    if after.unknown.len() > 0 { return false }
+    for word in after.rest {
+        let known = is_filler(word) || holds([word.clone()], STILL)
+        for (_, kinds) in spec.kinds { if holds([word.clone()], kinds) { known = true } }
+        if !known { return false }
+    }
+    true
+}
+
+/// Gives what `after` leaves alone to each of `parts` that it's about: "leave the den on" is about turning things off, and not about
+/// turning on a fan or locking up. False if it's about none of them, or if nobody can say.
+pub fn leave(mut parts: [Understood], after: Heard) -> bool {
+    let turns = holds(after.rest, ["on", "off"])
+    let fits = false
+    for i in 0..parts.len() {
+        if parts[i].intent == "ask" || parts[i].next == "cannot" { continue }
+        if [true for name in parts[i].names if after.names.contains(name)].len() > 0 { return false }
+        let (said, is_last) = (words(parts[i].text), i + 1 == parts.len())
+        if parts[i].names.len() > 0 {
+            // It names what it's about, so this changes nothing, but it's where the clause was.
+            if !is_last { continue }
+        } else if turns && !is_switch(parts[i].text) {
+            if is_last { return false }
+            continue
+        } else if !leaves_alone(after, said) {
+            if turns && [true for word in ["on", "off"] if after.rest.contains(word) && holds(said, [word.clone()])].len() > 0 { continue }
+            return false
+        }
+        for name in after.names { if !parts[i].except.contains(name) { parts[i].except.push(name.clone()) } }
+        fits = true
+    }
+    fits
 }
 
 /// Reads "turn off all the lights, keep the den on" as an exception. Only if what comes before the "keep" is a request already, because
