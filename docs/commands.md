@@ -30,13 +30,20 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 
 ## Exceptions, and things the home doesn't have
 
-"Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
+"Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. "Turn off all the lights, keep the bedroom on" gives the same, and one slip in a word like "except" is forgiven. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
 
 `unknown` lists words that none of your phrases use, and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
 ## Several requests at once
 
-"Lock up and turn off the lights" gives two answers. "Turn off the lights and the fan" does too, with the verb put back into the second, while "dim the kitchen and living room lights to 30" stays one with two names. If a sentence mixes kinds of things and can't be split cleanly, it's `unclear`. If any part has a `careful` word, every part that would change something needs a yes.
+"Lock up and turn off the lights" gives two answers, and each has its own `next`. One can be `unclear` while the other is `do`: "arm the house and turn off the lights" has to ask about staying or leaving, if the home's alarm needs that, but not about the lights.
+
+- **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
+- **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
+- **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
+- **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 5 of 2,974 real requests this way or at an "and", one of them wrongly.
+- **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
+- **`careful` words** count for every part, so each one that would change something needs a yes.
 
 ## Your own commands
 
@@ -56,6 +63,8 @@ frame polite = {please |can you |}*{ now|}
 careful = dont|not|never|minutes
 all = all|every
 except = except|but|but not
+keep = keep|leave
+verbs = turn|set|lock
 specific = <room>|coffee maker
 kind lights = light|lights|lamp
 
@@ -75,7 +84,7 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`specific`** what a home may not have, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, and **`kind`** the words for one kind of thing.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
 - **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.
@@ -99,7 +108,7 @@ Give it the home's own names for rooms, devices and scenes. A new one needs no t
 
 ## Running it on a home server
 
-`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change, which takes about 20 ms on a Mac.
+`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change. Starting takes about 5 ms on a Mac, so running it once for each command works too.
 
 It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 0.9 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
 
@@ -109,11 +118,11 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,730 (96.9%) | 127 | 37 |
-| 138 written for this, some of them indirect | 129 | 12 | 3 |
+| 2,818 requests by real people, from MASSIVE | 2,724 (96.7%) | 129 | 36 |
+| 138 written for this, some of them indirect | 131 | 11 | 4 |
 
 - **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 177 of 179 like these, but 42 of 50 written after its phrases were finished. Expect something nearer to that.
+- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 177 of 179 like these, but 44 of 50 written after its phrases were finished. Expect something nearer to that.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 
 ## How it works

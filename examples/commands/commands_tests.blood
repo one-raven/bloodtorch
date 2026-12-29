@@ -8,6 +8,7 @@ careful = dont|not|in # minutes
 all = all|everything
 massive-skip = music_likeness
 except = but not|but|except
+keep = keep|leave|stay
 specific = <spot>|guest room|tv
 kind lights = light|lights|lamp
 kind fan = fan
@@ -273,6 +274,9 @@ test "a shared verb goes to each thing, and things that share a value stay toget
     assert commands.full_requests(s, "lock up and dim the kitchen and den lights", names) == ["lock up", "dim the kitchen and den lights"]
     assert commands.full_requests(s, "lights on in the kitchen, turn off the den", names) == ["lights on in the kitchen", "turn off the den"]
     assert commands.full_requests(s, "the lights and the fan", names).len() == 0
+    assert commands.full_requests(s, "turn off the lights, the den on", names).len() == 0
+    assert commands.full_requests(s, "dim the lights, the den can stay up", names).len() == 0
+    assert commands.full_requests(s, "turn the lights and the fan off", names) == ["turn the lights", "turn the fan off"]
 }
 
 test "a line that isn't text is an empty command" {
@@ -290,13 +294,18 @@ priv const SMALL: str = "<room> = kitchen|bedroom|basement|hall
 careful = not|minutes
 all = all|everything
 except = but|but not|except
+verbs = turn|lock|arm|keep
+keep = keep|leave|stay
 specific = <room>
 kind lights = light|lights
 kind fan = fan
+kind lock = door
+kind alarm = house
 
 [lights on]
 {turn on|switch on} {the|all the} {<room> |}lights{| in the <room>| in five minutes}
 {the |}<room> lights on
+turn them on
 
 [lights off]
 {turn off|switch off} {the|all the} {<room> |}lights{| in the <room>| in five minutes}
@@ -309,9 +318,23 @@ kind fan = fan
 
 [lock lock]
 lock {up|the door|all the doors}{| in five minutes}
+keep the door locked
+
+[lights set]
+@number brightness 0 100
+{set|put} the <room> to {40|50|60}
+<room> to {40|50|60}
+
+[alarm arm]
+@words stay = {\"mode\":\"stay\"}
+arm the house{| to stay}
+
+[alarm disarm]
+@confirm
+disarm the house
 
 [ignore]
-{hello|good job|what time is it|call my mom}
+{hello|good job|thanks|what time is it|call my mom}
 "
 
 priv fn next_of(r: commands.Reader, text: str) -> Vec<str> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
@@ -334,7 +357,105 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert next_of(r, "turn off the lights except the bedroom and lock up")? == ["unclear lights off"]
         assert next_of(r, "turn off all the lights turn off the lights in the kitchen and bedroom")? == ["do lights off"]
         // Wordy, so that the model is sure of the whole thing and only the rules can stop it: first a room that should go on, then a fan.
-        assert next_of(r, "turn off turn off the lights turn off the lights in the kitchen and bedroom lights on")? == ["unclear lights off"]
+        assert next_of(r, "switch off the lights off the lights off turn off the lights in the kitchen and bedroom lights on")? == ["unclear lights off"]
         assert next_of(r, "the light and turn off the fan turn off the fan")? == ["unclear fan off"]
+        let keep = r.read_all("turn off all the lights, keep the bedroom on", ["kitchen", "bedroom"])?
+        assert keep.len() == 1 && keep[0].next == "do" && keep[0].names.len() == 0 && keep[0].except == ["bedroom"] && keep[0].every
+        assert keep[0].text == "turn off all the lights, keep the bedroom on"
+        assert next_of(r, "turn off all the lights, keep the basement on")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights the bedroom can stay on")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights, the bedroom on")? == ["unclear lights off"]
+        assert next_of(r, "keep the door locked")? == ["do lock lock"] && next_of(r, "please keep the door locked")? == ["do lock lock"]
+        assert next_of(r, "turn off all the lights, leave the bedroom lights off")? == ["unclear lights off"]
+        assert next_of(r, "turn off turn off all the lights turn off the lights, the bedroom on")? == ["unclear lights off"]
+        let one = r.read_all("turn off all the lights turn off the lights in the kitchen and bedroom, keep the bedroom on", ["kitchen", "bedroom"])?
+        assert one.len() == 1 && one[0].names == ["kitchen"] && one[0].except == ["bedroom"]
+        assert next_of(r, "turn off the lights lock up arm the house to stay")? == ["do lights off", "do lock lock", "do alarm arm"]
+        assert next_of(r, "please turn off the lights turn off the lights")? == ["do lights off"]
+        assert next_of(r, "please lock the door")? == ["do lock lock"]
+        assert next_of(r, "switch off the lights off the lights off turn off the lights in the kitchen and bedroom to 40")? == ["unclear lights off"]
+        assert next_of(r, "turn off all the lights turn off the lights, bedroom hello what time is it")? == ["unclear lights off"]
+        let them = r.read_all("turn off the bedroom lights then turn them on", ["kitchen", "bedroom"])?
+        assert them.len() == 2 && them[1].intent == "on" && them[1].names == ["bedroom"]
+        // Nothing asked for may go missing from the answer.
+        assert next_of(r, "arm the house and turn off the lights")? == ["unclear alarm arm", "do lights off"]
+        assert next_of(r, "lock up and arm the house")? == ["do lock lock", "unclear alarm arm"]
+        assert next_of(r, "hello and lock all the doors")? == ["do lock lock"]
+        assert next_of(r, "lock up and switch off the lights off the lights off turn off the lights in the kitchen and bedroom lights on")? == ["do lock lock", "unclear lights off"]
+        assert next_of(r, "turn off all the lights turn off the lights, bedroom good job")? == ["unclear lights off"]
+        let two = r.read_all("set the kitchen to 40 and the bedroom to 60", ["kitchen", "bedroom"])?
+        assert two.len() == 2 && two[0].names == ["kitchen"] && two[1].names == ["bedroom"] && two[0].payload != two[1].payload
+        assert r.read_all("set the kitchen to 40 and set the bedroom to 40", ["kitchen", "bedroom"])?.len() == 1
+        assert next_of(r, "turn off the lights when i leave for work")? == ["do lights off"]
+    }
+}
+
+priv fn alone(after: str, before: str) -> bool fails { commands.SpecError } {
+    commands.leaves_alone(commands.hear(home()?, commands.words(after), ["den", "kitchen"]), commands.words(before))
+}
+
+test "keeping something only leaves it alone if it says nothing else" {
+    assert alone("the den on", "all the lights off")? && alone("the den and the kitchen as it is", "all the lights off")? && alone("the den off", "all the lights on")?
+    assert !alone("the den off", "all the lights off")? && !alone("the den on", "all the lights on")?
+    assert !alone("the den at 40", "all the lights off")? && !alone("the hall on", "all the lights off")?
+}
+
+test "on in one piece and off in another are opposite" {
+    assert commands.is_opposite(["lights off", "the den on"]) && !commands.is_opposite(["lights off", "fan off"])
+    assert !commands.is_opposite(["turn off the lights on the porch", "fan off"]) && !commands.is_opposite(["lights off", "the den"])
+}
+
+test "one slip in a long word is a typo" {
+    for said in ["ecxept", "exept", "exccept", "axcept", "excepf"] { assert commands.is_typo(said, "except") }
+    for said in ["expect", "accept", "excite", "excepted", "exckkpt", "exc", ""] { assert !commands.is_typo(said, "except") }
+    assert !commands.is_typo("bud", "but")
+    let s = home()?
+    let (_, but) = s.exception(commands.words("lights off exept the den"))
+    assert but == .Some(["the", "den"])
+}
+
+priv fn part(topic: str, next: str, names: Vec<str>, text: str) -> commands.Understood {
+    commands.Understood { topic: topic.clone(), intent: "on", payload: "{}", names: names.clone(), except: [], unknown: [], every: false, text: text.clone(), chance: 99, next: next.clone() }
+}
+
+test "them means the things in the request before, if they're the same kind" {
+    let before = part("lights", "do", ["den"], "turn off the den lights")
+    before.except = ["hall"]
+    before.every = true
+    let same = part("lights", "do", [], "turn them on")
+    commands.follow(mut same, before)
+    assert same.names == ["den"] && same.except == ["hall"] && same.every && same.next == "do"
+    let other = part("lock", "do", [], "lock it")
+    commands.follow(mut other, before)
+    assert other.next == "unclear" && other.names.len() == 0
+    let named = part("lock", "do", ["door"], "lock it the door")
+    commands.follow(mut named, before)
+    assert named.next == "do" && named.names == ["door"]
+    let plain = part("lights", "do", [], "lights on")
+    commands.follow(mut plain, before)
+    assert plain.names.len() == 0 && plain.next == "do"
+    before.next = "unclear"
+    let unsure = part("lights", "do", [], "turn them on")
+    commands.follow(mut unsure, before)
+    assert unsure.next == "unclear"
+}
+
+test "a part says more if it has a word of its own that isn't a name, a number or filler" {
+    let s = home()?
+    assert commands.says_more(s, "arm the den", ["lights off"], ["den"]) && commands.says_more(s, "the den aside", ["lights off"], ["den"])
+    assert !commands.says_more(s, "in the den", ["lights off"], ["den"]) && !commands.says_more(s, "den lights to 40", ["set the lights to 30"], ["den"])
+}
+
+test "saved weights load as they were, and only if they fit the labels" {
+    provide { std.tasks.PoolTasks } {
+        let params = bloodtorch.Params.new<f32>()
+        let _ = commands.Model.new(mut params, mut std.rand.seeded(1), 3)?
+        let loaded = bloodtorch.Params.new<f32>()
+        for name in ["words.weight", "mix.weight", "mix.bias", "label.weight", "label.bias"] { let _ = loaded.add(name, params.value(params.named(name)?).view().to_tensor()) }
+        let _ = commands.Model.saved(mut loaded, 3)?
+        // Otherwise every command would copy the whole table.
+        assert loaded.is_table(loaded.named("words.weight")?)
+        let wrong = try { let _ = commands.Model.saved(mut params, 4)?; false } catch { bloodtorch.Error.Mismatch { .. } => true, _ => ? }
+        assert wrong
     }
 }
