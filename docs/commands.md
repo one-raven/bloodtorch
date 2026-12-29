@@ -44,7 +44,7 @@ After several requests, an exception goes to each one it could be about. "Turn o
 
 | Someone says | The answer |
 |---|---|
-| "at ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40, and "at ten percent" is a level |
+| "at ten", "at half past ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40, and "at ten percent" is a level |
 | "half the lights", "some lights", "one of the lights" | `unclear`, from your `some` list |
 | "3 lights", "the 2nd light", "up 5 degrees" | The number is in `unknown`, as is any other that `payload` doesn't use |
 | "in here", "this room" | `"unknown":["here"]`, from your `here` list. If you know which room they're in, use it. If not, ask |
@@ -61,6 +61,27 @@ A request needs something to do and something to do it to. "The lights", "a litt
 - **`@one`** makes a label `unclear` if two of its `@words` payloads come up, as in "arm the house away or stay".
 - **Taken back:** "no", "wait", "make that" and others from your `undo` list make a request `unclear` if they come after its first word. So does "the den lights uh kitchen", where the "uh" may be a correction.
 - **A clock time is never a value.** "All the lights at ten" is `unclear`, and not 10 percent. If a time makes the model unsure, as in "lock up at 9", it reads the request again without it.
+
+## Talk that isn't a request
+
+"They set the alarm" has all the words of a request. These are `unclear`, however sure the model is:
+
+| Someone says | Why |
+|---|---|
+| "I already set the alarm", "they locked the door" | It tells what someone did. "I want you to set the alarm" still asks for it |
+| "My tea is cold", "the closet is on the left" | It says how something is that the phrases don't know, or that the label isn't about |
+| "Put my shoes in the closet" | The name only says where |
+| "Turn off all the fans", read as the lights | It's about another `kind` of thing |
+| "Turn the lights", "turn on" | It doesn't say which way, or what |
+
+- **`@order`** is for labels where a mistake costs most, such as arming an alarm. The label then needs an order, such as "arm the house", with nothing in `unknown`. "The alarm goes to stay at night" is `unclear`.
+- **`@never that is|thats`** makes a label `unclear` with one of those phrases. The thermostat needs it for "that is hot", and to keep "it's too cool" from making it cooler.
+
+## Typing mistakes
+
+"Turn of the lights" means off, though every word in it is spelled right. "Trun", "offf" and "lok" are read as the words in your `typos` list, if only one fits: two letters swapped, one missing or doubled, or the key next to it. The answer's `text` has the corrected words. "Turn og the lights" could be on or off, so it's `unclear`.
+
+Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by mistake is costly, unless its label has `@confirm`: "unlok" only leads to a question.
 
 ## Several requests at once
 
@@ -97,6 +118,7 @@ except = except|but|but not
 keep = keep|leave
 verbs = turn|set|lock
 specific = <room>|coffee maker
+typos = turn|off|dim|lock
 some = half the|some lights
 here = here|this room
 question = will the|why
@@ -120,7 +142,7 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question or a remark, such as "the heat is", **`undo`** ones that take it back, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question or a remark, such as "the heat is", **`undo`** ones that take it back, **`typos`** ones to read through a slip, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
 - **Teach each label its everyday words.** If `lights brighter` has no phrase with "raise", then "raise the lights" gets `"unknown":["raise"]`, even though the label is right.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
@@ -156,12 +178,12 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,731 (96.9%) | 122 | 42 |
+| 2,818 requests by real people, from MASSIVE | 2,731 (96.9%) | 127 | 41 |
 | 68 written for this, some of them indirect | 63 | 4 | 3 |
 
 - **MASSIVE is the fair test**: other people wrote it, and only about 1% of its test requests are also among the ones to train on. But it only covers lights, music, and requests that aren't for the home.
 - **The other is small, and kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. `test.csv` has 138 commands, but the phrases in `intents.txt` can produce 70 of them word for word. Those only show that nothing broke, so the table counts the other 68.
-- **Another home's model**, with 42 labels, got 29 of 31, and asked about the other two. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it averaged 27.5. Expect real commands to do worse.
+- **Another home's model**, with 42 labels, got 27 of 31. It asked about three of the four it missed. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it got 26 to 28. The rules above don't change that much, and adding more phrases for remarks made it worse, at about 25. Expect real commands to do worse.
 - **Check your own test the same way.** A command that your phrases can produce doesn't tell you how the model does on new ones.
 - **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.

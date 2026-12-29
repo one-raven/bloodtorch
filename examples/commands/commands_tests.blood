@@ -15,6 +15,7 @@ here = here|this room
 undo = no|make that|or
 alone = pause
 verbs = turn|lock
+typos = turn|off|lock|luck
 kind lights = light|lights|lamp
 kind fan = fan
 
@@ -640,7 +641,9 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
 /// A model that's sure of the wrong thing for pieces such as "at ten" and "i want to", so that only the rules can stop it.
 priv const ASKS: str = "careful = not
 all = all
-verbs = turn|lock|play
+here = here
+verbs = turn|lock|play|arm
+typos = turn|off
 alone = scene|play
 kind lights = light|lights
 kind lock = door
@@ -655,7 +658,14 @@ are {the|all the} {|red |blue }lights {on|off}
 {|turn off }all the {red|blue} lights
 
 [lock lock]
+@never never mind
 lock {up|the door}
+never mind the door
+
+[alarm arm]
+@order
+{can you |}arm the house
+{the house arm|they arm the house}
 
 [fan set]
 @any
@@ -684,6 +694,18 @@ test "pieces that aren't requests don't become ones" {
         // An order isn't a question, however sure the model is.
         assert next_of(r, "turn off all the red lights")? == ["unclear lights ask"]
         assert next_of(r, "i want to lock up")?.len() == 1
+        // Only an order arms it, and nothing in that may be news.
+        assert next_of(r, "arm the house")? == ["do alarm arm"] && next_of(r, "can you arm the house")? == ["do alarm arm"]
+        for text in ["the house arm", "they arm the house", "arm the tall house", "arm the house in here"] { assert next_of(r, text)? == ["unclear alarm arm"] }
+        assert next_of(r, "never mind the door")? == ["unclear lock lock"]
+        // The model is sure of each of these, so only the rules stop it.
+        for text in ["they lock the door", "lock the door is open", "lock the door my shoes in the kitchen", "lock up the fan", "turn the lights", "turn off"] {
+            let u = r.read(text, ["kitchen"])?
+            assert u.next == "unclear" && u.chance >= 80
+        }
+        assert next_of(r, "lock his arm the house")?.len() == 1
+        assert next_of(r, "turn off the lights at half past ten")? == ["confirm lights off"] && r.read("turn off the lights at half past ten", [])?.unknown.len() == 0
+        assert next_of(r, "trun of the lights")? == ["do lights off"]
         assert next_of(r, "at ten lock up")? == ["confirm lock lock"] && next_of(r, "lock up, at ten")? == ["confirm lock lock"]
         // A name is enough if it's a fan's.
         assert r.read("bertha to 10", ["Bertha=fan"])?.next == "do" && r.read("fan to 10", [])?.next == "do" && r.read("at 10", [])?.next != "do"
@@ -710,6 +732,84 @@ test "keeping something only leaves it alone if it says nothing else" {
 test "on in one piece and off in another are opposite" {
     assert commands.is_opposite(["lights off", "the den on"]) && !commands.is_opposite(["lights off", "fan off"])
     assert !commands.is_opposite(["turn off the lights on the porch", "fan off"]) && !commands.is_opposite(["lights off", "the den"])
+}
+
+priv fn told(text: str) -> bool fails { commands.SpecError } { commands.is_told(home()?, commands.words(text)) }
+
+test "saying what someone did isn't asking for it" {
+    for text in ["i already turn it off", "they turn the lights off", "he turned the lights off", "who locked it", "i think i lock it", "the kids locked the door"] { assert told(text)? }
+    for text in ["turn off the lights", "can you turn off the lights", "i want you to turn it off", "i need it locked", "just turn off the lights", "hello", "lock the den they locked"] { assert !told(text)? }
+}
+
+test "a remark is about something the phrases don't know, or isn't how the label is said" {
+    let s = home()?
+    let (off, ask): (u64, u64) = (0, 4)
+    assert s.labels[off] == "lights off" && s.labels[ask] == "door ask"
+    assert commands.is_remark(s, off, commands.words("the den is open"), ["den"])
+    assert !commands.is_remark(s, ask, commands.words("is it open"), []) && !commands.is_remark(s, ask, commands.words("den is open"), ["den"])
+    assert commands.is_remark(s, ask, commands.words("tea is open"), []) && commands.is_remark(s, ask, commands.words("it is empty"), [])
+    assert !commands.is_remark(s, ask, commands.words("the tv is open"), []) && !commands.is_remark(s, ask, commands.words("it is 40"), [])
+}
+
+priv fn other_thing(text: str) -> bool fails { commands.SpecError } { commands.is_other_thing(home()?, commands.words(text), ["den"]) }
+
+test "a name that only says where isn't what the request is about" {
+    assert other_thing("put my shoes in the den")? && other_thing("the den my shoes")?
+    assert !other_thing("turn off the christmas lights in the den")? && !other_thing("the lights in my shed den")? && !other_thing("the shiny den lights")? && !other_thing("put my shoes there")? && !other_thing("the den lights in my shed")?
+}
+
+test "getting or putting a thing says nothing about what to do with it" {
+    let s = home()?
+    for (text, scrap) in [("get the lights", true), ("its in the lamp", true), ("dim the lights", false), ("lights 40", false)] {
+        let said = commands.words(text)
+        assert commands.is_scrap(s, 0, said, commands.hear(s, said, [])) == scrap
+    }
+}
+
+priv fn other_kind(topic: str, text: str) -> bool fails { commands.SpecError } {
+    let s = home()?
+    commands.is_other_kind(s, topic, commands.hear(s, commands.words(text), ["bertha=fan", "glow=lamp", "fan room"]))
+}
+
+test "a request about fans isn't about lights" {
+    assert other_kind("lights", "turn off all the fan")? && other_kind("fan", "lights out")?
+    assert !other_kind("lights", "the fan light")? && !other_kind("fan", "bertha light")? && !other_kind("lights", "turn off the den")?
+    assert !other_kind("heat", "the fan")? && !other_kind("lights", "fan room off")?
+}
+
+priv fn aimless(payload: str, text: str) -> bool { commands.is_aimless(payload, commands.words(text)) }
+
+priv fn only_switch(text: str) -> bool { commands.is_only_switch(commands.words(text)) }
+
+test "turning something needs a way to turn it" {
+    assert aimless("{}", "turn the lights") && aimless("{}", "switch og the lights")
+    assert !aimless("{}", "turn the lights up") && !aimless("{\"hue\":0}", "turn the lights red") && !aimless("{}", "the lights")
+    assert only_switch("turn on") && !only_switch("please switch it off now") && only_switch("please switch off now") && !only_switch("turn") && !only_switch("turn on the den")
+}
+
+test "a slip is what fingers do, and leaves other words alone" {
+    for (said, word) in [("trun", "turn"), ("tunr", "turn"), ("offf", "off"), ("onn", "on"), ("lok", "lock"), ("locl", "lock"), ("unlcok", "unlock"), ("ofd", "off"), ("tirn", "turn")] { assert commands.is_slip(said, word) }
+    for (said, word) in [("look", "lock"), ("lopck", "lock"), ("clock", "lock"), ("burn", "turn"), ("turn", "turn"), ("witch", "switch"), ("o", "on"), ("om", "on"), ("odd", "off"), ("torn", "turn"), ("turnip", "turn"), ("", "off"), ("lo", "lock"), ("0ff", "off"), ("trnu", "turn")] { assert !commands.is_slip(said, word) }
+}
+
+priv fn fixed(text: str) -> str fails { commands.SpecError } { commands.corrected(home()?, text, ["Trun Hall"]) }
+
+test "slips are put right, but not in names or in words the phrases use" {
+    assert fixed("tunr of the den lights, Loc it")? == "turn off the den lights, lock it"
+    assert fixed("Turn the lights of")? == "turn the lights off" && fixed("switch of it")? == "switch off it"
+    for text in ["Trun hall lights, OUT!", "turn off all of the lights", "out of the den", "most of", "on of", "turn on the lights of"] { assert fixed(text)? == text }
+    // Two words fit, so nobody can say which.
+    assert fixed("lck")? == "lck"
+}
+
+test "a clock can be read out" {
+    let s = home()?
+    for text in ["lights out at half past ten", "lights out half past ten", "lights out at quarter to 9", "lights out at 10 oclock", "lights out 10 oclock"] {
+        let (_, spare, timed) = commands.numbers(s, 0, commands.words(text))
+        assert spare.len() == 0 && timed
+    }
+    // Here "half" is how bright.
+    assert commands.numbers(s, 1, commands.words("lights to half")).0 == .Some("{\"brightness\":50}")
 }
 
 test "one slip in a long word is a typo" {
