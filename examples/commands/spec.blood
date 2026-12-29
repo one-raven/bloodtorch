@@ -74,6 +74,12 @@ pub struct Spec {
     pub alone: Vec<str>
     /// For each label, lists of words. It needs one out of every list.
     pub needs: Vec<Vec<Vec<str>>>
+    /// For each label, phrases that it can't have, as "thats" can't be in "it's hot".
+    pub never: Vec<Vec<str>>
+    /// For each label, whether it takes an order, such as "arm the house", with no word that the answer doesn't account for.
+    pub order: Vec<bool>
+    /// Action words to read through a slip in typing, such as "trun".
+    pub typos: Vec<str>
     /// For each label, whether any words will do, as in the name of a scene.
     pub any: Vec<bool>
     /// For each label, whether two different payloads in one request make it unclear.
@@ -97,15 +103,19 @@ priv fn cut(text: str, at: str) -> Option<(str, str)> {
 
 /// `text` with every `<name>` replaced by its choices.
 priv fn fill(text: str, lists: [(str, str)]) -> str {
+    if !text.contains("<") { return text.clone() }
     let out = text.clone()
     for (name, choices) in lists { out = out.replace("<$name>", "{$choices}") }
     out
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], any: [], one: [] }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], never: [], order: [], typos: [], any: [], one: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
+    // Each phrase without its lists, and each list that a label's phrases use, once.
+    let pieces: Vec<(u64, str)> = []
+    let used = Set.new<str>()
     let lines = text.lines()
     for n in 0..lines.len() {
         let line = lines[n].trim()
@@ -128,6 +138,8 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                     s.values.push([])
                     s.own.push(Set.new<str>())
                     s.needs.push([])
+                    s.never.push([])
+                    s.order.push(false)
                     s.any.push(false)
                     s.one.push(false)
                     s.labels.len() - 1
@@ -155,6 +167,8 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                 s.some = value.split("|")
             } else if name == "undo" {
                 s.undo = value.split("|")
+            } else if name == "typos" {
+                s.typos = value.split("|")
             } else if name == "alone" {
                 s.alone = value.split("|")
             } else if name == "question" {
@@ -175,36 +189,57 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
             s.setting(line, n)?
         } else {
             let last = s.groups.len() - 1
-            s.groups[last].ways.push(checked(fill(line, lists), n)?)
+            let (label, bare) = (s.groups[last].label, line.clone())
+            if line.contains("<") {
+                for (name, choices) in lists {
+                    if !line.contains("<$name>") { continue }
+                    bare = bare.replace("<$name>", "|")
+                    if used.contains("$label $name") { continue }
+                    let _ = used.insert("$label $name")
+                    pieces.push((label, choices.clone()))
+                }
+            }
+            pieces.push((label, checked(bare, n)?))
+            s.groups[last].ways.push(fill(line, lists))
         }
     }
     if s.labels.len() < 2 { fail bad(0, "it needs at least two labels") }
-    for g in s.groups {
-        for way in g.ways { s.learn_own(g.label, way) }
-        for word in words(g.frame) { let _ = s.common.insert(word.clone()) }
+    // Few phrases have any of these, and looking for each of them in every phrase took longer than all the rest of starting up.
+    let starts = Set.new<str>()
+    for thing in s.specific { let _ = starts.insert(words(thing)[0].clone()) }
+    for (label, piece) in pieces {
+        let acts = s.labels[label] != IGNORE && !s.cannot[label]
+        for word in s.learn_own(label, piece, starts) { if acts { let _ = s.vocabulary.insert(word.clone()) } }
     }
+    for (_, frame) in frames { for word in words(frame) { let _ = s.common.insert(word.clone()) } }
     for label in 0..s.values.len() {
         let values = s.values[label].clone()
-        for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_own(label, phrase) } } }
+        for v in values { if v is .Words { phrases, .. } { for phrase in phrases { let _ = s.learn_own(label, phrase, starts) } } }
     }
     for phrases in [s.every.clone(), FILLER.to_vec(), PRONOUNS.to_vec()] { for phrase in phrases { for word in words(phrase) { let _ = s.common.insert(word.clone()) } } }
     for g in s.groups {
         if s.labels[g.label] == IGNORE || s.cannot[g.label] { continue }
         s.learn_words(g.frame)
-        for way in g.ways { s.learn_words(way) }
     }
     for phrases in [s.careful.clone(), s.every.clone(), s.keep.clone(), s.here.clone(), FILLER.to_vec(), STILL.to_vec()] { for phrase in phrases { s.learn_words(phrase) } }
     for values in s.values.clone() { for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_words(phrase) } } } }
     s
 }
 
-/// Adds the words of a phrase to its label's own, but not the "christmas" of a "christmas tree".
-priv fn Spec.learn_own(mut s: Spec, label: u64, pattern: str) {
+/// Adds the words of a phrase to its label's own, but not the "christmas" of a "christmas tree". Gives all its words. `starts` has the
+/// first word of each specific thing.
+priv fn Spec.learn_own(mut s: Spec, label: u64, pattern: str, starts: Set<str>) -> Vec<str> {
+    let all = words(pattern)
+    if [true for word in all if starts.contains(word)].len() == 0 {
+        for word in all { let _ = s.own[label].insert(word.clone()) }
+        return all
+    }
     for part in pattern.replace("{", "|").replace("}", "|").split("|") {
         let text = " ${std.text.join(words(part), " ")} "
         for thing in s.specific { text = text.replace(" $thing ", " ") }
         for word in words(text) { let _ = s.own[label].insert(word.clone()) }
     }
+    all
 }
 
 priv fn Spec.learn_words(mut s: Spec, text: str) {
@@ -253,6 +288,10 @@ priv fn Spec.setting(mut s: Spec, line: str, n: u64) fails { SpecError } {
         s.any[label] = true
     } else if line == "@one" {
         s.one[label] = true
+    } else if line == "@order" {
+        s.order[label] = true
+    } else if parts[0] == "@never" && parts.len() > 1 {
+        for phrase in line[6..line.len()].trim().split("|") { s.never[label].push(phrase.clone()) }
     } else if parts[0] == "@needs" && parts.len() > 1 {
         s.needs[label].push(line[6..line.len()].trim().split("|"))
     } else if line == "@massive-rest" {
@@ -350,6 +389,91 @@ pub fn is_typo(said: str, word: str) -> bool {
     while end < a.len() - start && end < b.len() - start && a[a.len() - 1 - end] == b[b.len() - 1 - end] { end += 1 }
     let (left, wanted) = (a.len() - start - end, b.len() - start - end)
     (left <= 1 && wanted <= 1) || (left == 2 && wanted == 2 && a[start] == b[start + 1] && a[start + 1] == b[start])
+}
+
+priv fn same_after(a: [u8], x: u64, b: [u8], y: u64) -> bool { a[x..a.len()].to_vec() == b[y..b.len()].to_vec() }
+
+/// Whether `said` is `word` with a slip that fingers make: two letters swapped, one left out, or one twice. The first letter has
+/// to be right, unless it was swapped, so that "witch" isn't "switch". A wrong letter doesn't count, because in short words it gives other
+/// ones, such as "dum" for "dim" and "lick" for "lock".
+pub fn is_slip(said: str, word: str) -> bool {
+    let (a, b) = (std.bytes.of_str(said), std.bytes.of_str(word))
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a[i] == b[i] { i += 1 }
+    if a.len() == b.len() + 1 { return i > 0 && a[i] == a[i - 1] && same_after(a, i + 1, b, i) }
+    if b.len() < 3 { return false }
+    if a.len() + 1 == b.len() { return i > 0 && same_after(a, i, b, i + 1) }
+    if a.len() != b.len() || i == a.len() { return false }
+    i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && same_after(a, i + 2, b, i + 2)
+}
+
+/// `text` with slips in the `typos` words put right, if only one of them fits, and with the "of" in "turn of the lights" as "off". Words the
+/// phrases use, and ones in `names`, stay. The same text if there's nothing to put right.
+pub fn corrected(spec: Spec, text: str, names: [str]) -> str {
+    let named = words(std.text.join(names.to_vec(), " "))
+    let (pieces, changed): (Vec<str>, bool) = ([], false)
+    for piece in text.split(",") {
+        let said = words(piece)
+        for i in 0..said.len() {
+            if spec.vocabulary.contains(said[i]) || named.contains(said[i]) || [true for own in spec.own if own.contains(said[i])].len() > 0 { continue }
+            let fits = [word.clone() for word in spec.typos if is_slip(said[i], word)]
+            if fits.len() == 1 { said[i] = fits[0].clone(); changed = true }
+        }
+        for i in 1..said.len() { if said[i] == "of" && is_off(spec, said, i, names) { said[i] = "off"; changed = true } }
+        pieces.push(std.text.join(said, " "))
+    }
+    if changed { std.text.join(pieces, ", ") } else { text.clone() }
+}
+
+/// Whether the "of" at `at` in `said` is a slip for "off": straight after a "turn" that's the verb, as in "turn of the lights", or last,
+/// as in "turn the lights of". Not if anything else says what to do, as in "turn up the lights of", which was cut off.
+priv fn is_off(spec: Spec, said: [str], at: u64, names: [str]) -> bool {
+    let turn = at
+    while turn > 0 && place(TURNS, said[turn - 1]).is_none() { turn -= 1 }
+    if turn == 0 || (turn > 1 && place(OWNERS, said[turn - 2]).is_some()) { return false }
+    // "the switch of the fan", "the light switch of the den".
+    if !starts_request(spec, said[0..turn - 1]) { return false }
+    for name in names { if name.contains(" ") && holds(words(name), ["of"]) && holds(said, [name.split("=")[0].clone()]) { return false } }
+    if turn == at {
+        // The "up" in "lock up and turn of the lights" is about something else.
+        let end = at
+        while end < said.len() && said[end] != "and" && said[end] != "then" { end += 1 }
+        // "turn of the lights to blue" says something else too.
+        return !holds(said[at..end], MORE.to_vec()) && !holds(said[at..end], ["to"])
+    }
+    at + 1 == said.len() && !holds(said[turn..at], ["on", "off"]) && says_only_what(spec, said[turn..at], names) && goes_off(spec, said[turn..at], names)
+}
+
+/// Whether what `said` is about can go off. A volume, a scene and a lock can't, so "turn the volume of" was cut off.
+priv fn goes_off(spec: Spec, said: [str], names: [str]) -> bool {
+    let heard = hear(spec, said, names)
+    let some = false
+    for (topic, kinds) in spec.kinds {
+        if !holds(heard.said, kinds) { continue }
+        if spec.labels.contains("$topic off") { return true }
+        some = true
+    }
+    !some
+}
+
+/// Ways to turn something other than on or off.
+const MORE: [str; 14] = ["up", "down", "brighter", "dimmer", "warmer", "cooler", "hotter", "colder", "louder", "quieter", "darker", "lighter", "higher", "lower"]
+
+/// Whether a request can start after `said`: at the beginning, after "please" and the like, or after "and".
+priv fn starts_request(spec: Spec, said: [str]) -> bool {
+    let from: u64 = 0
+    for i in 0..said.len() { if said[i] == "and" || said[i] == "then" { from = i + 1 } }
+    start_of(said[from..said.len()]) == said.len() - from || is_order_start(spec, said[from..said.len()])
+}
+
+/// Whether `said` has only names, kinds of thing, and words such as "the", "all" and "in".
+priv fn says_only_what(spec: Spec, said: [str], names: [str]) -> bool {
+    for word in without(hear(spec, said, names).rest, spec.every) {
+        let known = is_filler(word)
+        for (_, kinds) in spec.kinds { if holds([word.clone()], kinds) { known = true } }
+        if !known { return false }
+    }
+    true
 }
 
 /// Whether one of `phrases` comes up in `said`, as whole words.

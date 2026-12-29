@@ -36,6 +36,8 @@ It works without commas too, as speech comes: "keep the bedroom on turn off the 
 
 After several requests, an exception goes to each one it could be about. "Turn off the lights and turn off the fan but leave the bedroom on" leaves both alone in the bedroom however they join it, and "turn off the lights and turn on the fan but leave the bedroom on" is only about the lights. "Turn off the lights and lock the front door but leave the bedroom on" gives the exception to the lights too. If it fits neither, as in "turn off the lights and lock the doors but leave the bedroom on", nothing is `do`.
 
+What should stay as it is never goes missing, however they say it. If the answer can't put it in `except`, as with "leave the bedroom fan running", "leave the lights on" after "turn off everything", or a room the home doesn't have, nothing is `do`. "Keep the door locked" and "keep the heat at 68" are requests of their own.
+
 `unknown` lists every word that the phrases for the answer's own label don't use, such as the "red" in "turn off all the red lights", and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
 ## Words that limit a request
@@ -44,7 +46,7 @@ After several requests, an exception goes to each one it could be about. "Turn o
 
 | Someone says | The answer |
 |---|---|
-| "at ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40, and "at ten percent" is a level |
+| "at ten", "at half past ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40, and "at ten percent" is a level |
 | "half the lights", "some lights", "one of the lights" | `unclear`, from your `some` list |
 | "3 lights", "the 2nd light", "up 5 degrees" | The number is in `unknown`, as is any other that `payload` doesn't use |
 | "in here", "this room" | `"unknown":["here"]`, from your `here` list. If you know which room they're in, use it. If not, ask |
@@ -62,16 +64,43 @@ A request needs something to do and something to do it to. "The lights", "a litt
 - **Taken back:** "no", "wait", "make that" and others from your `undo` list make a request `unclear` if they come after its first word. So does "the den lights uh kitchen", where the "uh" may be a correction.
 - **A clock time is never a value.** "All the lights at ten" is `unclear`, and not 10 percent. If a time makes the model unsure, as in "lock up at 9", it reads the request again without it.
 
+## Talk that isn't a request
+
+"They set the alarm" has all the words of a request. These are `unclear`, however sure the model is:
+
+| Someone says | Why |
+|---|---|
+| "I already set the alarm", "they locked the door" | It tells what someone did, as "have you locked up" and "my wife turns off the lights" do. "I want you to set the alarm" still asks for it |
+| "My tea is cold", "the closet is on the left" | It says how something is that the phrases don't know, or that the label isn't about |
+| "Put my shoes in the closet" | The name only says where |
+| "Turn off all the fans", read as the lights | It's about another `kind` of thing |
+| "Turn the lights", "turn on" | It doesn't say which way, or what |
+
+- **`@order`** is for labels where a mistake costs most, such as arming an alarm. The label then needs an order, such as "arm the house", with nothing in `unknown`. "Please", "can you", "could you", "I want to" and the like can come first, but "I can arm the house" and "the alarm goes to stay at night" are `unclear`.
+- **`@never that is|thats`** makes a label `unclear` with one of those phrases. The thermostat needs it for "that is hot", and to keep "it's too cool" from making it cooler.
+
+## Typing mistakes
+
+"Turn of the lights" means off, though every word in it is spelled right. "Flip the switch of the lights" and "turn up the lights of", which was cut off, stay as they are. So does "turn the volume of", because only a thing with an `off` label can go off. "Trun", "offf" and "lok" are read as the words in your `typos` list, if only one fits: two letters swapped, or one missing or doubled. A wrong letter isn't put right, because "lick" and "dum" are words too. The answer's `text` has the corrected words. "Turn og the lights" could be on or off, and "un lock" and "onlock" could be the opposite of "lock", so they're `unclear`.
+
+Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by mistake is costly, unless its label has `@confirm`: "unlok" only leads to a question.
+
 ## Several requests at once
 
 "Lock up and turn off the lights" gives two answers, and each has its own `next`. One can be `unclear` while the other is `do`: "arm the house and turn off the lights" has to ask about staying or leaving, if the home's alarm needs that, but not about the lights.
 
 - **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
-- **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, with or without the "and". As one request it could be read as only the kitchen. "All the kitchen lights" is fine.
+- **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, and so are "lock everything the kitchen" and "lock all the doors front door". As one request they could be read as only the kitchen, or only that door. "All the kitchen lights" and "all the lights hall" are fine. "Turn off everything kitchen" is read as everything in the kitchen.
+- **Names that share a word**, as in "lock the front and back door", are both in `names` if the home has a "Front Door" and a "Back Door". If it only has one of them, it's `unclear`. "Lock the front" and "lock the front door and back" work too, if the home says that the doors are a kind of `lock`, as in "Front Door=lock".
+- **Every part that names something has to earn its place.** It's an order that starts with one of your `verbs`, a question, an exception, or more of the part before it: only names, kinds of thing and values. Anything else makes the whole answer `unclear`. In "turn off the lights, Grandma likes the den", nobody has to know what the second part means to see that it could matter. This asks too often sometimes: "I want the den lights off and lock up" is `unclear`, though each half works alone.
+- **A value stays with its kind of thing.** "Set the hall lights to 30 and the den to 65" is `unclear`, because 65 alone would be a temperature. "65 percent" works. So it is with "and set the den to 65", because "set" doesn't say either, but "dim the den to 65" does.
+- **A part that names nothing**, as in "lock the gate and the front door" or "turn off the lights & the kitchen", makes the answer `unclear`, because `names` would only have the rest. "Turn off the lights, in the kitchen" is fine.
+- **`&`, `+`, `/`, `;` and full stops between parts** count as a comma, because speech to text writes them. "68.5", "7:30" and "7 p.m." stay whole, and so do signs in a name, such as "AM/FM Radio".
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
 - **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
+- **An exception needs something to be an exception to.** "Lock the gate but not the back door" is `unclear` in a home with no gate, because it would lock every other door.
 - **They're in order.** "Turn off the lights then turn on the bedroom lights" gives both, so do them one after the other.
 - **A scene's name** is a request by itself if you put `scene` in your `alone` list: "good night and lock the front door" gives two. A name alone after another request, as in "turn off the lamp and vacation", gets `confirm`, unless your phrases have it as a request too.
 - **`careful` words** count for every part, so each one that would change something needs a yes.
@@ -97,6 +126,7 @@ except = except|but|but not
 keep = keep|leave
 verbs = turn|set|lock
 specific = <room>|coffee maker
+typos = turn|off|dim|lock
 some = half the|some lights
 here = here|this room
 question = will the|why
@@ -120,7 +150,7 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question or a remark, such as "the heat is", **`undo`** ones that take it back, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** every word that a request can start with (a part that names a room and starts with another word is `unclear`), **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question or a remark, such as "the heat is", **`undo`** ones that take it back, **`typos`** ones to read through a slip, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
 - **Teach each label its everyday words.** If `lights brighter` has no phrase with "raise", then "raise the lights" gets `"unknown":["raise"]`, even though the label is right.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
@@ -146,7 +176,7 @@ Give it the home's own names for rooms, devices and scenes. A new one needs no t
 
 ## Running it on a home server
 
-`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change. Starting takes about 5 ms on a Mac, so running it once for each command works too.
+`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change. Starting takes about 8 ms on a Mac, most of it reading `intents.txt`, so running it once for each command works too.
 
 It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 0.9 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
 
@@ -156,12 +186,12 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,731 (96.9%) | 122 | 42 |
+| 2,818 requests by real people, from MASSIVE | 2,731 (96.9%) | 127 | 41 |
 | 68 written for this, some of them indirect | 63 | 4 | 3 |
 
 - **MASSIVE is the fair test**: other people wrote it, and only about 1% of its test requests are also among the ones to train on. But it only covers lights, music, and requests that aren't for the home.
 - **The other is small, and kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. `test.csv` has 138 commands, but the phrases in `intents.txt` can produce 70 of them word for word. Those only show that nothing broke, so the table counts the other 68.
-- **Another home's model**, with 42 labels, got 29 of 31, and asked about the other two. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it averaged 27.5. Expect real commands to do worse.
+- **Another home's model**, with 42 labels, got 27 of 31. It asked about three of the four it missed. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it got 26 to 28. The rules above don't change that much, and adding more phrases for remarks made it worse, at about 25. Expect real commands to do worse.
 - **Check your own test the same way.** A command that your phrases can produce doesn't tell you how the model does on new ones.
 - **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.

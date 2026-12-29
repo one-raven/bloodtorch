@@ -18,6 +18,7 @@ frame plain = <call>*
 careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight|after|before|noon|once|at bedtime|at night|every night|every day|every morning|every evening|for a bit|in a bit|for a while|in a while|for a second|in a second
 keep = keep|leave|stay|dont|not
 verbs = turn|switch|shut|lock|unlock|open|close|play|pause|stop|skip|resume|set|dim|brighten|raise|lower|make|put|start|run|activate
+typos = lock|unlock|on|off|lights|turn|dim|switch
 except = except|expect|minus|without|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
 specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
 some = half the|half of|half my|half lights|some of|some lights|some lamps|some doors|some fans|some plugs|a few of|a few lights|few lights|one of|one light|one lamp|a couple lights|a couple of lights|a couple of the|most of|most lights|a light|a lamp|other light|other lights|another
@@ -189,6 +190,7 @@ turn {the |all the }{<room> |}{lights|light|lamp} off
 turn off the {<room> |}lights {at midnight|in five minutes|in an hour|when i leave|at sunrise}
 
 [lights up] polite
+@needs brighter|brighten|lighten|bright|up|dark|see|more|raise|increase|lighter|light
 @massive 5 iot_hue_lightup
 {brighten|lighten} {up |}{the <room>|the lights|it}{| a bit| a little}
 make {it|the <room>|the <room> lights|the lights} {brighter|a bit brighter|a little brighter}
