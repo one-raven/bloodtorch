@@ -284,6 +284,7 @@ test "a shared verb goes to each thing, and things that share a value stay toget
     let s = home()?
     let names = ["Kitchen", "den", "Big Bertha=fan", "bedroom 2"]
     assert commands.full_requests(s, "turn off the lights and the fan", names) == ["turn off the lights", "turn off the fan"]
+    assert commands.full_requests(s, "turn on the kitchen lights and the fan", names) == ["turn on the kitchen lights", "turn on the fan"]
     assert commands.full_requests(s, "turn off the kitchen lamp and Big Bertha", names) == ["turn off the kitchen lamp", "turn off big bertha"]
     assert commands.full_requests(s, "dim the kitchen and bedroom 2 lights to 30", names) == ["dim the kitchen and bedroom 2 lights to 30"]
     assert commands.full_requests(s, "dim the den and big bertha", names) == ["dim the den", "dim big bertha"]
@@ -424,6 +425,18 @@ test "a time or a place on its own belongs to the request before it" {
     assert commands.with_limits(s, "lights out, in here, please, lock up") == "lights out in here, please, lock up"
     assert commands.with_limits(s, "at ten, lights out") == "at ten lights out"
     assert commands.with_limits(s, "lights out, lock up") == "lights out, lock up"
+}
+
+test "all of something and one more by name is two different things" {
+    let s = home()?
+    assert commands.is_all_and_more(s, ["lock everything", "the den"], ["den"]) && commands.is_all_and_more(s, ["the den", "all the lights off"], ["den"])
+    for pieces in [["all the lights in the den", "the hall"], ["the den lights", "all the hall lights"], ["all the lights", "the fan"], ["the den", "the hall"]] { assert !commands.is_all_and_more(s, pieces, ["den", "hall"]) }
+}
+
+test "a name straight after all of something is one more thing" {
+    let s = home()?
+    for text in ["lock everything the den", "turn off all the lights the den", "all the lights off my hall"] { assert commands.runs_on(s, commands.words(text), ["Den", "Hall"]) }
+    for text in ["all the den lights", "everything in the den", "all the lights hall", "the lights the den", "all the lights the fan", "all"] { assert !commands.runs_on(s, commands.words(text), ["Den", "Hall"]) }
 }
 
 test "an order tells the home to do something, and a question doesn't" {
@@ -602,6 +615,11 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert next_of(r, "turn off the lights but leave the kitchen on and the bedroom off")? == ["unclear lights off"]
         let left = r.read_all("turn off the lights and turn off the fan but leave the bedroom on", ["kitchen", "bedroom"])?
         assert left.len() == 2 && left[0].next == "do" && left[0].except == ["bedroom"] && left[1].next == "do" && left[1].except == ["bedroom"]
+        // As one request, these have an "all" and a name, and would only be about the bedroom.
+        for text in ["turn off all the lights and the bedroom", "turn off all the lights the bedroom", "turn off all the lights and the bedroom lights", "switch off all the lights and the kitchen and the bedroom"] { assert next_of(r, text)? == ["unclear lights off"] }
+        assert next_of(r, "turn off all the bedroom lights and the kitchen lights")? == ["do lights off"]
+        // The only name here is the one to leave alone.
+        assert next_of(r, "turn off all the lights and switch off the lights except the bedroom")? == ["do lights off"]
         // Nobody can say what stays on here.
         for u in r.read_all("turn off the lights and lock all the doors but leave the bedroom on", ["kitchen", "bedroom"])? { assert u.next != "do" }
         let order = r.read_all("turn off the lights then turn on the bedroom lights", ["kitchen", "bedroom"])?
@@ -641,6 +659,7 @@ lock {up|the door}
 
 [fan set]
 @any
+@needs fan
 @number percent 0 100
 {the |}fan {at|to} {10|ten|7}
 at {10|ten|7}
@@ -666,6 +685,8 @@ test "pieces that aren't requests don't become ones" {
         assert next_of(r, "turn off all the red lights")? == ["unclear lights ask"]
         assert next_of(r, "i want to lock up")?.len() == 1
         assert next_of(r, "at ten lock up")? == ["confirm lock lock"] && next_of(r, "lock up, at ten")? == ["confirm lock lock"]
+        // A name is enough if it's a fan's.
+        assert r.read("bertha to 10", ["Bertha=fan"])?.next == "do" && r.read("fan to 10", [])?.next == "do" && r.read("at 10", [])?.next != "do"
         let scenes: Vec<str> = ["vacation=scene", "good night=scene"]
         let last = r.read_all("lock up and vacation", scenes)?
         assert last.len() == 2 && last[1].next == "confirm" && last[1].names == ["vacation"]
