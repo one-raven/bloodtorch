@@ -515,10 +515,15 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         whole.next = "unclear"
         return [whole]
     }
-    let text = r.with_and(with_limits(r.spec, with_whole_names(corrected(r.spec, with_commas(said), names), names)), names)?
+    let text = r.with_and(with_limits(r.spec, with_short_names(with_whole_names(corrected(r.spec, with_commas(without_but(r.spec, said), names), names), names), names)), names)?
     let whole = r.read(text, names)?
     if is_taken_back(r.spec, words(text), names) {
         if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
+        return [whole]
+    }
+    // What it says of a room could be a reason to leave it alone.
+    if has_stray(r.spec, text, names) {
+        if whole.next == "do" || whole.next == "confirm" { whole.next = "unclear" }
         return [whole]
     }
     if r.leaving(text, names)? is .Some(parts) {
@@ -550,7 +555,7 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         let u = r.read(asked[i], names)?
         // "thanks" and the like, but not "den aside".
         if u.next == "ignore" {
-            if u.names.len() > 0 { splits = false; clash = true }
+            if u.names.len() > 0 || is_about_name(asked[i], names) { splits = false; clash = true }
             continue
         }
         if u.chance.to_f64() < SURE * 100.0 {
@@ -562,6 +567,8 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
             continue
         }
         if (u.next == "do" || u.next == "confirm") && r.disagrees(u, asked[i], names)? { u.next = "unclear" }
+        // "the lights to 40 and the den to 60" isn't about the den's heating, and "lock the front door and back" isn't about a scene.
+        if parts.len() > 0 && u.topic != parts[parts.len() - 1].topic && is_borrowed(r.spec, asked[i], pieces, names) { splits = false; clash = true }
         if parts.len() > 0 { follow(mut u, parts[parts.len() - 1]) } else if is_dangling(r.spec, u) { u.next = "unclear" }
         for other in parts {
             if other.topic == u.topic && other.intent == u.intent {
@@ -589,6 +596,88 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     let kills = whole.intent == "off" && whole.except.len() == 0 && is_kept_from(r.spec, text, names)
     if (clash || kills) && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
     [whole]
+}
+
+/// Words that start a question.
+const QUESTIONS: [str; 17] = ["is", "are", "was", "were", "what", "whats", "how", "hows", "did", "do", "does", "which", "who", "when", "where", "why", "has"]
+
+/// Whether `said` has only names, kinds of thing, values and which way to turn them, so that it can go on from the part before it, as "the
+/// den to 60" does.
+pub fn is_more(spec: Spec, said: [str], names: [str]) -> bool {
+    for word in hear(spec, said, names).rest {
+        let is_known = is_filler(word) || spec.verbs.contains(word) || place(WAYS, word).is_some() || place(UNITS, word).is_some() || number([word.clone()]).is_some() || is_number([word.clone()], 0) || holds([word.clone()], spec.every)
+        let is_kind = [true for (_, kinds) in spec.kinds if holds([word.clone()], kinds)].len() > 0
+        let is_value = false
+        for values in spec.values { for value in values { if value is .Words { phrases, .. } { if holds([word.clone()], phrases) { is_value = true } } } }
+        if !is_known && !is_kind && !is_value { return false }
+    }
+    true
+}
+
+/// Whether part of `text` names something without being an order, a question, an exception or more of another part, as in "turn off the
+/// lights, grandma likes the den". Nobody has to know what it means to see that it could matter.
+pub fn has_stray(spec: Spec, text: str, names: [str]) -> bool {
+    let pieces = requests(text)
+    for piece in pieces {
+        let said = words(piece)
+        if is_aside(spec, said, names) { return true }
+        // "the right", which could be a door, though "right" is only in "right now" for the phrases. "The back" could be one too.
+        let n = said.len()
+        if n > 1 && holds([said[n - 2].clone()], ["the", "my"]) && hear(spec, said[n - 1..n], names).names.len() == 0 && (said[n - 1] == "back" || (n == 2 && pieces.len() > 1 && spec.common.contains(said[1]) && !is_more(spec, said, names))) { return true }
+        if pieces.len() == 1 || hear(spec, said, names).names.len() == 0 { continue }
+        let (_, but) = spec.exception(said)
+        if but.is_some() || holds(said, spec.keep) || holds(said, spec.except) || is_plain_order(spec, said) || is_more(spec, said, names) { continue }
+        let at = start_of(said)
+        let asks = at < said.len() && place(QUESTIONS, said[at]).is_some() && !holds(said, ["about"])
+        if !asks { return true }
+    }
+    false
+}
+
+/// Whether someone says something of a named thing before or after an order with nothing between the two, as in "turn off the lights i like
+/// the den" and "we need the den turn off the lights".
+pub fn is_aside(spec: Spec, said: [str], names: [str]) -> bool {
+    for i in 0..said.len() {
+        if place(WHO, said[i]).is_none() || said[i] == "it" || said[i] == "that" || said[i] == "you" { continue }
+        if i > 0 && (is_plain_order(spec, said[0..i]) || holds(said[i - 1..i], ["on", "off"])) && hear(spec, said[i..said.len()], names).names.len() > 0 { return true }
+        if i > 0 || is_plain_order(spec, said) { continue }
+        for j in 1..said.len() {
+            if spec.verbs.contains(said[j]) && said[j - 1] != "to" && hear(spec, said[0..j], names).names.len() > 0 && j + 1 < said.len() && place(WHO, said[j - 1]).is_none() && (place(OWNERS, said[j + 1]).is_some() || place(WAYS, said[j + 1]).is_some()) { return true }
+        }
+    }
+    false
+}
+
+/// Whether the home says what kind of thing one of `found` is.
+priv fn is_kind_given(found: [str], names: [str]) -> bool {
+    for name in names { let two = name.split("="); if two.len() == 2 && place(found, two[0].trim()).is_some() { return true } }
+    false
+}
+
+/// Whether `part` says "the den's" of a named thing, which isn't its name.
+pub fn is_about_name(part: str, names: [str]) -> bool {
+    for name in names {
+        let own = std.text.join(words(name.split("=")[0]), " ")
+        if !own.is_empty() && holds(words(part), ["${own}s"]) { return true }
+    }
+    false
+}
+
+/// Whether `asked` has its verb from the part before, and doesn't say what kind of thing it's about.
+pub fn is_borrowed(spec: Spec, asked: str, pieces: [str], names: [str]) -> bool {
+    for piece in pieces {
+        let said = words(piece)
+        // "cool the den" has a verb too, though "cool" is usually a way to turn something.
+        let turns = said.len() > 1 && place(["cool", "warm", "heat"], said[0]).is_some() && place(OWNERS, said[1]).is_some()
+        if asked.starts_with(piece) && (turns || is_plain_order(spec, said)) { return false }
+    }
+    for piece in pieces {
+        if asked != piece && !asked.ends_with(" $piece") { continue }
+        let (said, heard) = (words(piece), hear(spec, words(piece), names))
+        if is_switch(piece) || holds(said, UNITS.to_vec()) || holds(heard.said, spec.alone) || is_kind_given(heard.names, names) || !is_more(spec, said, names) { continue }
+        if [true for (_, kinds) in spec.kinds if holds(heard.said, kinds)].len() == 0 { return true }
+    }
+    false
 }
 
 /// Whether one of `pieces` is about all of something and another names one, as in "lock everything and the kitchen". As one request, that
@@ -639,9 +728,21 @@ priv fn has_thing(spec: Spec, label: u64, said: [str]) -> bool {
 
 /// `text` with a comma wherever it has another sign between two parts, such as "&" or the full stops that speech to text writes. Not in
 /// "7:30", "21.5" or "7 p.m.".
-pub fn with_commas(text: str) -> str {
+///
+/// Signs in `names`, as in "AM/FM Radio", stay as they are.
+pub fn with_commas(text: str, names: [str]) -> str {
     let bytes = std.bytes.of_str(text.replace("\u{2013}", " - ").replace("\u{2014}", " - ").replace("\u{2026}", ". "))
     let out = std.bytes.Bytes.new()
+    let is_name = [false for _ in 0..bytes.len()]
+    for name in names {
+        let own = std.bytes.of_str(name.split("=")[0].trim())
+        if own.len() == 0 || own.len() > bytes.len() { continue }
+        for at in 0..=bytes.len() - own.len() {
+            let same = (at == 0 || !in_word(bytes[at - 1])) && (at + own.len() == bytes.len() || !in_word(bytes[at + own.len()]))
+            for i in 0..own.len() { if same && lower(bytes[at + i]) != lower(own[i]) { same = false } }
+            if same { for i in 0..own.len() { is_name[at + i] = true } }
+        }
+    }
     for i in 0..bytes.len() {
         let (b, is_last) = (bytes[i], i + 1 >= bytes.len())
         let ends = is_last || bytes[i + 1] == ' ' || bytes[i + 1] == '.'
@@ -649,7 +750,7 @@ pub fn with_commas(text: str) -> str {
         let is_sign = b == '&' || b == ';' || b == '/' || (b == '+' && !is_last && (bytes[i + 1] < '0' || bytes[i + 1] > '9')) || (b == '-' && i > 0 && bytes[i - 1] == ' ' && ends) || ((b == '!' || b == '?' || b == ':') && ends) || (b == '.' && ends && !is_letter)
         // Nothing follows the last one.
         let goes_on = [true for next in bytes[i + 1..bytes.len()] if in_word(next)].len() > 0
-        if is_sign && goes_on { out.push_bytes(std.bytes.of_str(", ")) } else { out.push_byte(b) }
+        if is_sign && goes_on && !is_name[i] { out.push_bytes(std.bytes.of_str(", ")) } else { out.push_byte(b) }
     }
     try { out.to_str()? } catch { _ => text.clone() }
 }
@@ -691,6 +792,48 @@ pub fn with_whole_names(text: str, names: [str]) -> str {
     }
     if changed { std.text.join(said, " ").replace(" ,", ",") } else { text.clone() }
 }
+
+/// `text` with a name in full where only its last word is missing, so that "lock the front" and "lock the front door and back" have the
+/// home's doors. Only if the rest of `text` has that word, or what kind of thing it is, as "lock" is for a "Front Door=lock".
+pub fn with_short_names(text: str, names: [str]) -> str {
+    let homes = [words(name.split("=")[0]) for name in names]
+    let all = words(text)
+    let out: Vec<str> = []
+    let changed = false
+    for piece in text.split(",") {
+        let said = words(piece)
+        let full: Vec<str> = []
+        for i in 0..said.len() {
+            full.push(said[i].clone())
+            if i + 1 < said.len() && said[i + 1] != "and" && said[i + 1] != "or" { continue }
+            let fits: Vec<str> = []
+            for h in 0..homes.len() {
+                let n = homes[h].len()
+                if n < 2 || i + 2 < n || said[i + 2 - n..=i].to_vec() != homes[h][0..n - 1].to_vec() || homes.contains(homes[h][0..n - 1].to_vec()) { continue }
+                let parts = names[h].split("=")
+                let kind = if parts.len() == 2 { parts[1].trim() } else { "" }
+                let at = i + 2 - n
+                let is_near = at == 0 || said[at - 1] == "and" || said[at - 1] == "or" || is_of(said[at - 1], kind) || (holds([said[at - 1].clone()], ["the", "my"]) && (at < 2 || place(["in", "on", "at", "to", "from", "by", "near"], said[at - 2]).is_none()))
+                if is_near && [true for word in all if word == homes[h][n - 1] || is_of(word, kind)].len() > 0 { fits.push(homes[h][n - 1].clone()) }
+            }
+            if fits.len() == 1 { full.push(fits[0].clone()); changed = true }
+        }
+        out.push(std.text.join(full, " "))
+    }
+    if changed { std.text.join(out, ", ") } else { text.clone() }
+}
+
+/// Whether `word` is about things of this `kind`, as "unlock" is about a lock.
+priv fn is_of(word: str, kind: str) -> bool { !kind.is_empty() && word.ends_with(kind) }
+
+/// `text` without the "but" of "but except the den", which says it twice.
+pub fn without_but(spec: Spec, text: str) -> str {
+    let out = " $text "
+    for phrase in spec.except { out = out.replace(" but $phrase ", " $phrase ") }
+    out.trim()
+}
+
+priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
 
 /// Words after which "the den" says where, or which.
 const WHERE: [str; 14] = ["in", "on", "at", "of", "for", "to", "from", "by", "near", "inside", "all", "every", "and", "or"]
