@@ -438,9 +438,22 @@ priv fn is_off(spec: Spec, said: [str], at: u64, names: [str]) -> bool {
         // The "up" in "lock up and turn of the lights" is about something else.
         let end = at
         while end < said.len() && said[end] != "and" && said[end] != "then" { end += 1 }
-        return !holds(said[at..end], MORE.to_vec())
+        // "turn of the lights to blue" says something else too.
+        return !holds(said[at..end], MORE.to_vec()) && !holds(said[at..end], ["to"])
     }
-    at + 1 == said.len() && !holds(said[turn..at], ["on", "off"]) && says_only_what(spec, said[turn..at], names)
+    at + 1 == said.len() && !holds(said[turn..at], ["on", "off"]) && says_only_what(spec, said[turn..at], names) && goes_off(spec, said[turn..at], names)
+}
+
+/// Whether what `said` is about can go off. A volume, a scene and a lock can't, so "turn the volume of" was cut off.
+priv fn goes_off(spec: Spec, said: [str], names: [str]) -> bool {
+    let heard = hear(spec, said, names)
+    let some = false
+    for (topic, kinds) in spec.kinds {
+        if !holds(heard.said, kinds) { continue }
+        if spec.labels.contains("$topic off") { return true }
+        some = true
+    }
+    !some
 }
 
 /// Ways to turn something other than on or off.

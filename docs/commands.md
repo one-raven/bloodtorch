@@ -36,6 +36,8 @@ It works without commas too, as speech comes: "keep the bedroom on turn off the 
 
 After several requests, an exception goes to each one it could be about. "Turn off the lights and turn off the fan but leave the bedroom on" leaves both alone in the bedroom however they join it, and "turn off the lights and turn on the fan but leave the bedroom on" is only about the lights. "Turn off the lights and lock the front door but leave the bedroom on" gives the exception to the lights too. If it fits neither, as in "turn off the lights and lock the doors but leave the bedroom on", nothing is `do`.
 
+What should stay as it is never goes missing, however they say it. If the answer can't put it in `except`, as with "leave the bedroom fan running", "leave the lights on" after "turn off everything", or a room the home doesn't have, nothing is `do`. "Keep the door locked" and "keep the heat at 68" are requests of their own.
+
 `unknown` lists every word that the phrases for the answer's own label don't use, such as the "red" in "turn off all the red lights", and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
 ## Words that limit a request
@@ -68,7 +70,7 @@ A request needs something to do and something to do it to. "The lights", "a litt
 
 | Someone says | Why |
 |---|---|
-| "I already set the alarm", "they locked the door" | It tells what someone did. "I want you to set the alarm" still asks for it |
+| "I already set the alarm", "they locked the door" | It tells what someone did, as "have you locked up" and "my wife turns off the lights" do. "I want you to set the alarm" still asks for it |
 | "My tea is cold", "the closet is on the left" | It says how something is that the phrases don't know, or that the label isn't about |
 | "Put my shoes in the closet" | The name only says where |
 | "Turn off all the fans", read as the lights | It's about another `kind` of thing |
@@ -79,7 +81,7 @@ A request needs something to do and something to do it to. "The lights", "a litt
 
 ## Typing mistakes
 
-"Turn of the lights" means off, though every word in it is spelled right. "Flip the switch of the lights" and "turn up the lights of", which was cut off, stay as they are. "Trun", "offf" and "lok" are read as the words in your `typos` list, if only one fits: two letters swapped, or one missing or doubled. A wrong letter isn't put right, because "lick" and "dum" are words too. The answer's `text` has the corrected words. "Turn og the lights" could be on or off, so it's `unclear`.
+"Turn of the lights" means off, though every word in it is spelled right. "Flip the switch of the lights" and "turn up the lights of", which was cut off, stay as they are. So does "turn the volume of", because only a thing with an `off` label can go off. "Trun", "offf" and "lok" are read as the words in your `typos` list, if only one fits: two letters swapped, or one missing or doubled. A wrong letter isn't put right, because "lick" and "dum" are words too. The answer's `text` has the corrected words. "Turn og the lights" could be on or off, and "un lock" and "onlock" could be the opposite of "lock", so they're `unclear`.
 
 Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by mistake is costly, unless its label has `@confirm`: "unlok" only leads to a question.
 

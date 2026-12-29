@@ -401,14 +401,19 @@ test "a sentence that stops too soon is cut off" {
 test "on for one and off for all of the same kind undo each other" {
     let (on, off) = (part("lights", "do", ["den"], "den on"), part("lights", "do", [], "lights off"))
     off.intent = "off"
-    assert commands.is_undone([on.clone(), off.clone()])
+    assert commands.is_undone([on.clone(), off.clone()], home()?)
     // All off and then one on makes sense in that order.
-    assert !commands.is_undone([off.clone(), on.clone()])
-    assert !commands.is_undone([on.clone(), on.clone()])
+    assert !commands.is_undone([off.clone(), on.clone()], home()?)
+    assert !commands.is_undone([on.clone(), on.clone()], home()?)
     let (all, fan) = (on.clone(), off.clone())
     all.names = []
     fan.topic = "fan"
-    assert !commands.is_undone([all, off.clone()]) && !commands.is_undone([on, fan])
+    let everything = part("everything", "do", [], "turn off everything")
+    everything.intent = "off"
+    assert commands.is_undone([on.clone(), everything.clone()], home()?)
+    everything.text = "turn off all the fan"
+    assert !commands.is_undone([on.clone(), everything], home()?)
+    assert !commands.is_undone([all, off.clone()], home()?) && !commands.is_undone([on, fan], home()?)
 }
 
 test "an exception also goes to the requests before it that it could be about" {
@@ -446,6 +451,58 @@ test "an exception also goes to the requests before it that it could be about" {
     assert !commands.spread(mut doors)
 }
 
+priv fn misplaced(s: commands.Spec, except: str, first: commands.Understood, second: commands.Understood, names: [str]) -> bool {
+    let last = second.clone()
+    last.except = [except.clone()]
+    commands.is_misplaced(s, [first.clone(), last], names)
+}
+
+test "nobody can say which request an exception is about if it doesn't fit the one it follows" {
+    let s = commands.Spec.parse("keep = leave|stay\nexcept = except\nkind lights = lights\nkind lock = door\n[lights off]\nlights off\n[lock lock]\nlock it\n[ignore]\nhello")?
+    let names = ["Den", "Back Door=door", "Lamp=lights"]
+    let (lights, lock) = (part("lights", "do", [], "turn off the lights"), part("lock", "do", [], "lock up except it"))
+    lights.intent = "off"
+    lock.intent = "lock"
+    assert misplaced(s, "Den", lights, lock, names) && misplaced(s, "Back Door", lock, lights, names) && misplaced(s, "Lamp", lights, lock, names)
+    assert !misplaced(s, "Back Door", lights, lock, names) && !misplaced(s, "Den", lock, lights, names) && !misplaced(s, "Lamp", lock, lights, names)
+    // The lock's phrases have no "on".
+    let on = part("lock", "do", ["Den"], "lock up den on")
+    on.intent = "lock"
+    assert commands.is_misplaced(s, [lights.clone(), on.clone()], names) && commands.is_misplaced(s, [on.clone(), lights.clone()], names)
+    assert !commands.is_misplaced(s, [lock.clone(), on], names)
+    // Neither names anything the exception could be about.
+    let (den, asks, asked) = (lights.clone(), lights.clone(), lights.clone())
+    den.names = ["Hall"]
+    asks.intent = "ask"
+    asked.except = ["Den"]
+    assert !misplaced(s, "Den", den, lock, names) && !misplaced(s, "Den", asks, lock, names) && !misplaced(s, "Den", asked, lock, names)
+    for (text, wanted) in [("turn off the fan den on", true), ("the den stays on", true), ("leave the den", true), ("except the den lights off", true), ("turn off the den", false)] {
+        let odd = part("lights", "unclear", ["Den"], text)
+        assert commands.is_misplaced(s, [lock.clone(), odd.clone()], names) == wanted
+        odd.next = "do"
+        assert !commands.is_misplaced(s, [lock.clone(), odd], names)
+    }
+}
+
+test "leaving something as it is matters if another request could change it" {
+    let s = commands.Spec.parse("keep = leave|stay\nall = everything\nverbs = turn|lock|play|skip|arm\nkind lights = lights\nkind lock = door\nkind song = song\nkind alarm = house\n[lights off]\nlights off\n[ignore]\nhello")?
+    for text in ["leave the den on and lights out", "leave the den on and lock everything", "leave the den on and turn it off", "leave the den alone and lock up", "leave the shed and lock up", "leave the lights on and turn it off", "lock up, leave the den and hall on, turn it off", "skip the den and lock up", "ignore the den and lock up", "leave the den on and the song and turn it off"] { assert commands.is_leaving(s, text, ["Den", "Hall"]) }
+    for text in ["leave the den on and lock up", "leave the den on and play a song", "skip the song in the den and lock up", "skip and turn off the den", "arm the house to stay and den lights off and turn off the lights", "leave the door locked and lights out", "i leave for work and lights out", "lights out and lock up"] { assert !commands.is_leaving(s, text, ["Den", "Hall"]) }
+    // Where the clause ends decides what's left to change: the den's own "lights on" is part of it.
+    assert !commands.is_leaving(s, "leave the hall and den lights on and lock up", ["Den", "Hall"])
+}
+
+test "leaving something on is no request to turn it off" {
+    let s = home()?
+    for text in ["leave on the den lights off", "leave the den kill the lights", "kill the lights leave the den lit"] { assert commands.is_kept_from(s, text, ["Den"]) }
+    for text in ["leave the den lights off", "kill the den lights", "turn off the den"] { assert !commands.is_kept_from(s, text, ["Den"]) }
+}
+
+test "what's kept on isn't turned off" {
+    for text in ["kill the lights den on", "kill the lights i want the den on"] { assert commands.is_kept_on(commands.words(text), ["Den"]) }
+    for text in ["kill the lights", "kill the lights on the porch", "kill the light on den"] { assert !commands.is_kept_on(commands.words(text), ["Den"]) }
+}
+
 test "what stays as it is goes to each request that would change it" {
     let s = home()?
     let (lights, fan, door) = (part("lights", "do", [], "turn off the lights"), part("fan", "do", [], "turn on the fan"), part("lock", "do", [], "lock the doors"))
@@ -468,12 +525,16 @@ test "what stays as it is goes to each request that would change it" {
     let same = [den.clone(), fan.clone()]
     assert !commands.leave(mut same, on)
     // The den goes off and stays on, so nobody can say, even with something else at the end.
-    let clash = [den, hall.clone()]
+    let clash = [den.clone(), hall.clone()]
     assert !commands.leave(mut clash, on)
     let named = [lights.clone(), hall]
     assert commands.leave(mut named, on) && named[0].except == ["den"] && named[1].except == ["den"]
     let asked = [asks, lights.clone()]
     assert commands.leave(mut asked, on) && asked[0].except.len() == 0 && asked[1].except == ["den"]
+    let kind = [lights.clone(), lights.clone()]
+    let own = [den.clone(), den.clone()]
+    assert !commands.leave(mut own, commands.hear(s, commands.words("the lights on"), ["den"]))
+    assert !commands.leave(mut kind, commands.hear(s, commands.words("the lights alone"), ["den"]))
     let none = [fan.clone(), fan]
     assert !commands.leave(mut none, on)
     // The first already leaves out the hall.
@@ -488,8 +549,8 @@ priv fn left(text: str) -> bool fails { commands.SpecError } {
 }
 
 test "what follows a leave is about something that stays as it is" {
-    for text in ["the den on", "the den", "the den lights off", "the den on at 40", "the shed on", "the tv on"] { assert left(text)? }
-    for text in ["the den locked", "the den at 40", "for work", "it on", "the shed", ""] { assert !left(text)? }
+    for text in ["the den on", "the den", "the den lights off", "the den on at 40", "the shed on", "the tv on", "the den like it is", "the den running", "the den unlocked", "it on", "the shed", "the lights", "one light on"] { assert left(text)? }
+    for text in ["the den locked", "the den at 40", "the lights at 40", "for work", "for the den", "please", ""] { assert !left(text)? }
 }
 
 test "a time or a place on its own belongs to the request before it" {
@@ -662,7 +723,8 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert next_of(r, "arm the house and turn off the lights")? == ["unclear alarm arm", "do lights off"]
         assert next_of(r, "lock up and arm the house")? == ["do lock lock", "unclear alarm arm"]
         assert next_of(r, "hello and lock all the doors")? == ["do lock lock"]
-        assert next_of(r, "lock up and switch off the lights off the lights off turn off the lights in the kitchen and bedroom lights on")? == ["do lock lock", "unclear lights off"]
+        // The bedroom is on and off here, so not even the locking is sure.
+        for u in r.read_all("lock up and switch off the lights off the lights off turn off the lights in the kitchen and bedroom lights on", ["kitchen", "bedroom"])? { assert u.next != "do" }
         assert next_of(r, "turn off all the lights turn off the lights, bedroom good job")? == ["unclear lights off"]
         let two = r.read_all("set the kitchen to 40 and the bedroom to 60", ["kitchen", "bedroom"])?
         assert two.len() == 2 && two[0].names == ["kitchen"] && two[1].names == ["bedroom"] && two[0].payload != two[1].payload
@@ -734,6 +796,20 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         for text in ["turn off the lights and turn off the fan and leave the bedroom on and lock up", "turn off the lights and turn off the fan and leave the basement on", "turn off the lights and turn off the fan and leave the bedroom on at 40", "turn off the lights and arm the house and leave the bedroom on", "turn off the kitchen lights and set the kitchen to 40 and leave the bedroom on at 60", "turn off the lights and turn off the fan and not leave the bedroom on"] {
             for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" }
         }
+        for text in ["turn off the lights and lock up and bedroom what time is it", "leave the lights alone and turn off all the lights", "leave on the bedroom lights off"] { for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" } }
+        // Whatever it says about what stays, and however little the model makes of it.
+        for before in ["turn off the lights", "lights off", "turn off the lights and turn off the fan", "turn off the lights and lock up", "turn off everything and lock up"] {
+            for left in ["leave the bedroom running", "keep the bedroom lit", "leave the lights on", "keep one light on", "leave the basement alone", "have the bedroom stay on", "have the bedroom on", "leave the bedroom unlocked", "skip the bedroom", "the bedroom stays on", "leave the bedroom on"] {
+                for text in ["$before and $left", "$before, but $left", "$left and $before"] {
+                    for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" || u.intent == "ask" || u.except == ["bedroom"] || (u.intent == "on" && u.names == ["bedroom"]) }
+                }
+            }
+            for text in ["$before and leave the bedroom like it is", "leave the bedroom the way it is and $before"] {
+                let u = r.read_all(text, ["kitchen", "bedroom"])?
+                assert u[0].except == ["bedroom"] || u[0].next != "do"
+            }
+        }
+        for text in ["lock all the doors and leave the front door unlocked", "leave the front door unlocked and lock all the doors"] { for u in r.read_all(text, ["front door"])? { assert u.next != "do" } }
         // The opposite of leaving it on, so not even a question that has the bedroom as an exception.
         for text in ["arm the house to stay and turn off the lights not leave the bedroom on", "arm the house to stay and lights off but not leave the bedroom on"] {
             for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next == "unclear" }
@@ -769,7 +845,7 @@ kind fan = fan
 kind scene = scene
 
 [lights off]
-turn off {the|all the} lights
+{turn off|kill} {the|all the} lights
 
 [lights ask]
 are {the|all the} {|red |blue }lights {on|off}
@@ -779,6 +855,10 @@ are {the|all the} {|red |blue }lights {on|off}
 @never never mind
 lock {up|the door}
 never mind the door
+
+[lock unlock]
+@confirm
+unlock the door
 
 [alarm arm]
 @order
@@ -820,10 +900,15 @@ test "pieces that aren't requests don't become ones" {
         for text in ["the house arm", "they arm the house", "arm the tall house", "arm the house in here"] { assert next_of(r, text)? == ["unclear alarm arm"] }
         assert next_of(r, "never mind the door")? == ["unclear lock lock"]
         // The model is sure of each of these, so only the rules stop it.
-        for text in ["they lock the door", "lock the door is open", "lock the door my shoes in the kitchen", "lock up the fan", "turn the lights", "turn off"] {
+        for text in ["they lock the door", "lock the door is open", "lock the door my shoes in the kitchen", "lock up fan", "turn the lights", "turn off"] {
             let u = r.read(text, ["kitchen"])?
             assert u.next == "unclear" && u.chance >= 80
         }
+        for text in ["un lock the door", "kill the lights kitchen on"] {
+            let u = r.read(text, ["kitchen"])?
+            assert u.next == "unclear" && u.chance >= 80
+        }
+        assert r.read("kill the lights", [])?.next == "do" && next_of(r, "unlock the door")? == ["confirm lock unlock"]
         assert next_of(r, "lock his arm the house")?.len() == 1
         assert next_of(r, "turn off the lights at half past ten")? == ["confirm lights off"] && r.read("turn off the lights at half past ten", [])?.unknown.len() == 0
         assert next_of(r, "trun of the lights")? == ["do lights off"]
@@ -845,7 +930,7 @@ priv fn alone(after: str, before: str) -> bool fails { commands.SpecError } {
 }
 
 test "keeping something only leaves it alone if it says nothing else" {
-    assert alone("the den on", "all the lights off")? && alone("the den and the kitchen as it is", "all the lights off")? && alone("the den off", "all the lights on")?
+    assert alone("the den on", "all the lights off")? && alone("the den and the kitchen as it is", "all the lights off")? && alone("the den off", "all the lights on")? && alone("the den like they are", "all the lights off")? && alone("the den the way it is", "all the lights off")?
     assert !alone("the den off", "all the lights off")? && !alone("the den on", "all the lights on")?
     assert !alone("the den at 40", "all the lights off")? && !alone("the hall on", "all the lights off")?
 }
@@ -858,8 +943,14 @@ test "on in one piece and off in another are opposite" {
 priv fn told(text: str) -> bool fails { commands.SpecError } { commands.is_told(home()?, commands.words(text)) }
 
 test "saying what someone did isn't asking for it" {
-    for text in ["i already turn it off", "they turn the lights off", "he turned the lights off", "who locked it", "i think i lock it", "the kids locked the door", "we have turned it off", "i have already turned it off", "the kids have turned it off", "i would have locked it", "i had to turn it off", "i asked them to turn it off"] { assert told(text)? }
+    for text in ["i already turn it off", "they turn the lights off", "he turned the lights off", "who locked it", "i think i lock it", "the kids locked the door", "we have turned it off", "i have already turned it off", "the kids have turned it off", "i would have locked it", "i had to turn it off", "i asked them to turn it off", "have you turned it off", "has he locked it", "the lights have been turned off", "my wife turns it off", "i forgot to turn it off"] { assert told(text)? }
     for text in ["turn off the lights", "can you turn off the lights", "i want you to turn it off", "i need it locked", "i want to have it locked", "have it turned off", "just turn off the lights", "hello", "lock the den they locked"] { assert !told(text)? }
+}
+
+test "a word that may be the opposite of a verb is no reason to act" {
+    let s = commands.Spec.parse("verbs = lock|arm\n[lock lock]\nlock it\n[lock unlock]\nunlock it\n[alarm off]\ndisarm it\n[ignore]\nhello")?
+    for text in ["un lock the door", "onlock the door", "dis arm it", "disarn it and misarm it"] { assert commands.is_maybe_opposite(s, commands.words(text)) }
+    for text in ["lock the door", "unlock the door", "disarm it", "padlock it", "blocks", "lock un"] { assert !commands.is_maybe_opposite(s, commands.words(text)) }
 }
 
 test "a remark is about something the phrases don't know, or isn't how the label is said" {
@@ -949,9 +1040,13 @@ test "slips are put right, but not in names or in words the phrases use" {
     assert fixed("tunr of the den lights, Loc it")? == "turn off the den lights, lock it"
     assert fixed("Turn the lights of")? == "turn the lights off" && fixed("switch of it")? == "switch off it"
     for text in ["Trun hall lights, OUT!", "turn off all of the lights", "out of the den", "most of", "on of", "turn on the lights of"] { assert fixed(text)? == text }
-    for (text, wanted) in [("turn of the lights", "turn off the lights"), ("please turn of the lights", "please turn off the lights"), ("lock up and turn of the lights", "lock up and turn off the lights"), ("turn the kitchen lights of", "turn the kitchen lights off"), ("turn all the lights of", "turn all the lights off"), ("now switch the trun hall lights of", "now switch the trun hall lights off")] { assert fixed(text)? == wanted }
+    for (text, wanted) in [("turn of the lights", "turn off the lights"), ("please turn of the lights", "please turn off the lights"), ("lock up and turn of the lights", "lock up and turn off the lights"), ("turn the kitchen lights of", "turn the kitchen lights off"), ("turn all the lights of", "turn all the lights off"), ("turn of the lights and turn up the fan", "turn off the lights and turn up the fan"), ("now switch the trun hall lights of", "now switch the trun hall lights off")] { assert fixed(text)? == wanted }
     // These were cut off, or have a switch in them, or go on to say something else than off.
-    for text in ["turn up the lights of", "turn the lights to 40 of", "turn the lights half of", "flip the switch of the lights", "the light switch of the den", "hit the switch of it", "turn of the lights up", "my turn of it"] { assert fixed(text)? == text }
+    for text in ["turn up the lights of", "turn the lights to 40 of", "turn the lights half of", "flip the switch of the lights", "the light switch of the den", "hit the switch of it", "turn of the lights up", "turn of the lights to blue", "turn the door of", "my turn of it"] { assert fixed(text)? == text }
+    // A volume and a scene can't go off, so these were cut off too.
+    let kinds = commands.Spec.parse("verbs = turn\nkind lights = lights\nkind volume = volume\nkind scene = scene\n[lights off]\nturn off the lights\n[ignore]\nhello")?
+    for text in ["turn the volume of", "turn good night of"] { assert commands.corrected(kinds, text, ["Good Night=scene"]) == text }
+    assert commands.corrected(kinds, "turn the lights of", []) == "turn the lights off" && commands.corrected(kinds, "turn the den of", ["Den"]) == "turn the den off"
     let s = home()?
     assert commands.corrected(s, "turn of the century", ["Turn of the Century=scene"]) == "turn of the century"
     assert commands.corrected(s, "switch best of", ["Best Of"]) == "switch best of" && commands.corrected(s, "turn of trun", []) == "turn off turn"
