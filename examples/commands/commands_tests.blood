@@ -12,6 +12,9 @@ keep = keep|leave|stay
 specific = <spot>|guest room|tv
 some = half the|some lights
 here = here|this room
+undo = no|make that|or
+alone = pause
+verbs = turn|lock
 kind lights = light|lights|lamp
 kind fan = fan
 
@@ -312,6 +315,8 @@ test "a number that the payload doesn't use is spare, or a time" {
     assert numbers(1, "lights at 40")? == "{\"brightness\":40} "
     assert numbers(1, "the lights to 40 and 60")? == "{\"brightness\":40} 60"
     assert numbers(1, "2 lights half")? != "{\"brightness\":50} "
+    // Nobody can tell which, so there's no value.
+    assert numbers(1, "lights at ten")? == "none " && numbers(1, "lights at seven thirty")? == "none " && numbers(1, "lights at 13")? == "{\"brightness\":13} "
     assert numbers(1, "lights to 300")? == "none "
 }
 
@@ -344,7 +349,7 @@ test "one thing on and another off tears a sentence, but not on the porch" {
 }
 
 test "a sentence that stops too soon is cut off" {
-    assert commands.is_cut_off(["lights", "off", "in"]) && commands.is_cut_off(["the"]) && !commands.is_cut_off(["the", "lights", "on"]) && !commands.is_cut_off([])
+    assert commands.is_cut_off(["lights", "off", "in"]) && commands.is_cut_off(["the"]) && commands.is_cut_off(["den", "and", "the", "uh"]) && !commands.is_cut_off(["staying", "in"]) && !commands.is_cut_off(["off", "uh"]) && !commands.is_cut_off(["the", "lights", "on"]) && !commands.is_cut_off([])
 }
 
 test "on for one and off for all of the same kind undo each other" {
@@ -358,9 +363,39 @@ test "on for one and off for all of the same kind undo each other" {
     assert !commands.is_undone([all, off.clone()]) && !commands.is_undone([on, fan])
 }
 
+priv fn scrap(text: str) -> bool fails { commands.SpecError } {
+    let (s, said) = (home()?, commands.words(text))
+    commands.is_scrap(s, 0, said, commands.hear(s, said, ["Den"]))
+}
+
+test "a request needs something to do and something to do it to" {
+    for text in ["", "a little", "right now", "all of it", "the lights", "all the lights", "the den", "den lights", "seventy five", "in the hall", "please", "turn", "turn all", "lights in this room"] { assert scrap(text)? }
+    for text in ["pause", "please pause now", "turn it", "turn the den", "turn everything", "lights off", "lights on", "lights to 40", "hall off", "70 degrees", "it is cold"] { assert !scrap(text)? }
+}
+
+test "a label can take any words, need some, and allow one payload" {
+    let s = commands.Spec.parse("verbs = go\nkind door = go|gate\n[scene run]\n@any\nmovie\n[alarm arm]\n@one\n@needs arm|alarm\n@needs now\n@words sky blue = {\"a\":1}\n@words blue|navy = {\"a\":2}\narm\n[lights set]\n@words blue = {\"a\":1}\n@words red = {\"a\":2}\nblue")?
+    assert s.any == [true, false, false] && s.one == [false, true, false]
+    let movie = commands.hear(s, ["movie"], [])
+    assert !commands.is_scrap(s, 0, ["movie"], movie) && commands.is_scrap(s, 1, ["movie"], movie)
+    // "go" is both a thing and something to do, as "lock" is.
+    assert !commands.is_scrap(s, 1, ["go", "gate"], commands.hear(s, ["go", "gate"], []))
+    assert commands.has_needs(s, 1, ["alarm", "now"]) && !commands.has_needs(s, 1, ["alarm"]) && !commands.has_needs(s, 1, ["now"]) && commands.has_needs(s, 0, [])
+    assert s.payload(1, ["sky", "blue"]) == .Some("{\"a\":1}") && s.payload(1, ["blue", "navy"]) == .Some("{\"a\":2}")
+    assert s.payload(1, ["sky", "blue", "navy"]) == .None && s.payload(2, ["blue", "red"]) == .Some("{\"a\":1}")
+}
+
+test "some words take back what was said" {
+    let s = home()?
+    for text in ["lights off no", "den lights off make that the kitchen", "den lights uh kitchen", "the den um in the kitchen"] { assert commands.is_taken_back(s, commands.words(text), ["Den", "Kitchen"]) }
+    for text in ["no lights", "no", "uh den lights", "lights in the uh kitchen", "den and uh kitchen", "den and the uh kitchen", "den lights off uh please", "den uh"] { assert !commands.is_taken_back(s, commands.words(text), ["Den", "Kitchen"]) }
+}
+
 /// Enough for a model that's sure of these few requests.
 priv const SMALL: str = "<room> = kitchen|bedroom|basement|hall
 careful = not|minutes
+undo = no|make that|or
+alone = lock
 question = will the|why
 all = all|everything
 except = but|but not|except
@@ -398,8 +433,11 @@ keep the door locked
 <room> to {40|50|60}
 
 [alarm arm]
-@words stay = {\"mode\":\"stay\"}
-arm the house{| to stay}
+@one
+@needs arm|alarm
+@words stay|stay home = {\"mode\":\"stay\"}
+@words away = {\"mode\":\"away\"}
+arm the house{| to stay| away}
 
 [alarm disarm]
 @confirm
@@ -460,8 +498,15 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert r.read_all("set the kitchen to 40 and set the bedroom to 40", ["kitchen", "bedroom"])?.len() == 1
         assert next_of(r, "turn off the lights when i leave for work")? == ["do lights off"]
         // What limits a request may not go missing either.
+        for text in ["the fan", "the house to stay", "the lights", "away", "stay", "arm the house to stay away", "arm the house away, no", "turn off the kitchen lights uh bedroom", "turn off the lights except the bedroom and the uh"] {
+            for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" }
+        }
+        assert next_of(r, "arm the house away")? == ["do alarm arm"] && next_of(r, "go ahead and turn off the lights")? == ["do lights off"]
+        let leave = r.read_all("turn off the lights but leave the bedroom on", ["kitchen", "bedroom"])?
+        assert leave.len() == 1 && leave[0].next == "do" && leave[0].except == ["bedroom"]
+        assert next_of(r, "turn off the lights but leave the bedroom off")? == ["unclear lights off"]
         // Speech has no commas.
-        for text in ["keep the bedroom on turn off the lights", "leave the bedroom lights on and turn off the lights", "turn off all the lights skip the bedroom", "turn off all the lights and keep the bedroom on"] {
+        for text in ["keep the bedroom on turn off the lights", "leave the bedroom lights on and turn off the lights", "turn off all the lights skip the bedroom", "turn off all the lights ignore the bedroom", "turn off all the lights and keep the bedroom on"] {
             let u = r.read_all(text, ["kitchen", "bedroom"])?
             assert u.len() == 1 && u[0].next == "do" && u[0].intent == "off" && u[0].names.len() == 0 && u[0].except == ["bedroom"]
         }

@@ -2,7 +2,7 @@
 
 <room> = kitchen|living room|bedroom|bathroom|hallway|garage|office|nursery|den|basement|dining room|guest room|upstairs|downstairs|kids room|master bedroom|patio|laundry room|outside|front yard|back porch|porch
 <door> = front door|back door|side door|garage door|patio door|door|doors|front|back gate|gate|deadbolt
-<start> = |||||please |can you |could you |hey |ok |will you |would you |i want you to |go ahead and |just 
+<start> = |||||please |can you |could you |can we |hey |ok |will you |would you |i want you to |go ahead and |just 
 <call> = |||||hey siri |siri |hey google |alexa 
 <end> = |||||| please| now| for me| thanks| right now| tonight
 <who> = my mom|my brother|the dog walker|the cleaner|my friend|our guests|the neighbor|the electrician|him|her|them|dad|the babysitter
@@ -22,12 +22,14 @@ except = except|expect|minus|without|except for|except in|but|but not|apart from
 specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
 some = half the|half of|half my|half lights|some of|some lights|some lamps|some doors|some fans|some plugs|a few of|a few lights|few lights|one of|one light|one lamp|a couple lights|a couple of lights|a couple of the|most of|most lights|a light|a lamp|other light|other lights|another
 here = here|this room
-question = will the|is the|are the|did|does|do the|why|should|when will|how come
+undo = no|wait|never mind|nevermind|cancel that|forget it|actually|scratch that|i mean|make that|sorry|on second thought|hold on|or
+alone = pause|play|stop|skip|next|previous|mute|unmute|resume|unpause|continue|louder|quieter|brighter|dimmer|warmer|cooler|hotter|colder|disarm|brr|brrr|freezing|boiling|quiet
+question = will the|is the|are the|did|does|do the lights|why|should|when will|how come
 kind lights = light|lights|lamp|lamps
 kind lock = lock|locks|door|doors
 kind thermostat = thermostat|temperature|heat|heating|heater|ac|air conditioning
 kind music = music|speaker|speakers|volume|song
-all = all|every|everything|everywhere|in the house|in my house|in my home|in the home
+all = all|every|everything|everywhere|in the house|in the whole house|in my house|in my home|in the home
 massive-skip = audio_volume_other|music_settings|music_likeness|music_dislikeness|play_podcasts|play_audiobook
 
 [lock lock] polite
@@ -139,6 +141,7 @@ turn the {<heat>|<cool>|thermostat} off
 shut the {<heat>|<cool>} {off|down}
 
 [scene on] polite
+@any
 {start|run|activate|turn on|set|trigger|launch|begin|enable|do|put on|switch to|go to} {the |my |}<mode> {mode|scene|routine|setting}
 <mode> {mode|scene|routine|time}{| on}
 set {the house up|things up|everything up|the mood|the scene} for {a |}{movie|dinner|party|date night|guests|bed|the night|reading}
@@ -276,6 +279,16 @@ is {the |any |}music {on|playing}{| in the <room>}
 [lights off] polite
 {make|get|shut} the {<room> |}lights off
 shut off the <room> lights
+
+[lights on] polite
+{turn|switch|put} {on the lights in|the lights on in} the <room> and the <room>
+
+[lights off] polite
+{turn|switch|shut} {off the lights in|the lights off in} the <room> and the <room>
+{i need|i want|get} {the |all the |}{<room> |}lights {off|out}
+{put|switch|turn} the {<room> |}lights out
+{turn off|kill} every {single |}light{| in the <room>}
+{turn off the lights|lights off} for the night
 
 [ignore] plain
 @massive-rest
