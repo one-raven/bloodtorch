@@ -27,20 +27,26 @@ pub struct Score {
 /// Whether `new` can take the place of `old`: at least as many right, and no more risky mistakes.
 pub fn is_as_good(new: Score, old: Score) -> bool { new.right >= old.right && new.risky <= old.risky }
 
-/// Learns from the phrases in `dir`, from MASSIVE if they ask for it, and from `real.csv` if there is one.
-pub fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
-    let rng = std.rand.seeded(1)
+/// What to learn from: MASSIVE's commands if the phrases ask for them, the phrases, and `real.csv` in `dir` if there is one. Never a command
+/// that's also in `test.csv`. Gives how many real ones there were and how many of those it left out, too.
+pub fn gather(spec: Spec, dir: str, mut rng: std.rand.Rng) -> (Examples, u64, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError } {
     let data = Examples.new()
     let test_file = std.path.join(dir, "test.csv")
     let tests = if std.sys.Fs.exists(test_file)? { Examples.open(spec, test_file)? } else { Examples.new() }
     if spec.public.len() > 0 || spec.public_rest.is_some() { data.add_massive(spec, MASSIVE, "train", tests)? }
     data.add_phrases(spec, PHRASES, mut rng)
     let real = std.path.join(dir, "real.csv")
-    if std.sys.Fs.exists(real)? {
-        let found = Examples.open(spec, real)?
-        let left_out = data.add_real(found, tests, REAL)
-        std.sys.Stdio.write_out("${found.texts.len()} real commands, $left_out of them left out because they're in test.csv\n")?
-    }
+    if !std.sys.Fs.exists(real)? { return (data, 0, 0) }
+    let found = Examples.open(spec, real)?
+    let left_out = data.add_real(found, tests, REAL)
+    (data, found.texts.len(), left_out)
+}
+
+/// Learns from what `gather` finds.
+pub fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
+    let rng = std.rand.seeded(1)
+    let (data, real, left_out) = gather(spec, dir, mut rng)?
+    if real > 0 { std.sys.Stdio.write_out("$real real commands, $left_out of them left out because they're in test.csv\n")? }
     let params = bloodtorch.Params.new<f32>()
     let model = Model.new(mut params, mut rng, spec.labels.len())?
     let adam = bloodtorch.optim.Adam.new(params, bloodtorch.optim.Adam.Options { rate: RATE })

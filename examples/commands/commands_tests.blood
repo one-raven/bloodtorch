@@ -220,6 +220,21 @@ test "MASSIVE lines go to the right partition and label" {
     }
 }
 
+test "training never sees what's in test.csv" {
+    let s = home()?
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("data/commands/massive/data")?
+        std.sys.Fs.make_dir_all("m")?
+        std.sys.write_text("data/commands/massive/data/en-US.jsonl", "{\"partition\":\"train\",\"intent\":\"weather_query\",\"utt\":\"will it rain\"}\n{\"partition\":\"train\",\"intent\":\"weather_query\",\"utt\":\"is it sunny\"}\n")?
+        std.sys.write_text("m/test.csv", "text,label\nWill it rain?,ignore\nshut it all,lights off\n")?
+        std.sys.write_text("m/real.csv", "text,label\nshut it all,lights off\nkill the lights,lights off\n")?
+        let (data, real, left_out) = commands.gather(s, "m", mut std.rand.seeded(1))?
+        assert real == 2 && left_out == 1
+        assert data.texts.contains("is it sunny") && data.texts.contains("kill the lights") && data.texts.contains("lights out")
+        assert !data.texts.contains("will it rain") && !data.texts.contains("shut it all")
+    }
+}
+
 priv fn scored(right: u64, risky: u64) -> commands.Score { .{ total: 10, right: right, unclear: 0, wrong: 0, risky: risky } }
 
 test "a new model has to do as well as the old one, with no more risky mistakes" {
@@ -397,6 +412,10 @@ test "an exception also goes to the requests before it that it could be about" {
     door.except = ["den"]
     let both = [lights.clone(), fan.clone()]
     assert commands.spread(mut both) && both[0].except == ["den"] && both[1].except == ["den"]
+    let asks = [lights.clone(), fan.clone()]
+    asks[0].intent = "ask"
+    asks[1].names = ["bertha"]
+    assert commands.spread(mut asks) && asks[0].except.len() == 0
     // The front door has no den in it, so the exception is about the lights.
     let locked = [lights.clone(), door.clone()]
     assert commands.spread(mut locked) && locked[0].except == ["den"]
@@ -417,6 +436,39 @@ test "an exception also goes to the requests before it that it could be about" {
     doors[1].names = []
     doors[1].text = "lock the doors but leave the den on"
     assert !commands.spread(mut doors)
+}
+
+test "what stays as it is goes to each request that would change it" {
+    let s = home()?
+    let (lights, fan, door) = (part("lights", "do", [], "turn off the lights"), part("fan", "do", [], "turn on the fan"), part("lock", "do", [], "lock the doors"))
+    let on = commands.hear(s, commands.words("the den on"), ["den", "hall"])
+    // Turning on the fan is no reason to turn off the den.
+    let two = [lights.clone(), fan.clone()]
+    assert commands.leave(mut two, on) && two[0].except == ["den"] && two[1].except.len() == 0
+    let locked = [door.clone(), lights.clone()]
+    assert commands.leave(mut locked, on) && locked[0].except.len() == 0 && locked[1].except == ["den"]
+    let doors = [lights.clone(), door.clone()]
+    assert !commands.leave(mut doors, on)
+    // "leave the den alone" is about all of it.
+    let alone = commands.hear(s, commands.words("the den alone"), ["den"])
+    let both = [door.clone(), lights.clone()]
+    assert commands.leave(mut both, alone) && both[0].except == ["den"] && both[1].except == ["den"]
+    let (den, hall, asks) = (lights.clone(), door.clone(), lights.clone())
+    den.names = ["den"]
+    hall.names = ["hall"]
+    asks.intent = "ask"
+    let same = [den.clone(), fan.clone()]
+    assert !commands.leave(mut same, on)
+    let named = [lights.clone(), hall]
+    assert commands.leave(mut named, on) && named[0].except == ["den"] && named[1].except == ["den"]
+    let asked = [asks, lights.clone()]
+    assert commands.leave(mut asked, on) && asked[0].except.len() == 0 && asked[1].except == ["den"]
+    let none = [fan.clone(), fan]
+    assert !commands.leave(mut none, on)
+    // The first already leaves out the hall.
+    let more = [lights.clone(), lights]
+    more[0].except = ["hall"]
+    assert commands.leave(mut more, on) && more[0].except == ["hall", "den"]
 }
 
 test "a time or a place on its own belongs to the request before it" {
@@ -620,6 +672,21 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert next_of(r, "turn off all the bedroom lights and the kitchen lights")? == ["do lights off"]
         // The only name here is the one to leave alone.
         assert next_of(r, "turn off all the lights and switch off the lights except the bedroom")? == ["do lights off"]
+        // However they join it, and whichever comes first.
+        for text in ["turn off the lights and turn off the fan and leave the bedroom on", "turn off the lights and the fan and leave the bedroom on", "turn off the lights, turn off the fan, keep the bedroom on", "turn off the lights turn off the fan leave the bedroom on", "leave the bedroom on and turn off the lights and the fan", "please leave the bedroom on and turn off the lights and the fan"] {
+            let u = r.read_all(text, ["kitchen", "bedroom"])?
+            assert u.len() == 2 && u[0].topic == "lights" && u[0].next == "do" && u[0].except == ["bedroom"] && u[1].topic == "fan" && u[1].next == "do" && u[1].except == ["bedroom"]
+        }
+        // Turning off the fan has nothing to do with what stays off.
+        for text in ["turn on the lights and turn off the fan but leave the bedroom off", "turn on the lights and turn off the fan and keep the bedroom off"] {
+            let u = r.read_all(text, ["kitchen", "bedroom"])?
+            assert u.len() == 2 && u[0].intent == "on" && u[0].next == "do" && u[0].except == ["bedroom"] && u[1].next == "do" && u[1].except.len() == 0
+        }
+        // It says more than what to leave, or leaves something the home doesn't have.
+        for text in ["turn off the lights and turn off the fan and leave the bedroom on and lock up", "turn off the lights and turn off the fan and leave the basement on", "turn off the lights and turn off the fan and leave the bedroom on at 40", "turn off the lights and arm the house and leave the bedroom on"] {
+            for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" }
+        }
+        assert next_of(r, "turn off the lights and turn off the fan and keep the door locked")? == ["do lights off", "do fan off", "do lock lock"]
         // Nobody can say what stays on here.
         for u in r.read_all("turn off the lights and lock all the doors but leave the bedroom on", ["kitchen", "bedroom"])? { assert u.next != "do" }
         let order = r.read_all("turn off the lights then turn on the bedroom lights", ["kitchen", "bedroom"])?

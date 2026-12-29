@@ -34,7 +34,7 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 
 It works without commas too, as speech comes: "keep the bedroom on turn off the lights" and "turn off all the lights skip the bedroom" both leave the bedroom alone. "Turn off the lights bedroom on" is `unclear`.
 
-After several requests, an exception goes to each one it could be about. "Turn off the lights and turn off the fan but leave the bedroom on" leaves both alone in the bedroom, and "turn off the lights and lock the front door but leave the bedroom on" gives the exception to the lights too. If it fits neither, as in "turn off the lights and lock the doors but leave the bedroom on", nothing is `do`.
+After several requests, an exception goes to each one it could be about. "Turn off the lights and turn off the fan but leave the bedroom on" leaves both alone in the bedroom however they join it, and "turn off the lights and turn on the fan but leave the bedroom on" is only about the lights. "Turn off the lights and lock the front door but leave the bedroom on" gives the exception to the lights too. If it fits neither, as in "turn off the lights and lock the doors but leave the bedroom on", nothing is `do`.
 
 `unknown` lists every word that the phrases for the answer's own label don't use, such as the "red" in "turn off all the red lights", and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
