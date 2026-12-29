@@ -15,7 +15,8 @@ pub struct Understood {
     pub names: Vec<str>
     /// The ones it leaves out, as in "all the lights except the bedroom". They're never in `names`.
     pub except: Vec<str>
-    /// Words the phrases never use, and places or things from the `specific` list that this home has no name for.
+    /// Words the phrases never use, places or things from the `specific` list that this home has no name for, numbers that `payload`
+    /// doesn't use, and `here` if it's about the room the person is in.
     pub unknown: Vec<str>
     /// Whether it says "all", "every" and so on.
     pub every: bool
@@ -63,15 +64,20 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     let t = r.params.to_tape()
     let scores = r.model.forward(mut t, r.params, [features(std.text.join(heard.said, " "))])?
     let (label, chance) = best(t.value(scores).softmax(1)?.as_slice())
-    let payload = r.spec.payload(label, heard.rest)
+    let (payload, spare, timed) = numbers(r.spec, label, heard.rest)
     let parts = r.spec.labels[label].split(" ")
     // Without the words that start the exception, because the "not" in "but not the den" isn't about the request.
     let kept = said.clone()
     for word in but ?? [] { kept.push(word.clone()) }
     let then = next(r.spec, label, chance, payload.is_some(), kept)
     if but.is_some() && !is_clear(left_out, said) && (then == "do" || then == "confirm") && parts[parts.len() - 1] != "ask" { then = "unclear" }
+    let is_ask = parts[parts.len() - 1] == "ask"
+    if timed && then == "do" && !is_ask { then = "confirm" }
+    if holds(heard.rest, r.spec.some) && (then == "do" || then == "confirm") && !is_ask { then = "unclear" }
     let unknown = heard.unknown.clone()
     for u in left_out.unknown { if !unknown.contains(u) { unknown.push(u.clone()) } }
+    for n in spare { unknown.push(n.clone()) }
+    if holds(kept, r.spec.here) { unknown.push(HERE.clone()) }
     Understood {
         topic: parts[0].clone()
         intent: parts[parts.len() - 1].clone()
@@ -85,6 +91,64 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
         chance: (chance * 100.0).to_u64()
         next: then
     }
+}
+
+/// What `unknown` has for the room the person is in, however they say it.
+pub const HERE: str = "here"
+
+/// Words that make the number after them a time, as in "at ten".
+const TIMES: [str; 4] = ["at", "around", "after", "before"]
+
+/// Whether `said[i]` is a number or part of one. "2nd" and "7pm" count, and so does "one" in "twenty one" and "at one".
+priv fn is_number(said: [str], i: u64) -> bool {
+    let first = std.bytes.of_str(said[i])[0]
+    if number([said[i].clone()]).is_some() || (first >= '0' && first <= '9') { return true }
+    said[i] == "one" && i > 0 && (place(TENS, said[i - 1]).is_some() || place(TIMES, said[i - 1]).is_some())
+}
+
+/// The payload `label` needs out of `said`, the numbers that it doesn't use, and whether one of those is a time.
+pub fn numbers(spec: Spec, label: u64, said: [str]) -> (Option<str>, Vec<str>, bool) {
+    // Each number as its first word and the one after its last.
+    let runs: Vec<(u64, u64)> = []
+    for i in 0..said.len() {
+        if !is_number(said, i) { continue }
+        if runs.len() > 0 && runs[runs.len() - 1].1 == i { runs[runs.len() - 1] = (runs[runs.len() - 1].0, i + 1) } else { runs.push((i, i + 1)) }
+    }
+    let is_time = [a > 0 && place(TIMES, said[a - 1]).is_some() for (a, _) in runs]
+    let plain = [said[i].clone() for i in 0..said.len() if !is_number(said, i)]
+    // The value is the first number that isn't a time, or else the first one, as in "set the heat at 68".
+    let used: Option<u64> = if runs.len() > 0 { .Some(place_of(is_time, false) ?? 0) } else { .None }
+    let payload = spec.payload(label, plain)
+    if used is .Some(u) {
+        let (a, b) = runs[u]
+        let with = [said[i].clone() for i in 0..said.len() if !is_number(said, i) || (i >= a && i < b)]
+        let valued = spec.payload(label, with)
+        if valued == payload { used = .None } else { payload = valued }
+    }
+    if payload.is_none() { return (payload, [], false) }
+    let (spare, timed): (Vec<str>, bool) = ([], false)
+    for i in 0..runs.len() {
+        let (a, b) = runs[i]
+        if used == .Some(i) { continue }
+        if is_time[i] { timed = true; continue }
+        // "in ten minutes" already needs a yes.
+        if b < said.len() && holds([said[b].clone()], spec.careful) { continue }
+        spare.push(std.text.join(said[a..b].to_vec(), " "))
+    }
+    (payload, spare, timed)
+}
+
+priv fn place_of(all: [bool], wanted: bool) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == wanted { return .Some(i) } }
+    .None
+}
+
+/// Whether `u` is about "them", or turns "it" on or off, and nothing in it says what that is.
+pub fn is_dangling(spec: Spec, u: Understood) -> bool {
+    let said = words(u.text)
+    if u.next != "do" || u.intent == "ask" || u.names.len() > 0 { return false }
+    for (_, kinds) in spec.kinds { if holds(said, kinds) { return false } }
+    holds(said, ["them", "those", "these"]) || (is_switch(u.text) && holds(said, ["it", "that", "this"]))
 }
 
 /// Words that say nothing about which things are meant.
@@ -110,10 +174,11 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     let text = r.with_and(said, names)?
     let whole = r.read(text, names)?
     let kept = r.keeping(text, names)?
-    if kept is .Some(u) { if u.next != "unclear" { return [u.clone()] } }
+    if kept is .Some(u) { if u.next != "unclear" && !is_dangling(r.spec, u) { return [u.clone()] } }
     let (asked, pieces, parts): (Vec<str>, Vec<str>, Vec<Understood>) = (full_requests(r.spec, text, names), requests(text), [])
     // "in ten minutes" could be about all of it.
     let careful = holds(words(text), r.spec.careful)
+    let timed = false
     let splits = asked.len() > 1
     // Kept whole, "turn the lights and the fan off" would lose one of them, and "lights off in the den and hall lights on" the "on".
     let clash = kept.is_some() || is_opposite(pieces) || is_mixed(r.spec, pieces, names)
@@ -137,19 +202,24 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
             continue
         }
         if (u.next == "do" || u.next == "confirm") && r.disagrees(u, asked[i], names)? { u.next = "unclear" }
-        if parts.len() > 0 { follow(mut u, parts[parts.len() - 1]) }
+        if parts.len() > 0 { follow(mut u, parts[parts.len() - 1]) } else if is_dangling(r.spec, u) { u.next = "unclear" }
         for other in parts {
             if other.topic == u.topic && other.intent == u.intent {
                 // The same thing for both is one request, but "the den to 40 and the hall to 60" is two.
                 if other.payload == u.payload { splits = false }
             }
         }
-        if careful && u.next == "do" && u.intent != "ask" { u.next = "confirm" }
+        // A yes that the label itself doesn't call for is about the time.
+        if u.next == "confirm" && !(place(r.spec.labels, "${u.topic} ${u.intent}") is .Some(l) && r.spec.confirm[l]) { timed = true }
         parts.push(u)
     }
+    for i in 0..parts.len() { if (careful || timed) && parts[i].next == "do" && parts[i].intent != "ask" { parts[i].next = "confirm" } }
     if splits && parts.len() > 1 { return parts }
     for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
     if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
+    if is_dangling(r.spec, whole) { clash = true }
+    // "the lights to 40 and the den to 60" as one request has lost the 60.
+    if pieces.len() > 1 { for word in whole.unknown { if is_number([word.split(" ")[0].clone()], 0) { clash = true } } }
     if clash && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
     [whole]
 }
@@ -176,7 +246,7 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         for i in 1..said.len() {
             if i <= from || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) { continue }
             let (left, right) = (r.read(std.text.join(said[from..i].to_vec(), " "), names)?, r.read(std.text.join(said[i..said.len()].to_vec(), " "), names)?)
-            if is_sure(left) && is_sure(right) && (left.topic != right.topic || left.intent != right.intent) {
+            if is_sure(left) && is_sure(right) && !is_bare(r.spec, right) && (left.topic != right.topic || left.intent != right.intent) {
                 out.push(std.text.join(said[from..i].to_vec(), " "))
                 from = i
             }
@@ -185,6 +255,14 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         if from > 0 { out.push(std.text.join(said[from..said.len()].to_vec(), " ")) } else { out.push(piece.clone()) }
     }
     if out.len() == requests(text).len() { text.clone() } else { std.text.join(out, " and ") }
+}
+
+/// Whether `u` only says "turn on", so that in "make the radio turn on now" it's not a request of its own.
+priv fn is_bare(spec: Spec, u: Understood) -> bool {
+    let said = words(u.text)
+    if !is_switch(u.text) || u.names.len() > 0 || u.unknown.len() > 0 || holds(said, ["the", "my", "it", "them"]) { return false }
+    for (_, kinds) in spec.kinds { if holds(said, kinds) { return false } }
+    true
 }
 
 priv fn is_sure(u: Understood) -> bool { u.next != "ignore" && u.intent != "ask" && u.chance.to_f64() >= SURE * 100.0 }

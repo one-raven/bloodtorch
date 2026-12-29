@@ -15,11 +15,13 @@
 frame polite = <call><start>*<end>
 frame plain = <call>*
 
-careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight
+careful = dont|not|never|if|when|whenever|until|unless|later|tomorrow|minutes|minute|hour|hours|am|pm|sunset|sunrise|midnight|tonight|after|before|noon|once|at bedtime|at night
 keep = keep|leave|stay|dont|not
 verbs = turn|switch|shut|lock|unlock|open|close|play|pause|stop|skip|resume|set|dim|brighten|raise|lower|make|put|start|run|activate
 except = except|expect|minus|without|except for|except in|but|but not|apart from|aside from|other than|excluding|not including|besides|not the|not in|not my
 specific = <room>|front door|back door|side door|patio door|back gate|coffee maker|space heater|christmas tree|fountain|humidifier|tv
+some = half the|half of|half my|half lights|some of|some lights|some lamps|some doors|some fans|some plugs|a few of|a few lights|few lights|one of|one light|one lamp|a couple lights|a couple of lights|a couple of the|most of|most lights|a light|a lamp|other light|other lights|another
+here = here|this room
 kind lights = light|lights|lamp|lamps
 kind lock = lock|locks|door|doors
 kind thermostat = thermostat|temperature|heat|heating|heater|ac|air conditioning

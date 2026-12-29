@@ -4,12 +4,14 @@ priv const HOME: str = "# a comment
 <room> = kitchen|den
 <spot> = <room>|hall
 frame polite = {please |}*{ now|}
-careful = dont|not|in # minutes
+careful = dont|not|in # minutes|minutes
 all = all|everything
 massive-skip = music_likeness
 except = but not|but|except
 keep = keep|leave|stay
 specific = <spot>|guest room|tv
+some = half the|some lights
+here = here|this room
 kind lights = light|lights|lamp
 kind fan = fan
 
@@ -289,6 +291,38 @@ test "pieces about different kinds of thing are mixed" {
     assert !commands.is_mixed(s, ["the kitchen", "den lights"], []) && !commands.is_mixed(s, ["the fan light", "the lamp"], [])
 }
 
+priv fn numbers(label: u64, text: str) -> str fails { commands.SpecError } {
+    let (payload, spare, timed) = commands.numbers(home()?, label, commands.words(text))
+    "${payload ?? "none"} ${std.text.join(spare, ",")}${if timed { " timed" } else { "" }}"
+}
+
+test "a number that the payload doesn't use is spare, or a time" {
+    // Lights off, which needs no number.
+    assert numbers(0, "lights off")? == "{} "
+    assert numbers(0, "turn off 3 lights in room twenty one")? == "{} 3,twenty one"
+    assert numbers(0, "turn off the 2nd light")? == "{} 2nd"
+    assert numbers(0, "lights off at ten thirty")? == "{}  timed" && numbers(0, "lights off after 7pm")? == "{}  timed"
+    assert numbers(0, "lights off at one")? == "{}  timed" && numbers(0, "this one off")? == "{} "
+    // "minutes" is careful already.
+    assert numbers(0, "3 lights off in ten minutes")? == "{} 3"
+    // Lights set, which does.
+    assert numbers(1, "lights to seventy five")? == "{\"brightness\":75} "
+    assert numbers(1, "lights to 40 at ten")? == "{\"brightness\":40}  timed"
+    assert numbers(1, "at 7 the lights to 40")? == "{\"brightness\":40}  timed"
+    assert numbers(1, "lights at 40")? == "{\"brightness\":40} "
+    assert numbers(1, "the lights to 40 and 60")? == "{\"brightness\":40} 60"
+    assert numbers(1, "2 lights half")? != "{\"brightness\":50} "
+    assert numbers(1, "lights to 300")? == "none "
+}
+
+test "them and it need something to be about" {
+    let s = home()?
+    for text in ["turn them off", "dim those", "turn it on"] { assert commands.is_dangling(s, part("lights", "do", [], text)) }
+    for text in ["turn off the lights, all of them", "lock it", "turn off"] { assert !commands.is_dangling(s, part("lights", "do", [], text)) }
+    assert !commands.is_dangling(s, part("lights", "do", ["den"], "the den, turn them off"))
+    assert !commands.is_dangling(s, part("lights", "confirm", [], "let them in"))
+}
+
 /// Enough for a model that's sure of these few requests.
 priv const SMALL: str = "<room> = kitchen|bedroom|basement|hall
 careful = not|minutes
@@ -296,6 +330,8 @@ all = all|everything
 except = but|but not|except
 verbs = turn|lock|arm|keep
 keep = keep|leave|stay
+some = half the|some lights
+here = here|this room
 specific = <room>
 kind lights = light|lights
 kind fan = fan
@@ -387,6 +423,18 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert two.len() == 2 && two[0].names == ["kitchen"] && two[1].names == ["bedroom"] && two[0].payload != two[1].payload
         assert r.read_all("set the kitchen to 40 and set the bedroom to 40", ["kitchen", "bedroom"])?.len() == 1
         assert next_of(r, "turn off the lights when i leave for work")? == ["do lights off"]
+        // What limits a request may not go missing either.
+        assert next_of(r, "turn off the lights at ten")? == ["confirm lights off"]
+        assert next_of(r, "turn off the lights and lock up at ten")? == ["confirm lights off", "confirm lock lock"]
+        assert next_of(r, "turn off half the lights")? == ["unclear lights off"] && next_of(r, "turn off some lights")? == ["unclear lights off"]
+        assert r.read("turn off 3 lights", [])?.unknown == ["3"]
+        assert r.read("turn off the lights in this room", [])?.unknown == ["here"] && r.read("turn off the lights in here", [])?.unknown == ["here"]
+        assert next_of(r, "turn them on")? == ["unclear lights on"] && next_of(r, "turn them on and lock up")? == ["unclear lights on", "do lock lock"]
+        assert next_of(r, "lights on in the bedroom and turn them on in the kitchen")? == ["do lights on"]
+        assert next_of(r, "set the kitchen to 40 set the kitchen to 40 and to the 60")? == ["unclear lights set"]
+        assert next_of(r, "turn them on, keep the bedroom as it is")? == ["unclear lights on"]
+        // One request, not "lights on" and then "turn on" by itself.
+        assert next_of(r, "lock up turn on")?.len() == 1
     }
 }
 

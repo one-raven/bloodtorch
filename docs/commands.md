@@ -21,7 +21,7 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 | | |
 |---|---|
 | `do` | It's at least 80% sure |
-| `confirm` | Ask first. Labels marked `@confirm` always get this, and so does anything with one of the `careful` words, such as "don't", "if" or "minutes" |
+| `confirm` | Ask first. Labels marked `@confirm` always get this, and so does anything with one of the `careful` words, such as "don't", "if" or "minutes", or with a time such as "at ten" |
 | `unclear` | Ask what they meant, because it isn't sure or a value is missing |
 | `cannot` | It understood, but the home has no way to do this |
 | `ignore` | It isn't a command for the home |
@@ -34,6 +34,18 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 
 `unknown` lists words that none of your phrases use, and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
+## Words that limit a request
+
+"Turn off half the lights" must not turn off all of them, so what the answer can't express is never dropped:
+
+| Someone says | The answer |
+|---|---|
+| "at ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40 |
+| "half the lights", "some lights", "one of the lights" | `unclear`, from your `some` list |
+| "3 lights", "the 2nd light", "up 5 degrees" | The number is in `unknown`, as is any other that `payload` doesn't use |
+| "in here", "this room" | `"unknown":["here"]`, from your `here` list. If you know which room they're in, use it. If not, ask |
+| "turn them off", with nothing before it | `unclear` |
+
 ## Several requests at once
 
 "Lock up and turn off the lights" gives two answers, and each has its own `next`. One can be `unclear` while the other is `do`: "arm the house and turn off the lights" has to ask about staying or leaving, if the home's alarm needs that, but not about the lights.
@@ -41,7 +53,7 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 - **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
-- **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 5 of 2,974 real requests this way or at an "and", one of them wrongly.
+- **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 4 of 2,974 real requests this way or at an "and", all of them rightly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
 - **`careful` words** count for every part, so each one that would change something needs a yes.
 
@@ -66,6 +78,8 @@ except = except|but|but not
 keep = keep|leave
 verbs = turn|set|lock
 specific = <room>|coffee maker
+some = half the|some lights
+here = here|this room
 kind lights = light|lights|lamp
 
 [lights off] polite
@@ -84,7 +98,7 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, and **`kind`** the words for one kind of thing.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
 - **`@cannot`** is for things people ask for that the home can't do. Without it, they get mistaken for something it can.
@@ -118,7 +132,7 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,724 (96.7%) | 129 | 36 |
+| 2,818 requests by real people, from MASSIVE | 2,724 (96.7%) | 130 | 36 |
 | 138 written for this, some of them indirect | 131 | 11 | 4 |
 
 - **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
@@ -138,6 +152,6 @@ The model sees numbers as one of two words: ones that could be a room's temperat
 ## What it can't do
 
 - Know which lamp or lock you mean, beyond the names it's given.
-- Do things later. "Turn off the lights in ten minutes" comes out as off, with `confirm` because of the "minutes".
+- Do things later. "Turn off the lights in ten minutes" comes out as off, with `confirm` because of the "minutes", and the answer doesn't say when.
 - Pick out a song or an artist.
 - Follow on from the last command, as in "and the kitchen too".
