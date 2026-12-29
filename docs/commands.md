@@ -32,7 +32,9 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 
 "Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. "Turn off all the lights, keep the bedroom on" gives the same, and one slip in a word like "except" is forgiven. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
 
-It works without commas too, as speech comes: "keep the bedroom on turn off the lights" and "turn off all the lights skip the bedroom" both leave the bedroom alone. "Turn off the lights bedroom on" is `unclear`. So is "turn off the lights and turn off the fan but leave the bedroom on", which could be about both.
+It works without commas too, as speech comes: "keep the bedroom on turn off the lights" and "turn off all the lights skip the bedroom" both leave the bedroom alone. "Turn off the lights bedroom on" is `unclear`.
+
+After several requests, an exception goes to each one it could be about. "Turn off the lights and turn off the fan but leave the bedroom on" leaves both alone in the bedroom however they join it, and "turn off the lights and turn on the fan but leave the bedroom on" is only about the lights. "Turn off the lights and lock the front door but leave the bedroom on" gives the exception to the lights too. If it fits neither, as in "turn off the lights and lock the doors but leave the bedroom on", nothing is `do`.
 
 `unknown` lists every word that the phrases for the answer's own label don't use, such as the "red" in "turn off all the red lights", and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
@@ -49,7 +51,7 @@ It works without commas too, as speech comes: "keep the bedroom on turn off the 
 | "turn them off", with nothing before it | `unclear` |
 | "for a bit", "every night" | `confirm`, from your `careful` list |
 | "turn off the lights in the", cut off | `unclear` |
-| "will the lights turn off?" | `unclear`, from your `question` list, unless the label is an `ask` one |
+| "will the lights turn off?" | `unclear`, from your `question` list, unless the label is an `ask` one. An order such as "turn off the red lights" is never taken for a question |
 
 ## Too little to act on
 
@@ -70,7 +72,7 @@ A request needs something to do and something to do it to. "The lights", "a litt
 - **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
 - **They're in order.** "Turn off the lights then turn on the bedroom lights" gives both, so do them one after the other.
-- **A scene's name** is a request by itself if you put `scene` in your `alone` list: "good night and lock the front door" gives two.
+- **A scene's name** is a request by itself if you put `scene` in your `alone` list: "good night and lock the front door" gives two. A name alone after another request, as in "turn off the lamp and vacation", gets `confirm`, unless your phrases have it as a request too.
 - **`careful` words** count for every part, so each one that would change something needs a yes.
 
 ## Your own commands
@@ -130,7 +132,7 @@ A mistake in the file stops with its line number. Test files have the columns `t
 ## Making it better over time
 
 1. **Collect** commands it got wrong or asked about. They're what people typed at home, so ask before you keep them.
-2. **Split them.** Put some in `test.csv`, and the rest in `real.csv` with the label each should have had. A command in both is left out of the training.
+2. **Split them.** Put some in `test.csv`, and the rest in `real.csv` with the label each should have had. A command in `test.csv` is left out of the training, also if it comes from MASSIVE.
 3. **Train again.** The new model only replaces the old one if it gets at least as many of `test.csv` right, with no more risky mistakes, which are wrong answers that landed on a `@confirm` label. `--anyway` skips that check.
 
 Each real command counts 20 times. With a small `test.csv`, one command either way can be luck, so the check gets more useful as that file grows. `check DIR` lists every miss.
@@ -153,11 +155,13 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,732 (96.9%) | 122 | 41 |
-| 138 written for this, some of them indirect | 133 | 7 | 3 |
+| 2,818 requests by real people, from MASSIVE | 2,731 (96.9%) | 122 | 42 |
+| 68 written for this, some of them indirect | 63 | 4 | 3 |
 
-- **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 178 of 179 like these, but 45 of 50 written after its phrases were finished. Expect something nearer to that.
+- **MASSIVE is the fair test**: other people wrote it, and only about 1% of its test requests are also among the ones to train on. But it only covers lights, music, and requests that aren't for the home.
+- **The other is small, and kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. `test.csv` has 138 commands, but the phrases in `intents.txt` can produce 70 of them word for word. Those only show that nothing broke, so the table counts the other 68.
+- **Another home's model**, with 42 labels, got 29 of 31, and asked about the other two. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Expect real commands to do worse.
+- **Check your own test the same way.** A command that your phrases can produce doesn't tell you how the model does on new ones.
 - **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 

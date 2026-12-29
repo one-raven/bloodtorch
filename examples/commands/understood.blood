@@ -83,6 +83,7 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     let bare = without_times(r.spec, said)
     let changes = !is_ask && r.spec.labels[label] != IGNORE && !r.spec.cannot[label]
     if then == "do" && changes && (is_torn(said, names) || is_cut_off(kept) || holds(kept, r.spec.question)) { then = "unclear" }
+    if is_ask && then == "do" && is_order(r.spec, said) { then = "unclear" }
     if changes && (then == "do" || then == "confirm") && (is_scrap(r.spec, label, bare, hear(r.spec, bare, names)) || !has_needs(r.spec, label, said)) { then = "unclear" }
     if timed && then == "do" && !is_ask { then = "confirm" }
     if holds(heard.rest, r.spec.some) && (then == "do" || then == "confirm") && !is_ask { then = "unclear" }
@@ -191,6 +192,22 @@ pub fn is_taken_back(spec: Spec, said: [str], names: [str]) -> bool {
     false
 }
 
+/// Words that come before a request without being part of it, as in "i want to".
+const STARTS: [str; 12] = ["i", "you", "want", "need", "id", "like", "would", "to", "can", "could", "will", "go"]
+
+/// Where the request in `said` starts: after words such as "please" and "can you". The length of `said` if it has nothing else.
+priv fn start_of(said: [str]) -> u64 {
+    let i: u64 = 0
+    while i < said.len() && (is_filler(said[i]) || place(STARTS, said[i]).is_some()) { i += 1 }
+    i
+}
+
+/// Whether `said` tells the home to do something, as "can you turn off the red lights" does, and "did you turn off the lights" doesn't.
+pub fn is_order(spec: Spec, said: [str]) -> bool {
+    let i = start_of(said)
+    i < said.len() && spec.verbs.contains(said[i])
+}
+
 /// Whether the phrases for `label` have `word`, or any request can, so that the answer accounts for it.
 priv fn is_counted(spec: Spec, label: u64, word: str) -> bool {
     if spec.own[label].contains(word) || spec.common.contains(word) || is_number([word.clone()], 0) { return true }
@@ -200,7 +217,7 @@ priv fn is_counted(spec: Spec, label: u64, word: str) -> bool {
 }
 
 /// Whether `said` has one thing on and another off, as in "turn off the lights den on". The "on" in "on the porch" isn't one of those,
-/// unless it's part of "turn on".
+/// unless it's part of "turn on", or only a name comes before it, as in "den on kitchen off".
 pub fn is_torn(said: [str], names: [str]) -> bool {
     let (on, off) = (false, false)
     for i in 0..said.len() {
@@ -208,7 +225,9 @@ pub fn is_torn(said: [str], names: [str]) -> bool {
         if said[i] != "on" { continue }
         let turns = i > 0 && (said[i - 1] == "turn" || said[i - 1] == "switch")
         let where = i + 1 < said.len() && (["the", "my", "a"].to_vec().contains(said[i + 1]) || starts_name(said[i + 1..said.len()], names))
-        if turns || !where { on = true }
+        let before = [word.clone() for word in said[0..i] if word != "the" && word != "my"]
+        let is_named = before.len() > 0 && [true for name in names if words(name.split("=")[0]) == before].len() > 0
+        if turns || is_named || !where { on = true }
     }
     on && off
 }
@@ -306,6 +325,11 @@ const FILLER: [str; 32] = ["so", "oh", "yeah", "yes", "okay", "ok", "alright", "
 
 priv fn is_filler(word: str) -> bool { place(FILLER, word).is_some() }
 
+priv fn is_all_filler(said: [str]) -> bool {
+    for word in said { if !is_filler(word) { return false } }
+    true
+}
+
 /// Whether an exception names only things the home has. "except the bedroom lights" does if the request was about lights, but not if it
 /// was about everything, because then the bedroom's other devices should still change.
 pub fn is_clear(left_out: Heard, said: [str]) -> bool {
@@ -321,9 +345,14 @@ priv fn singular(word: str) -> str { if word.ends_with("s") { word[0..word.len()
 /// house" is without "stay" or "away". The sentence stays whole if its parts ask for the same thing, as in "the kitchen and hall
 /// lights", or if one makes no sense alone. It's then `unclear` if that part says something the whole doesn't cover.
 pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
-    let text = r.with_and(said, names)?
+    let text = r.with_and(with_limits(r.spec, said), names)?
     let whole = r.read(text, names)?
     if is_taken_back(r.spec, words(text), names) {
+        if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
+        return [whole]
+    }
+    if r.leaving(text, names)? is .Some(parts) {
+        if parts.len() > 0 { return parts }
         if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
         return [whole]
     }
@@ -369,12 +398,14 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
                 if other.payload == u.payload { splits = false }
             }
         }
+        let is_doubtful = parts.len() > 0 && u.next == "do" && r.is_only_named(u, asked[i], names)?
         // A yes that the label itself doesn't call for is about the time.
         if u.next == "confirm" && !(place(r.spec.labels, "${u.topic} ${u.intent}") is .Some(l) && r.spec.confirm[l]) { timed = true }
+        if is_doubtful { u.next = "confirm" }
         parts.push(u)
     }
     for i in 0..parts.len() { if (careful || timed) && parts[i].next == "do" && parts[i].intent != "ask" { parts[i].next = "confirm" } }
-    if is_undone(parts) || is_spread(parts) { splits = false; clash = true }
+    if is_undone(parts) || !spread(mut parts) { splits = false; clash = true }
     if splits && parts.len() > 1 { return parts }
     for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
     if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
@@ -385,15 +416,44 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     [whole]
 }
 
-/// Whether an exception in one of `parts` could be about an earlier one too, as in "turn off the lights and turn off the fan but leave the
-/// den on". Not if that one names what it's about, or does something else.
-pub fn is_spread(parts: [Understood]) -> bool {
-    for i in 0..parts.len() {
-        for j in i + 1..parts.len() {
-            if parts[j].except.len() > 0 && parts[i].except.len() == 0 && parts[i].names.len() == 0 && parts[i].intent == parts[j].intent { return true }
+/// Gives an exception in one of `parts` to the earlier ones it could be about too, as in "turn off the lights and lock the front door but
+/// leave the den on". Not to one that names what it's about, or to one that does something else if the exception fits where it is. False
+/// if it fits neither, as in "turn off the lights and lock the doors but leave the den on".
+pub fn spread(mut parts: [Understood]) -> bool {
+    for j in 1..parts.len() {
+        if parts[j].except.len() == 0 { continue }
+        let (except, intent, named) = (parts[j].except.clone(), parts[j].intent.clone(), parts[j].names.len() > 0)
+        let is_odd = is_switch(parts[j].text) && intent != "on" && intent != "off"
+        for i in 0..j {
+            if parts[i].except.len() > 0 || parts[i].names.len() > 0 || parts[i].intent == "ask" { continue }
+            if named || parts[i].intent == intent { parts[i].except = except.clone() } else if is_odd { return false }
         }
     }
-    false
+    true
+}
+
+/// Whether `said` is only a time, a place such as "in here", or how many.
+priv fn is_only_limit(spec: Spec, said: [str]) -> bool {
+    let rest = without_limits(spec, without_times(spec, said))
+    rest.len() < said.len() && is_all_filler(rest)
+}
+
+/// Joins a time or a place on its own to what it's about, as in "turn off the lights, at ten".
+pub fn with_limits(spec: Spec, text: str) -> str {
+    let out: Vec<str> = []
+    let limits: Vec<bool> = []
+    for piece in text.split(",") {
+        let is_limit = is_only_limit(spec, words(piece))
+        let last = out.len()
+        if last > 0 && (is_limit || limits[last - 1]) {
+            out[last - 1] = "${out[last - 1]} ${piece.trim()}"
+            limits[last - 1] = is_limit && limits[last - 1]
+        } else {
+            out.push(piece.clone())
+            limits.push(is_limit)
+        }
+    }
+    std.text.join(out, ",")
 }
 
 /// Whether one of `parts` turns some things on and a later one turns all of them off, or the other way round, as in "the den on and turn
@@ -428,7 +488,7 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         let said = words(piece)
         let from: u64 = 0
         for i in 1..said.len() {
-            if i <= from || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) { continue }
+            if i <= from || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) || start_of(said[from..i]) == i - from || is_only_limit(r.spec, said[from..i]) { continue }
             let (left, right) = (r.read(std.text.join(said[from..i].to_vec(), " "), names)?, r.read(std.text.join(said[i..said.len()].to_vec(), " "), names)?)
             if is_sure(left) && is_sure(right) && !is_only_when(r.spec, left, names) && !is_bare(r.spec, right) && (left.topic != right.topic || left.intent != right.intent) {
                 out.push(std.text.join(said[from..i].to_vec(), " "))
@@ -439,6 +499,14 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         if from > 0 { out.push(std.text.join(said[from..said.len()].to_vec(), " ")) } else { out.push(piece.clone()) }
     }
     if out.len() == requests(text).len() { text.clone() } else { std.text.join(out, " and ") }
+}
+
+/// Whether `u`, read from `part`, is only a name, as in "turn off the lamp and vacation". "good night" says what to do even without a
+/// scene of that name.
+priv fn Reader.is_only_named(r: Reader, u: Understood, part: str, names: [str]) -> bool needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    if u.names.len() == 0 || !is_all_filler(hear(r.spec, words(part), names).rest) { return false }
+    let bare = r.read(part, [])?
+    !(is_sure(bare) && bare.topic == u.topic && bare.intent == u.intent)
 }
 
 /// Whether `u` only says "turn on", so that in "make the radio turn on now" it's not a request of its own.
@@ -478,6 +546,75 @@ pub fn says_more(spec: Spec, part: str, others: [str], names: [str]) -> bool {
         if !is_filler(word) && number([word.clone()]).is_none() && !holds(words(std.text.join(others.to_vec(), " ")), [word.clone()]) { return true }
     }
     false
+}
+
+/// Reads several requests with a clause such as "and leave the den on" before or after them. Gives the requests, with the exception on each
+/// that it's about, or none if nobody can say which that is. `.None` if there's no such clause, or only one request.
+priv fn Reader.leaving(r: Reader, text: str, names: [str]) -> Option<Vec<Understood>> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let said = words(text.replace(",", " and "))
+    for i in 0..said.len() {
+        if !r.spec.keep.contains(said[i]) { continue }
+        let end = i + 1
+        while end < said.len() && !r.spec.verbs.contains(said[end]) { end += 1 }
+        let after = hear(r.spec, said[i + 1..end].to_vec(), names)
+        if !is_left(r.spec, after) { continue }
+        let is_first = is_all_filler(said[0..i])
+        let before = if is_first { said[end..said.len()].to_vec() } else { said[0..i].to_vec() }
+        while before.len() > 0 && holds([before[before.len() - 1].clone()], ["and", "then", "but"]) { before = before[0..before.len() - 1].to_vec() }
+        // Speech has no commas, and the clause can have hidden where a request starts.
+        let rest = r.with_and(std.text.join(before, " "), names)?
+        if requests(rest).len() < 2 { continue }
+        let parts = r.read_all(rest, names)?
+        // Such as "turn off the kitchen and hall lights", which is one.
+        if parts.len() == 1 && parts[0].next != "unclear" { continue }
+        // "never leave the den on" says the opposite.
+        if (i > 0 && r.spec.careful.contains(said[i - 1])) || parts.len() == 1 || (!is_first && end < said.len()) || !is_plain(r.spec, after) || !leave(mut parts, after) { return .Some([]) }
+        return .Some(parts)
+    }
+    .None
+}
+
+/// Whether `after`, which follows a "leave", is about what stays as it is, even something the home doesn't have. "The door locked" and
+/// "for work" aren't.
+pub fn is_left(spec: Spec, after: Heard) -> bool {
+    let turns = holds(after.rest, ["on", "off"])
+    (after.names.len() > 0 && (turns || is_plain(spec, after))) || (turns && after.unknown.len() > 0)
+}
+
+/// Whether `after`, which follows a "leave", has only names, what kind of thing they are, and "on", "off" or "alone".
+priv fn is_plain(spec: Spec, after: Heard) -> bool {
+    if after.unknown.len() > 0 { return false }
+    for word in after.rest {
+        let known = is_filler(word) || holds([word.clone()], STILL)
+        for (_, kinds) in spec.kinds { if holds([word.clone()], kinds) { known = true } }
+        if !known { return false }
+    }
+    true
+}
+
+/// Gives what `after` leaves alone to each of `parts` that it's about: "leave the den on" is about turning things off, and not about
+/// turning on a fan or locking up. False if it's about none of them, or if nobody can say.
+pub fn leave(mut parts: [Understood], after: Heard) -> bool {
+    let turns = holds(after.rest, ["on", "off"])
+    let fits = false
+    for i in 0..parts.len() {
+        if parts[i].intent == "ask" || parts[i].next == "cannot" { continue }
+        if [true for name in parts[i].names if after.names.contains(name)].len() > 0 { return false }
+        let (said, is_last) = (words(parts[i].text), i + 1 == parts.len())
+        if parts[i].names.len() > 0 {
+            // It names what it's about, so this changes nothing, but it's where the clause was.
+            if !is_last { continue }
+        } else if turns && !is_switch(parts[i].text) {
+            if is_last { return false }
+            continue
+        } else if !leaves_alone(after, said) {
+            if turns && [true for word in ["on", "off"] if after.rest.contains(word) && holds(said, [word.clone()])].len() > 0 { continue }
+            return false
+        }
+        for name in after.names { if !parts[i].except.contains(name) { parts[i].except.push(name.clone()) } }
+        fits = true
+    }
+    fits
 }
 
 /// Reads "turn off all the lights, keep the den on" as an exception. Only if what comes before the "keep" is a request already, because
