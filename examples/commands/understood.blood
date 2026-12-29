@@ -553,14 +553,11 @@ pub fn says_more(spec: Spec, part: str, others: [str], names: [str]) -> bool {
 priv fn Reader.leaving(r: Reader, text: str, names: [str]) -> Option<Vec<Understood>> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     let said = words(text.replace(",", " and "))
     for i in 0..said.len() {
-        // "dont" and "not" are for what a request is, and not for what stays.
-        if !r.spec.keep.contains(said[i]) || r.spec.careful.contains(said[i]) { continue }
+        if !r.spec.keep.contains(said[i]) { continue }
         let end = i + 1
         while end < said.len() && !r.spec.verbs.contains(said[end]) { end += 1 }
         let after = hear(r.spec, said[i + 1..end].to_vec(), names)
-        let turns = holds(after.rest, ["on", "off"])
-        // "keep the door locked" and "leave for work" aren't about what stays on.
-        if !(after.names.len() > 0 && (turns || is_plain(r.spec, after))) && !(turns && after.unknown.len() > 0) { continue }
+        if !is_left(r.spec, after) { continue }
         let is_first = is_all_filler(said[0..i])
         let before = if is_first { said[end..said.len()].to_vec() } else { said[0..i].to_vec() }
         while before.len() > 0 && holds([before[before.len() - 1].clone()], ["and", "then", "but"]) { before = before[0..before.len() - 1].to_vec() }
@@ -570,10 +567,18 @@ priv fn Reader.leaving(r: Reader, text: str, names: [str]) -> Option<Vec<Underst
         let parts = r.read_all(rest, names)?
         // Such as "turn off the kitchen and hall lights", which is one.
         if parts.len() == 1 && parts[0].next != "unclear" { continue }
-        if parts.len() == 1 || (!is_first && end < said.len()) || !is_plain(r.spec, after) || !leave(mut parts, after) { return .Some([]) }
+        // "never leave the den on" says the opposite.
+        if (i > 0 && r.spec.careful.contains(said[i - 1])) || parts.len() == 1 || (!is_first && end < said.len()) || !is_plain(r.spec, after) || !leave(mut parts, after) { return .Some([]) }
         return .Some(parts)
     }
     .None
+}
+
+/// Whether `after`, which follows a "leave", is about what stays as it is, even something the home doesn't have. "The door locked" and
+/// "for work" aren't.
+pub fn is_left(spec: Spec, after: Heard) -> bool {
+    let turns = holds(after.rest, ["on", "off"])
+    (after.names.len() > 0 && (turns || is_plain(spec, after))) || (turns && after.unknown.len() > 0)
 }
 
 /// Whether `after`, which follows a "leave", has only names, what kind of thing they are, and "on", "off" or "alone".
