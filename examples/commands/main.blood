@@ -31,12 +31,14 @@ pub fn is_as_good(new: Score, old: Score) -> bool { new.right >= old.right && ne
 pub fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
     let rng = std.rand.seeded(1)
     let data = Examples.new()
-    if spec.public.len() > 0 || spec.public_rest.is_some() { data.add_massive(spec, MASSIVE, "train")? }
+    let test_file = std.path.join(dir, "test.csv")
+    let tests = if std.sys.Fs.exists(test_file)? { Examples.open(spec, test_file)? } else { Examples.new() }
+    if spec.public.len() > 0 || spec.public_rest.is_some() { data.add_massive(spec, MASSIVE, "train", tests)? }
     data.add_phrases(spec, PHRASES, mut rng)
     let real = std.path.join(dir, "real.csv")
     if std.sys.Fs.exists(real)? {
         let found = Examples.open(spec, real)?
-        let left_out = data.add_real(found, Examples.open(spec, std.path.join(dir, "test.csv"))?, REAL)
+        let left_out = data.add_real(found, tests, REAL)
         std.sys.Stdio.write_out("${found.texts.len()} real commands, $left_out of them left out because they're in test.csv\n")?
     }
     let params = bloodtorch.Params.new<f32>()
@@ -150,7 +152,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, tables
             for file in files { let _ = reader.score(file, Examples.open(reader.spec, file)?, true)? }
             if reader.spec.public.len() > 0 && std.sys.Fs.exists(MASSIVE)? {
                 let people = Examples.new()
-                people.add_massive(reader.spec, MASSIVE, "test")?
+                people.add_massive(reader.spec, MASSIVE, "test", Examples.new())?
                 let _ = reader.score("MASSIVE", people, false)?
             }
         } else if args.len() >= 3 && args[0] == "read" {

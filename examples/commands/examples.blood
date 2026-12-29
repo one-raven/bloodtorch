@@ -27,12 +27,14 @@ pub fn Examples.add_phrases(mut e: Examples, spec: Spec, count: u64, mut rng: st
 @derive(std.Json)
 struct Line { partition: str, intent: str, utt: str }
 
-/// Adds the MASSIVE commands whose partition is `partition`: `train`, `dev` or `test`. A test has each of them once.
-pub fn Examples.add_massive(mut e: Examples, spec: Spec, path: str, partition: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+/// Adds the MASSIVE commands whose partition is `partition`: `train`, `dev` or `test`, without the ones that are also in `kept_out`. A
+/// test has each of them once.
+pub fn Examples.add_massive(mut e: Examples, spec: Spec, path: str, partition: str, kept_out: Examples) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let tests = kept_out.plain()
     for row in std.sys.Fs.read_text(path)?.lines() {
         if row.is_empty() { continue }
         let line = std.json.decode<Line>(row)?
-        if line.partition != partition || spec.public_skip.contains(line.intent) { continue }
+        if line.partition != partition || spec.public_skip.contains(line.intent) || tests.contains(std.text.join(words(line.utt), " ")) { continue }
         let (label, times): (Option<u64>, u64) = (spec.public_rest, 1)
         for p in spec.public { if p.intent == line.intent { label = .Some(p.label); times = p.times } }
         if label is .Some(l) {
@@ -60,7 +62,7 @@ pub fn Examples.open(spec: Spec, path: str) -> Examples needs { std.sys.Fs } fai
 
 /// Adds the ones in `other` that aren't also in `kept_out`, `times` each, and gives how many it left out.
 pub fn Examples.add_real(mut e: Examples, other: Examples, kept_out: Examples, times: u64) -> u64 {
-    let tests = [std.text.join(words(text), " ") for text in kept_out.texts]
+    let tests = kept_out.plain()
     let left_out: u64 = 0
     for i in 0..other.texts.len() {
         if tests.contains(std.text.join(words(other.texts[i]), " ")) { left_out += 1; continue }
@@ -68,3 +70,6 @@ pub fn Examples.add_real(mut e: Examples, other: Examples, kept_out: Examples, t
     }
     left_out
 }
+
+/// The texts without their case and punctuation, to compare.
+priv fn Examples.plain(e: Examples) -> Vec<str> { [std.text.join(words(text), " ") for text in e.texts] }
