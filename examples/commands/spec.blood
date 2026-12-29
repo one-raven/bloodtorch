@@ -103,6 +103,7 @@ priv fn cut(text: str, at: str) -> Option<(str, str)> {
 
 /// `text` with every `<name>` replaced by its choices.
 priv fn fill(text: str, lists: [(str, str)]) -> str {
+    if !text.contains("<") { return text.clone() }
     let out = text.clone()
     for (name, choices) in lists { out = out.replace("<$name>", "{$choices}") }
     out
@@ -112,6 +113,9 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
     let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], never: [], order: [], typos: [], any: [], one: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
+    // Each phrase without its lists, and each list that a label's phrases use, once.
+    let pieces: Vec<(u64, str)> = []
+    let used = Set.new<str>()
     let lines = text.lines()
     for n in 0..lines.len() {
         let line = lines[n].trim()
@@ -185,36 +189,57 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
             s.setting(line, n)?
         } else {
             let last = s.groups.len() - 1
-            s.groups[last].ways.push(checked(fill(line, lists), n)?)
+            let (label, bare) = (s.groups[last].label, line.clone())
+            if line.contains("<") {
+                for (name, choices) in lists {
+                    if !line.contains("<$name>") { continue }
+                    bare = bare.replace("<$name>", "|")
+                    if used.contains("$label $name") { continue }
+                    let _ = used.insert("$label $name")
+                    pieces.push((label, choices.clone()))
+                }
+            }
+            pieces.push((label, checked(bare, n)?))
+            s.groups[last].ways.push(fill(line, lists))
         }
     }
     if s.labels.len() < 2 { fail bad(0, "it needs at least two labels") }
-    for g in s.groups {
-        for way in g.ways { s.learn_own(g.label, way) }
-        for word in words(g.frame) { let _ = s.common.insert(word.clone()) }
+    // Few phrases have any of these, and looking for each of them in every phrase took longer than all the rest of starting up.
+    let starts = Set.new<str>()
+    for thing in s.specific { let _ = starts.insert(words(thing)[0].clone()) }
+    for (label, piece) in pieces {
+        let acts = s.labels[label] != IGNORE && !s.cannot[label]
+        for word in s.learn_own(label, piece, starts) { if acts { let _ = s.vocabulary.insert(word.clone()) } }
     }
+    for (_, frame) in frames { for word in words(frame) { let _ = s.common.insert(word.clone()) } }
     for label in 0..s.values.len() {
         let values = s.values[label].clone()
-        for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_own(label, phrase) } } }
+        for v in values { if v is .Words { phrases, .. } { for phrase in phrases { let _ = s.learn_own(label, phrase, starts) } } }
     }
     for phrases in [s.every.clone(), FILLER.to_vec(), PRONOUNS.to_vec()] { for phrase in phrases { for word in words(phrase) { let _ = s.common.insert(word.clone()) } } }
     for g in s.groups {
         if s.labels[g.label] == IGNORE || s.cannot[g.label] { continue }
         s.learn_words(g.frame)
-        for way in g.ways { s.learn_words(way) }
     }
     for phrases in [s.careful.clone(), s.every.clone(), s.keep.clone(), s.here.clone(), FILLER.to_vec(), STILL.to_vec()] { for phrase in phrases { s.learn_words(phrase) } }
     for values in s.values.clone() { for v in values { if v is .Words { phrases, .. } { for phrase in phrases { s.learn_words(phrase) } } } }
     s
 }
 
-/// Adds the words of a phrase to its label's own, but not the "christmas" of a "christmas tree".
-priv fn Spec.learn_own(mut s: Spec, label: u64, pattern: str) {
+/// Adds the words of a phrase to its label's own, but not the "christmas" of a "christmas tree". Gives all its words. `starts` has the
+/// first word of each specific thing.
+priv fn Spec.learn_own(mut s: Spec, label: u64, pattern: str, starts: Set<str>) -> Vec<str> {
+    let all = words(pattern)
+    if [true for word in all if starts.contains(word)].len() == 0 {
+        for word in all { let _ = s.own[label].insert(word.clone()) }
+        return all
+    }
     for part in pattern.replace("{", "|").replace("}", "|").split("|") {
         let text = " ${std.text.join(words(part), " ")} "
         for thing in s.specific { text = text.replace(" $thing ", " ") }
         for word in words(text) { let _ = s.own[label].insert(word.clone()) }
     }
+    all
 }
 
 priv fn Spec.learn_words(mut s: Spec, text: str) {

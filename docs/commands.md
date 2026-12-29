@@ -168,7 +168,7 @@ Give it the home's own names for rooms, devices and scenes. A new one needs no t
 
 ## Running it on a home server
 
-`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change. Starting takes about 5 ms on a Mac, so running it once for each command works too.
+`./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change. Starting takes about 8 ms on a Mac, most of it reading `intents.txt`, so running it once for each command works too.
 
 It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 0.9 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
 

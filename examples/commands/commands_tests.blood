@@ -358,6 +358,13 @@ test "them and it need something to be about" {
     assert !commands.is_dangling(s, part("lights", "confirm", [], "let them in"))
 }
 
+test "each label learns the words of every list it uses, whichever label used it first" {
+    let s = commands.Spec.parse("<thing> = fountain|christmas tree\n<way> = off|out\nspecific = christmas tree\nall = all\n[plug on]\nturn on the <thing>\nstart the <thing>\n[plug off]\nturn <way> the <thing>\n[ignore]\nsay <way>")?
+    for i in 0..2 { assert s.own[i].contains("fountain") && !s.own[i].contains("christmas") && !s.own[i].contains("tree") }
+    assert s.own[1].contains("out") && !s.own[0].contains("out") && s.own[2].contains("out")
+    assert s.vocabulary.contains("christmas") && s.vocabulary.contains("out") && !s.vocabulary.contains("say")
+}
+
 test "each label knows its own words, without the ones in specific things" {
     let s = commands.Spec.parse("specific = christmas tree\nall = all\n[plug on]\nturn on the {christmas tree|fountain}\n[lights set]\n@words red = {}\nchristmas lights")?
     assert s.own[0].contains("turn") && s.own[0].contains("fountain") && !s.own[0].contains("christmas") && !s.own[0].contains("lights")
@@ -541,6 +548,10 @@ test "a label can take any words, need some, and allow one payload" {
     // "go" is both a thing and something to do, as "lock" is.
     assert !commands.is_scrap(s, 1, ["go", "gate"], commands.hear(s, ["go", "gate"], []))
     assert commands.has_needs(s, 1, ["alarm", "now"]) && !commands.has_needs(s, 1, ["alarm"]) && !commands.has_needs(s, 1, ["now"]) && commands.has_needs(s, 0, [])
+    for (text, name, wanted) in [("alarm now", "alarm=bell", true), ("bell now", "bell=alarm", true), ("bell now", "bell", false)] {
+        let said = commands.words(text)
+        assert commands.meets_needs(s, 1, said, commands.hear(s, said, [name.clone()])) == wanted
+    }
     assert s.payload(1, ["sky", "blue"]) == .Some("{\"a\":1}") && s.payload(1, ["blue", "navy"]) == .Some("{\"a\":2}")
     assert s.payload(1, ["sky", "blue", "navy"]) == .None && s.payload(2, ["blue", "red"]) == .Some("{\"a\":1}")
 }
@@ -696,6 +707,7 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         // As one request, these have an "all" and a name, and would only be about the bedroom.
         for text in ["turn off all the lights and the bedroom", "turn off all the lights the bedroom", "turn off all the lights and the bedroom lights", "switch off all the lights and the kitchen and the bedroom"] { assert next_of(r, text)? == ["unclear lights off"] }
         assert next_of(r, "turn off all the bedroom lights and the kitchen lights")? == ["do lights off"]
+        for text in ["turn off all the lights and the bedroom and leave the kitchen on"] { for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" } }
         // The only name here is the one to leave alone.
         assert next_of(r, "turn off all the lights and switch off the lights except the bedroom")? == ["do lights off"]
         // However they join it, and whichever comes first.
@@ -711,6 +723,10 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         // It says more than what to leave, or leaves something the home doesn't have.
         for text in ["turn off the lights and turn off the fan and leave the bedroom on and lock up", "turn off the lights and turn off the fan and leave the basement on", "turn off the lights and turn off the fan and leave the bedroom on at 40", "turn off the lights and arm the house and leave the bedroom on", "turn off the kitchen lights and set the kitchen to 40 and leave the bedroom on at 60", "turn off the lights and turn off the fan and not leave the bedroom on"] {
             for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" }
+        }
+        // The opposite of leaving it on, so not even a question that has the bedroom as an exception.
+        for text in ["arm the house to stay and turn off the lights not leave the bedroom on", "arm the house to stay and lights off but not leave the bedroom on"] {
+            for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next == "unclear" }
         }
         assert next_of(r, "turn off the lights and turn off the fan and keep the door locked")? == ["do lights off", "do fan off", "do lock lock"]
         // Nobody can say what stays on here.
@@ -897,7 +913,8 @@ test "slips are put right, but not in names or in words the phrases use" {
     // These were cut off, or have a switch in them, or go on to say something else than off.
     for text in ["turn up the lights of", "turn the lights to 40 of", "turn the lights half of", "flip the switch of the lights", "the light switch of the den", "hit the switch of it", "turn of the lights up", "my turn of it"] { assert fixed(text)? == text }
     let s = home()?
-    assert commands.corrected(s, "switch to best of", ["Best Of"]) == "switch to best of" && commands.corrected(s, "turn of trun", []) == "turn off turn"
+    assert commands.corrected(s, "turn of the century", ["Turn of the Century=scene"]) == "turn of the century"
+    assert commands.corrected(s, "switch best of", ["Best Of"]) == "switch best of" && commands.corrected(s, "turn of trun", []) == "turn off turn"
     // "luck" is a slip for no other word here, but the phrases for some label have "open".
     let own = commands.Spec.parse("typos = lock\n[a b]\nlok it\n[ignore]\nhello")?
     own.vocabulary = Set.new<str>()
