@@ -5,6 +5,11 @@ This product is licensed under the Apache License, Version 2.0. See LICENSE.
 
 It draws on the work below. The licence texts that differ from LICENSE are in licenses/.
 
+PyTorch (BSD-style licence, licenses/PyTorch-BSD.txt)
+https://github.com/pytorch/pytorch
+  Copyright (c) 2016- Facebook, Inc. (Adam Paszke), and the other holders its licence names.
+  bloodtorch/ follows PyTorch's design, names and rules, and is tested against its results.
+
 Hugging Face Transformers (Apache License 2.0)
 https://github.com/huggingface/transformers
   Copyright 2024 Answer.AI, LightOn, and contributors, and the HuggingFace Inc. team. All rights reserved.
