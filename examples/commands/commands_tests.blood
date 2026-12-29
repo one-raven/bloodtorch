@@ -460,6 +460,9 @@ test "what stays as it is goes to each request that would change it" {
     asks.intent = "ask"
     let same = [den.clone(), fan.clone()]
     assert !commands.leave(mut same, on)
+    // The den goes off and stays on, so nobody can say, even with something else at the end.
+    let clash = [den, hall.clone()]
+    assert !commands.leave(mut clash, on)
     let named = [lights.clone(), hall]
     assert commands.leave(mut named, on) && named[0].except == ["den"] && named[1].except == ["den"]
     let asked = [asks, lights.clone()]
@@ -470,6 +473,16 @@ test "what stays as it is goes to each request that would change it" {
     let more = [lights.clone(), lights]
     more[0].except = ["hall"]
     assert commands.leave(mut more, on) && more[0].except == ["hall", "den"]
+}
+
+priv fn left(text: str) -> bool fails { commands.SpecError } {
+    let s = home()?
+    commands.is_left(s, commands.hear(s, commands.words(text), ["den"]))
+}
+
+test "what follows a leave is about something that stays as it is" {
+    for text in ["the den on", "the den", "the den lights off", "the den on at 40", "the shed on", "the tv on"] { assert left(text)? }
+    for text in ["the den locked", "the den at 40", "for work", "it on", "the shed", ""] { assert !left(text)? }
 }
 
 test "a time or a place on its own belongs to the request before it" {
@@ -686,7 +699,7 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         // The only name here is the one to leave alone.
         assert next_of(r, "turn off all the lights and switch off the lights except the bedroom")? == ["do lights off"]
         // However they join it, and whichever comes first.
-        for text in ["turn off the lights and turn off the fan and leave the bedroom on", "turn off the lights and the fan and leave the bedroom on", "turn off the lights, turn off the fan, keep the bedroom on", "turn off the lights turn off the fan leave the bedroom on", "leave the bedroom on and turn off the lights and the fan", "please leave the bedroom on and turn off the lights and the fan"] {
+        for text in ["turn off the lights and turn off the fan and leave the bedroom on", "turn off the lights and the fan and leave the bedroom on", "turn off the lights, turn off the fan, keep the bedroom on", "turn off the lights, the fan, leave the bedroom on", "turn off the lights turn off the fan leave the bedroom on", "leave the bedroom on and turn off the lights and the fan", "please leave the bedroom on and turn off the lights and the fan"] {
             let u = r.read_all(text, ["kitchen", "bedroom"])?
             assert u.len() == 2 && u[0].topic == "lights" && u[0].next == "do" && u[0].except == ["bedroom"] && u[1].topic == "fan" && u[1].next == "do" && u[1].except == ["bedroom"]
         }
@@ -696,7 +709,7 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
             assert u.len() == 2 && u[0].intent == "on" && u[0].next == "do" && u[0].except == ["bedroom"] && u[1].next == "do" && u[1].except.len() == 0
         }
         // It says more than what to leave, or leaves something the home doesn't have.
-        for text in ["turn off the lights and turn off the fan and leave the bedroom on and lock up", "turn off the lights and turn off the fan and leave the basement on", "turn off the lights and turn off the fan and leave the bedroom on at 40", "turn off the lights and arm the house and leave the bedroom on"] {
+        for text in ["turn off the lights and turn off the fan and leave the bedroom on and lock up", "turn off the lights and turn off the fan and leave the basement on", "turn off the lights and turn off the fan and leave the bedroom on at 40", "turn off the lights and arm the house and leave the bedroom on", "turn off the kitchen lights and set the kitchen to 40 and leave the bedroom on at 60", "turn off the lights and turn off the fan and not leave the bedroom on"] {
             for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" }
         }
         assert next_of(r, "turn off the lights and turn off the fan and keep the door locked")? == ["do lights off", "do fan off", "do lock lock"]
