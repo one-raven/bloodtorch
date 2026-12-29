@@ -109,6 +109,7 @@ test "payloads come from numbers in range, or from words" {
 
 test "case, punctuation and apostrophes don't change a command" {
     assert commands.words("Don\u{2019}t  STOP, please!") == ["dont", "stop", "please"]
+    assert commands.words("at 10% now") == ["at", "10", "percent", "now"]
     assert commands.features("Lights on!") == commands.features("lights ON")
     // Sorted, and with the same last word, so only the pairs can tell these apart.
     let one = commands.features("not the lights on")
@@ -172,6 +173,9 @@ test "only a part that asks for something itself is split off" {
     assert commands.is_request(s, "turn on the floor lamp", names) && commands.is_request(s, "lights off", names)
     assert !commands.is_request(s, "the floor lamp", names) && !commands.is_request(s, "my lamp", names)
     assert !commands.is_request(s, "floor lamp", names)
+    // Saying a scene's name is enough to ask for it, if the file says so.
+    s.alone.push("scene")
+    assert commands.is_request(s, "good night", ["Good Night=scene"]) && !commands.is_request(s, "the good night", ["Good Night=scene"])
 }
 
 test "a test file can allow several answers and give a payload, and bad rows are errors" {
@@ -318,6 +322,7 @@ test "a number that the payload doesn't use is spare, or a time" {
     // Nobody can tell which, so there's no value.
     assert numbers(1, "lights at ten")? == "none " && numbers(1, "lights at seven thirty")? == "none " && numbers(1, "lights at 13")? == "{\"brightness\":13} "
     assert numbers(1, "lights to 300")? == "none "
+    assert numbers(1, "lights at ten percent")? == "{\"brightness\":10} " && numbers(1, "lights at 10%")? == "{\"brightness\":10} "
 }
 
 test "them and it need something to be about" {
@@ -341,6 +346,15 @@ test "phrases with a rule of their own aren't counted again" {
     assert commands.without_limits(s, ["off"]) == ["off"] && commands.without_limits(s, []).len() == 0
 }
 
+test "a request can be read without its time" {
+    let s = home()?
+    s.careful.push("every night")
+    let bare = [std.text.join(commands.without_times(s, commands.words(text)), " ") for text in ["lights off at ten", "at ten thirty lights off", "lights off every night", "at 7 lights off at 8"]]
+    assert bare == ["lights off", "lights off", "lights off", "lights off"]
+    // A level, more than a clock has, no "at", and a word that turns the request round.
+    for text in ["lights at ten percent", "lights at 40", "lights to ten", "dont lights off"] { assert commands.without_times(s, commands.words(text)) == commands.words(text) }
+}
+
 test "one thing on and another off tears a sentence, but not on the porch" {
     let is_torn = [commands.is_torn(commands.words(text), ["Den=lamp", "Hall"]) for text in ["lights off den on", "turn on the hall the lights off", "the den on turn off the lights"]]
     assert is_torn == [true, true, true]
@@ -355,12 +369,24 @@ test "a sentence that stops too soon is cut off" {
 test "on for one and off for all of the same kind undo each other" {
     let (on, off) = (part("lights", "do", ["den"], "den on"), part("lights", "do", [], "lights off"))
     off.intent = "off"
-    assert commands.is_undone([on.clone(), off.clone()]) && commands.is_undone([off.clone(), on.clone()])
+    assert commands.is_undone([on.clone(), off.clone()])
+    // All off and then one on makes sense in that order.
+    assert !commands.is_undone([off.clone(), on.clone()])
     assert !commands.is_undone([on.clone(), on.clone()])
     let (all, fan) = (on.clone(), off.clone())
     all.names = []
     fan.topic = "fan"
     assert !commands.is_undone([all, off.clone()]) && !commands.is_undone([on, fan])
+}
+
+test "an exception after two requests that do the same could be about both" {
+    let (lights, fan) = (part("lights", "do", [], "lights on"), part("fan", "do", [], "fan on except den"))
+    fan.except = ["den"]
+    assert commands.is_spread([lights.clone(), fan.clone()]) && !commands.is_spread([fan.clone(), lights.clone()]) && !commands.is_spread([lights.clone(), lights.clone()])
+    let (named, other) = (lights.clone(), lights.clone())
+    named.names = ["hall"]
+    other.intent = "off"
+    assert !commands.is_spread([named, fan.clone()]) && !commands.is_spread([other, fan.clone()]) && !commands.is_spread([fan.clone(), fan])
 }
 
 priv fn scrap(text: str) -> bool fails { commands.SpecError } {
@@ -523,13 +549,25 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         assert r.read("turn off the fan set", [])?.unknown == ["set"] && r.read("turn off the fan", [])?.unknown.len() == 0
         assert r.read("good job door", [])?.unknown == ["good job"]
         assert next_of(r, "turn off the lights at ten")? == ["confirm lights off"]
+        // The time alone would make the model unsure of these.
+        for u in r.read_all("fan at ten", [])? { assert u.next != "do" && u.next != "confirm" }
+        assert next_of(r, "set the lights to 40 at ten")? == ["confirm lights set"]
+        assert next_of(r, "lock up and turn off the lights but leave the kitchen and the bedroom on")? == ["do lock lock", "do lights off"]
+        assert next_of(r, "lock up at 9")? == ["confirm lock lock"] && next_of(r, "turn on the lights at 11")? == ["confirm lights on"]
+        let both = r.read_all("turn off the lights but leave the kitchen and the bedroom on", ["kitchen", "bedroom"])?
+        assert both.len() == 1 && both[0].next == "do" && both[0].except == ["kitchen", "bedroom"]
+        assert next_of(r, "turn off the lights but leave the kitchen on and the bedroom off")? == ["unclear lights off"]
+        // Both kinds of thing in the bedroom, or only its fan?
+        for u in r.read_all("turn off the lights and turn off the fan but leave the bedroom on", ["kitchen", "bedroom"])? { assert u.next != "do" }
+        let order = r.read_all("turn off the lights then turn on the bedroom lights", ["kitchen", "bedroom"])?
+        assert order.len() == 2 && order[0].intent == "off" && order[0].names.len() == 0 && order[1].intent == "on" && order[1].names == ["bedroom"]
         assert next_of(r, "turn off the lights and lock up at ten")? == ["confirm lights off", "confirm lock lock"]
         assert next_of(r, "turn off half the lights")? == ["unclear lights off"] && next_of(r, "turn off some lights")? == ["unclear lights off"]
         assert r.read("turn off 3 lights", [])?.unknown == ["3"]
         assert r.read("turn off the lights in this room", [])?.unknown == ["here"] && r.read("turn off the lights in here", [])?.unknown == ["here"]
         assert next_of(r, "turn them on")? == ["unclear lights on"] && next_of(r, "turn them on and lock up")? == ["unclear lights on", "do lock lock"]
         assert next_of(r, "lights on in the bedroom and turn them on in the kitchen")? == ["do lights on"]
-        assert next_of(r, "set the kitchen to 40 set the kitchen to 40 and to the 60")? == ["unclear lights set"]
+        assert next_of(r, "dim the kitchen to 40 percent and 60 in the bedroom")? == ["unclear lights set"]
         assert next_of(r, "turn them on, keep the bedroom as it is")? == ["unclear lights on"]
         // One request, not "lights on" and then "turn on" by itself.
         assert next_of(r, "lock up turn on")?.len() == 1

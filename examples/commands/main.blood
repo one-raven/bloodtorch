@@ -5,7 +5,7 @@ const BATCH: u64 = 64
 const EPOCHS: u64 = 6
 const RATE: f64 = 0.003
 /// How many made-up commands each group of phrases gives.
-const PHRASES: u64 = 500
+const PHRASES: u64 = 1_500
 /// How many times a real command goes in, because one is worth more than one that was made up.
 const REAL: u64 = 20
 

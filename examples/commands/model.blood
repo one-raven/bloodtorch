@@ -64,6 +64,8 @@ pub fn words(text: str) -> Vec<str> {
             out.push(try { word.to_str()? } catch { _ => "" })
             word.clear()
         }
+        // "at 10%" is a level, and "at 10" is a time.
+        if i < bytes.len() && bytes[i] == '%' { out.push("percent") }
     }
     out
 }

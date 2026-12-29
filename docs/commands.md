@@ -26,13 +26,13 @@ The model starts from nothing, with no pre-trained model underneath and no code 
 | `cannot` | It understood, but the home has no way to do this |
 | `ignore` | It isn't a command for the home |
 
-**Keep the `confirm` step.** "Don't unlock the front door" comes out as `unlock`, 93% sure, because the model hardly notices the "don't". Only the rule stops it. The program doesn't control anything itself: that's up to whatever reads its answers.
+**Keep the `confirm` step.** "Don't unlock the front door" comes out as `unlock`, 99% sure, because the model hardly notices the "don't". Only the rule stops it. The program doesn't control anything itself: that's up to whatever reads its answers.
 
 ## Exceptions, and things the home doesn't have
 
 "Turn off all the lights except the bedroom" gives `"all":true` and `"except":["bedroom"]`, and the bedroom is never in `names`. "Turn off all the lights, keep the bedroom on" gives the same, and one slip in a word like "except" is forgiven. If the exception isn't something the home has a name for, as in "everything but the fan", `next` is `unclear`.
 
-It works without commas too, as speech comes: "keep the bedroom on turn off the lights" and "turn off all the lights skip the bedroom" both leave the bedroom alone. "Turn off the lights bedroom on" is `unclear`.
+It works without commas too, as speech comes: "keep the bedroom on turn off the lights" and "turn off all the lights skip the bedroom" both leave the bedroom alone. "Turn off the lights bedroom on" is `unclear`. So is "turn off the lights and turn off the fan but leave the bedroom on", which could be about both.
 
 `unknown` lists every word that the phrases for the answer's own label don't use, such as the "red" in "turn off all the red lights", and places or things from your `specific` list that this home has no name for. **Check it before acting.** "Turn on the basement lights" in a home with no basement is `do`, with no names and `"unknown":["basement"]`. Taken without the `unknown`, it would turn on every light. Typos turn up there too.
 
@@ -42,7 +42,7 @@ It works without commas too, as speech comes: "keep the bedroom on turn off the 
 
 | Someone says | The answer |
 |---|---|
-| "at ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40 |
+| "at ten", "at 7pm", "after dinner" | `confirm`. "Set the lights to 40 at ten" still gives 40, and "at ten percent" is a level |
 | "half the lights", "some lights", "one of the lights" | `unclear`, from your `some` list |
 | "3 lights", "the 2nd light", "up 5 degrees" | The number is in `unknown`, as is any other that `payload` doesn't use |
 | "in here", "this room" | `"unknown":["here"]`, from your `here` list. If you know which room they're in, use it. If not, ask |
@@ -58,7 +58,7 @@ A request needs something to do and something to do it to. "The lights", "a litt
 - **`@needs arm|alarm`** under a label makes it `unclear` without one of those words. Use it where a mistake is costly: "stay put" once armed an alarm.
 - **`@one`** makes a label `unclear` if two of its `@words` payloads come up, as in "arm the house away or stay".
 - **Taken back:** "no", "wait", "make that" and others from your `undo` list make a request `unclear` if they come after its first word. So does "the den lights uh kitchen", where the "uh" may be a correction.
-- **A clock time is never a value.** "All the lights at ten" is `unclear`, and not 10 percent.
+- **A clock time is never a value.** "All the lights at ten" is `unclear`, and not 10 percent. If a time makes the model unsure, as in "lock up at 9", it reads the request again without it.
 
 ## Several requests at once
 
@@ -69,6 +69,8 @@ A request needs something to do and something to do it to. "The lights", "a litt
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
 - **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
+- **They're in order.** "Turn off the lights then turn on the bedroom lights" gives both, so do them one after the other.
+- **A scene's name** is a request by itself if you put `scene` in your `alone` list: "good night and lock the front door" gives two.
 - **`careful` words** count for every part, so each one that would change something needs a yes.
 
 ## Your own commands
@@ -151,11 +153,12 @@ For the example home, with its 24 labels:
 
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
-| 2,818 requests by real people, from MASSIVE | 2,723 (96.6%) | 143 | 38 |
-| 138 written for this, some of them indirect | 130 | 11 | 5 |
+| 2,818 requests by real people, from MASSIVE | 2,732 (96.9%) | 122 | 41 |
+| 138 written for this, some of them indirect | 133 | 7 | 3 |
 
 - **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 177 of 179 like these, but 44 of 50 written after its phrases were finished. Expect something nearer to that.
+- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 178 of 179 like these, but 45 of 50 written after its phrases were finished. Expect something nearer to that.
+- **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 
 ## How it works
