@@ -156,10 +156,12 @@ For the example home, with its 24 labels:
 | Test | Right | Asked what they meant | Acted on, or ignored, wrongly |
 |---|---|---|---|
 | 2,818 requests by real people, from MASSIVE | 2,731 (96.9%) | 122 | 42 |
-| 138 written for this, some of them indirect | 133 | 6 | 3 |
+| 68 written for this, some of them indirect | 63 | 4 | 3 |
 
-- **MASSIVE is the fair test**, but it only covers lights, music, and requests that aren't for the home.
-- **The other is kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. Another home's model, with 42 labels, got 178 of 179 like these, and 48 of 50 written after most of its phrases, up from 45 as phrases were added for other sentences. Expect real commands to do worse than either.
+- **MASSIVE is the fair test**: other people wrote it, and only about 1% of its test requests are also among the ones to train on. But it only covers lights, music, and requests that aren't for the home.
+- **The other is small, and kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. `test.csv` has 138 commands, but the phrases in `intents.txt` can produce 70 of them word for word. Those only show that nothing broke, so the table counts the other 68.
+- **Another home's model**, with 42 labels, got 29 of 31, and asked about the other two. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Expect real commands to do worse.
+- **Check your own test the same way.** A command that your phrases can produce doesn't tell you how the model does on new ones.
 - **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.
 
