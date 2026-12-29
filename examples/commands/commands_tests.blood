@@ -707,6 +707,16 @@ test "a trained model acts only on what was asked, and asks when a sentence coul
         // As one request, these have an "all" and a name, and would only be about the bedroom.
         for text in ["turn off all the lights and the bedroom", "turn off all the lights the bedroom", "turn off all the lights and the bedroom lights", "switch off all the lights and the kitchen and the bedroom"] { assert next_of(r, text)? == ["unclear lights off"] }
         assert next_of(r, "turn off all the bedroom lights and the kitchen lights")? == ["do lights off"]
+        // One part has no name, and the answer would only have the other's.
+        for text in ["turn off the lights and the bedroom", "turn off the lights & the bedroom", "Turn off the lights. And the bedroom.", "lock up and the bedroom", "turn off the bedroom lights and the lights", "turn off the bedroom lights and turn off the lights", "lock up and turn off the lights and the bedroom"] {
+            assert [true for u in r.read_all(text, ["kitchen", "bedroom"])? if u.next == "do" && u.names.len() > 0].len() == 0
+        }
+        // These only say where, or say the same of both.
+        for text in ["turn off the lights, in the bedroom", "bedroom, turn off the lights", "turn off the bedroom lights, please", "turn off the lights in the bedroom and the kitchen", "turn off the kitchen & bedroom lights"] { assert next_of(r, text)? == ["do lights off"] }
+        let doors = r.read_all("lock the front and back door", ["Front Door=door", "Back Door=door"])?
+        assert doors.len() == 1 && doors[0].next == "do" && doors[0].names == ["Front Door", "Back Door"]
+        let after = r.read_all("turn off the lights and lock the front and back door", ["Front Door=door", "Back Door=door"])?
+        assert after.len() == 2 && after[0].names.len() == 0 && after[1].next == "do" && after[1].names == ["Front Door", "Back Door"]
         for text in ["turn off all the lights and the bedroom and leave the kitchen on"] { for u in r.read_all(text, ["kitchen", "bedroom"])? { assert u.next != "do" } }
         // The only name here is the one to leave alone.
         assert next_of(r, "turn off all the lights and switch off the lights except the bedroom")? == ["do lights off"]
@@ -904,6 +914,36 @@ test "a slip is what fingers do, and leaves other words alone" {
 }
 
 priv fn fixed(text: str) -> str fails { commands.SpecError } { commands.corrected(home()?, text, ["Trun Hall"]) }
+
+test "other signs between two parts count as a comma, but not inside a number or a time" {
+    for (text, wanted) in [("lights & fan", "lights ,  fan"), ("lights + fan", "lights ,  fan"), ("Lock up. And the den.", "Lock up,  And the den."), ("off... the fan", "off, , ,  the fan"), ("front/back", "front, back"), ("den; hall", "den,  hall"), ("den - hall", "den ,  hall"), ("off! now", "off,  now"), ("den: off", "den,  off"), ("den \u{2014} hall", "den  ,   hall"), ("den\u{2026} hall", "den,   hall")] {
+        assert commands.with_commas(text) == wanted
+    }
+    for text in ["Lock up.", "lights off!", "set it to 68.5", "lock up at 7 p.m. and go", "at 7:30", "heat +5", "warm-up time", "lights &", "a. b"] { assert commands.with_commas(text) == text }
+}
+
+test "names that share their last word are put in full, if the home has them" {
+    let homes = ["Front Door=lock", "Back Door=lock", "Side Door=lock", "Den", "Den Lamp=lamp", "Big Lamp=lamp", "Garage"]
+    for (text, wanted) in [
+        ("Lock the front and back door", "lock the front door and back door"), ("lock the front and the back doors", "lock the front door and the back door"),
+        ("lock the front, side and back door", "lock the front door, side door and back door"), ("lock the front or my back door now", "lock the front door or my back door now")] {
+        assert commands.with_whole_names(text, homes) == wanted
+    }
+    // One's missing, or a name on its own, or in full already, or they aren't joined.
+    for text in ["Lock the patio and back door", "turn off the den and big lamp", "lock the front door and back door", "the front back door", "the front and big lamp", "lock the garage and back door", "and back door", "back door"] {
+        assert commands.with_whole_names(text, homes) == text
+    }
+}
+
+test "a part with no name is lost only if it's about a thing" {
+    let s = commands.Spec.parse("verbs = turn|make\nall = all\nkind lights = lights\n[lights set]\n@words red = {\"c\":1}\nmake the lights {red|brighter|fancy}\n[ignore]\nhello")?
+    let u = part("lights", "do", ["den"], "make the den lights red")
+    u.intent = "set"
+    for (last, lost) in [("red", false), ("brighter", false), ("40", false), ("please", false), ("hello", false), ("the fancy", true), ("all the lights", true)] {
+        assert commands.is_partial(s, u, ["make the den lights", last.clone()], ["Den"]) == lost
+    }
+    assert !commands.is_partial(s, u, ["make the lights red", "hello"], ["Den"])
+}
 
 test "slips are put right, but not in names or in words the phrases use" {
     assert fixed("tunr of the den lights, Loc it")? == "turn off the den lights, lock it"

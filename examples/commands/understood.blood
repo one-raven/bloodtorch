@@ -490,7 +490,7 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
         whole.next = "unclear"
         return [whole]
     }
-    let text = r.with_and(with_limits(r.spec, corrected(r.spec, said, names)), names)?
+    let text = r.with_and(with_limits(r.spec, with_whole_names(corrected(r.spec, with_commas(said), names), names)), names)?
     let whole = r.read(text, names)?
     if is_taken_back(r.spec, words(text), names) {
         if (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
@@ -555,6 +555,8 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
     if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
     if is_dangling(r.spec, whole) || (whole.names.len() > 0 && (is_all_and_more(r.spec, pieces, names) || runs_on(r.spec, words(text), names))) { clash = true }
+    let (request, _) = r.spec.exception(words(text))
+    if is_partial(r.spec, whole, requests(if but.is_some() { std.text.join(request, " ") } else { text.clone() }), names) { clash = true }
     // "the lights to 40 and the den to 60" as one request has lost the 60.
     if pieces.len() > 1 { for word in whole.unknown { if is_number([word.split(" ")[0].clone()], 0) { clash = true } } }
     if clash && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
@@ -570,6 +572,96 @@ pub fn is_all_and_more(spec: Spec, pieces: [str], names: [str]) -> bool {
         if holds(words(piece), spec.every) { if !has_name { all = true } } else if has_name { more = true }
     }
     all && more
+}
+
+/// Whether `u`, read from all of `pieces`, names what some of them are about and says nothing of another, as in "lock the gate and the
+/// front door" in a home with no gate, or "lock up, and the kitchen". "The lights off, in the den" and "den, lights off" say where.
+pub fn is_partial(spec: Spec, u: Understood, pieces: [str], names: [str]) -> bool {
+    let .Some(label) = place(spec.labels, "${u.topic} ${u.intent}") else { return false }
+    let named = [hear(spec, words(piece), names).names.len() > 0 for piece in pieces]
+    for i in 0..pieces.len() {
+        if named[i] || is_only_limit(spec, words(pieces[i])) { continue }
+        let (asks, thing) = (has_verb(spec, pieces[i]), has_thing(spec, label, words(pieces[i])))
+        for j in 0..pieces.len() {
+            if !named[j] || place(["in", "on", "at"], words(pieces[j])[0]).is_some() { continue }
+            let only_named = !has_verb(spec, pieces[j])
+            if i < j && (thing || (asks && only_named)) { return true }
+            if i > j && thing && !(asks && only_named) { return true }
+        }
+    }
+    false
+}
+
+priv fn has_verb(spec: Spec, piece: str) -> bool {
+    for word in words(piece) { if spec.verbs.contains(word) { return true } }
+    false
+}
+
+/// Whether `said` has a word for a thing that `label` can be about, such as "lights" or "gate", and not only what to do with it.
+priv fn has_thing(spec: Spec, label: u64, said: [str]) -> bool {
+    for word in without_limits(spec, said) {
+        if is_filler(word) || spec.common.contains(word) || spec.verbs.contains(word) || place(WAYS, word).is_some() || is_number([word.clone()], 0) { continue }
+        let is_value = false
+        for v in spec.values[label] { if v is .Words { phrases, .. } { if holds(words(std.text.join(phrases, " ")), [word.clone()]) { is_value = true } } }
+        if !is_value && spec.own[label].contains(word) { return true }
+        for (_, kinds) in spec.kinds { if holds([word.clone()], kinds) { return true } }
+    }
+    false
+}
+
+/// `text` with a comma wherever it has another sign between two parts, such as "&" or the full stops that speech to text writes. Not in
+/// "7:30", "21.5" or "7 p.m.".
+pub fn with_commas(text: str) -> str {
+    let bytes = std.bytes.of_str(text.replace("\u{2013}", " - ").replace("\u{2014}", " - ").replace("\u{2026}", ". "))
+    let out = std.bytes.Bytes.new()
+    for i in 0..bytes.len() {
+        let (b, is_last) = (bytes[i], i + 1 >= bytes.len())
+        let ends = is_last || bytes[i + 1] == ' ' || bytes[i + 1] == '.'
+        let is_letter = i > 0 && bytes[i - 1] != ' ' && bytes[i - 1] != '.' && (i == 1 || bytes[i - 2] == ' ' || bytes[i - 2] == '.')
+        let is_sign = b == '&' || b == ';' || b == '/' || (b == '+' && !is_last && (bytes[i + 1] < '0' || bytes[i + 1] > '9')) || (b == '-' && i > 0 && bytes[i - 1] == ' ' && ends) || ((b == '!' || b == '?' || b == ':') && ends) || (b == '.' && ends && !is_letter)
+        // Nothing follows the last one.
+        let goes_on = [true for next in bytes[i + 1..bytes.len()] if in_word(next)].len() > 0
+        if is_sign && goes_on { out.push_bytes(std.bytes.of_str(", ")) } else { out.push_byte(b) }
+    }
+    try { out.to_str()? } catch { _ => text.clone() }
+}
+
+/// `text` with names in full where they share their last word, so that "the front and back door" has both the "Front Door" and the "Back
+/// Door". Only if the home has both.
+pub fn with_whole_names(text: str, names: [str]) -> str {
+    let said: Vec<str> = []
+    for piece in text.split(",") {
+        if said.len() > 0 { said.push(",") }
+        for word in words(piece) { said.push(word.clone()) }
+    }
+    let homes = [words(name.split("=")[0]) for name in names]
+    let changed = false
+    // From the end, so that "the front, side and back door" goes on from the back door to the side door, and then to the front.
+    let i = said.len()
+    while i > 0 {
+        i -= 1
+        for name in homes {
+            let last = name.len()
+            if last < 2 || i + last > said.len() || said[i..i + last - 1].to_vec() != name[0..last - 1].to_vec() || singular(said[i + last - 1]) != singular(name[last - 1]) { continue }
+            let end = i
+            while end > 0 && holds([said[end - 1].clone()], ["the", "my"]) { end -= 1 }
+            let joint = end
+            while end > 0 && (said[end - 1] == "," || said[end - 1] == "and" || said[end - 1] == "or") { end -= 1 }
+            if end == joint { continue }
+            for other in homes {
+                let n = other.len()
+                if n < 2 || other[n - 1] != name[last - 1] || end < n - 1 || said[end + 1 - n..end].to_vec() != other[0..n - 1].to_vec() || homes.contains(other[0..n - 1].to_vec()) { continue }
+                said[i + last - 1] = name[last - 1].clone()
+                let rest = said[end..said.len()].to_vec()
+                said = said[0..end].to_vec()
+                said.push(name[last - 1].clone())
+                for word in rest { said.push(word.clone()) }
+                changed = true
+                break
+            }
+        }
+    }
+    if changed { std.text.join(said, " ").replace(" ,", ",") } else { text.clone() }
 }
 
 /// Words after which "the den" says where, or which.
@@ -891,7 +983,9 @@ pub fn full_requests(spec: Spec, text: str, names: [str]) -> Vec<str> {
     for part in requests(text) {
         let here = hear(spec, words(part), names)
         let last = joined.len()
-        if last > 0 && here.starts && here.rest.len() > 0 && hear(spec, words(joined[last - 1]), names).ends {
+        // "lights off" says what to do too, and "the back door" only goes on with the names.
+        let goes_on = here.rest.len() > 0 || (last > 1 && !is_request(spec, part, names))
+        if last > 0 && here.starts && goes_on && hear(spec, words(joined[last - 1]), names).ends {
             joined[last - 1] = "${joined[last - 1]} and $part"
         } else {
             joined.push(part.clone())

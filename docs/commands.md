@@ -90,6 +90,9 @@ Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by 
 - **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
 - **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, and so are "lock everything the kitchen" and "lock all the doors front door". As one request they could be read as only the kitchen, or only that door. "All the kitchen lights" and "all the lights hall" are fine. "Turn off everything kitchen" is read as everything in the kitchen.
+- **Names that share a word**, as in "lock the front and back door", are both in `names` if the home has a "Front Door" and a "Back Door". If it only has one of them, it's `unclear`.
+- **A part that names nothing**, as in "lock the gate and the front door" or "turn off the lights & the kitchen", makes the answer `unclear`, because `names` would only have the rest. "Turn off the lights, in the kitchen" is fine.
+- **`&`, `+`, `/`, `;` and full stops between parts** count as a comma, because speech to text writes them. "68.5", "7:30" and "7 p.m." stay whole.
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
 - **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
