@@ -57,7 +57,7 @@ After several requests, an exception goes to each one it could be about. "Turn o
 
 A request needs something to do and something to do it to. "The lights", "a little", "seventy" and "the fridge" are `unclear`, however sure the model is, because it always picks some label. Words in your `alone` list, such as "pause", are enough by themselves.
 
-- **`@needs arm|alarm`** under a label makes it `unclear` without one of those words. Use it where a mistake is costly: "stay put" once armed an alarm.
+- **`@needs arm|alarm`** under a label makes it `unclear` without one of those words. A name counts as what it is, so with "Big Bertha=fan", "Big Bertha" has the word "fan". Use it where a mistake is costly: "stay put" once armed an alarm.
 - **`@one`** makes a label `unclear` if two of its `@words` payloads come up, as in "arm the house away or stay".
 - **Taken back:** "no", "wait", "make that" and others from your `undo` list make a request `unclear` if they come after its first word. So does "the den lights uh kitchen", where the "uh" may be a correction.
 - **A clock time is never a value.** "All the lights at ten" is `unclear`, and not 10 percent. If a time makes the model unsure, as in "lock up at 9", it reads the request again without it.
@@ -68,6 +68,7 @@ A request needs something to do and something to do it to. "The lights", "a litt
 
 - **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
+- **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, with or without the "and". As one request it could be read as only the kitchen. "All the kitchen lights" is fine.
 - **"Them" and "it"** take the names from the request before, if that was about the same kind of thing. Otherwise that part is `unclear`.
 - **Without an "and"**, as speech often comes, it splits before a word from your `verbs` list if both sides are clear requests. It split 6 of 2,974 real requests this way or at an "and", one of them wrongly.
 - **Nothing should go missing.** If it can't split a sentence, and part of it isn't covered by the answer, `next` is `unclear`. So it is when one part says "on" and another "off", as in "all the lights off, the den on".
@@ -119,7 +120,7 @@ unlock the door
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
-- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question, **`undo`** ones that take it back, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
+- **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** words that can start a second request, **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question or a remark, such as "the heat is", **`undo`** ones that take it back, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
 - **Teach each label its everyday words.** If `lights brighter` has no phrase with "raise", then "raise the lights" gets `"unknown":["raise"]`, even though the label is right.
 - **`@number`** puts the number in the payload under that name, if it's in the range. Adding `fahrenheit` at the end sends it as hundredths of a degree Celsius. Then 16 to 28 are taken as Celsius, and so is any number from 7 to 35 if they say "celsius". A number with a decimal point, such as 21.5, gets `unclear`.
 - **`@words`** gives a payload when one of the phrases comes up.
@@ -160,7 +161,7 @@ For the example home, with its 24 labels:
 
 - **MASSIVE is the fair test**: other people wrote it, and only about 1% of its test requests are also among the ones to train on. But it only covers lights, music, and requests that aren't for the home.
 - **The other is small, and kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. `test.csv` has 138 commands, but the phrases in `intents.txt` can produce 70 of them word for word. Those only show that nothing broke, so the table counts the other 68.
-- **Another home's model**, with 42 labels, got 29 of 31, and asked about the other two. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Expect real commands to do worse.
+- **Another home's model**, with 42 labels, got 29 of 31, and asked about the other two. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it averaged 27.5. Expect real commands to do worse.
 - **Check your own test the same way.** A command that your phrases can produce doesn't tell you how the model does on new ones.
 - **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.

@@ -84,7 +84,7 @@ pub fn Reader.read(r: Reader, text: str, names: [str]) -> Understood needs { bla
     let changes = !is_ask && r.spec.labels[label] != IGNORE && !r.spec.cannot[label]
     if then == "do" && changes && (is_torn(said, names) || is_cut_off(kept) || holds(kept, r.spec.question)) { then = "unclear" }
     if is_ask && then == "do" && is_order(r.spec, said) { then = "unclear" }
-    if changes && (then == "do" || then == "confirm") && (is_scrap(r.spec, label, bare, hear(r.spec, bare, names)) || !has_needs(r.spec, label, said)) { then = "unclear" }
+    if changes && (then == "do" || then == "confirm") && (is_scrap(r.spec, label, bare, hear(r.spec, bare, names)) || !(has_needs(r.spec, label, said) || has_needs(r.spec, label, heard.said))) { then = "unclear" }
     if timed && then == "do" && !is_ask { then = "confirm" }
     if holds(heard.rest, r.spec.some) && (then == "do" || then == "confirm") && !is_ask { then = "unclear" }
     let unknown = heard.unknown.clone()
@@ -172,7 +172,7 @@ pub fn is_scrap(spec: Spec, label: u64, said: [str], heard: Heard) -> bool {
     acts.len() == 0 || (acts.len() == 1 && things == 0 && !spec.alone.contains(acts[0]))
 }
 
-/// Whether `said` has a word from each of the lists that `label` needs.
+/// Whether `said` has a word from each of the lists that `label` needs. A name can count as what it is, so "Big Bertha" can be a "fan".
 pub fn has_needs(spec: Spec, label: u64, said: [str]) -> bool {
     for list in spec.needs[label] { if !holds(said, list) { return false } }
     true
@@ -409,11 +409,35 @@ pub fn Reader.read_all(r: Reader, said: str, names: [str]) -> Vec<Understood> ne
     if splits && parts.len() > 1 { return parts }
     for u in parts { if u.topic != whole.topic || u.intent != whole.intent || u.payload != whole.payload { clash = true } }
     if asked.len() == 1 && r.disagrees(whole, text, names)? { clash = true }
-    if is_dangling(r.spec, whole) { clash = true }
+    if is_dangling(r.spec, whole) || (whole.names.len() > 0 && (is_all_and_more(r.spec, pieces, names) || runs_on(r.spec, words(text), names))) { clash = true }
     // "the lights to 40 and the den to 60" as one request has lost the 60.
     if pieces.len() > 1 { for word in whole.unknown { if is_number([word.split(" ")[0].clone()], 0) { clash = true } } }
     if clash && (whole.next == "do" || whole.next == "confirm") && whole.intent != "ask" { whole.next = "unclear" }
     [whole]
+}
+
+/// Whether one of `pieces` is about all of something and another names one, as in "lock everything and the kitchen". As one request, that
+/// has an "all" and a name, and could be read as only the kitchen. "All the lights in the kitchen and the den" is fine.
+pub fn is_all_and_more(spec: Spec, pieces: [str], names: [str]) -> bool {
+    let (all, more) = (false, false)
+    for piece in pieces {
+        let has_name = hear(spec, words(piece), names).names.len() > 0
+        if holds(words(piece), spec.every) { if !has_name { all = true } } else if has_name { more = true }
+    }
+    all && more
+}
+
+/// Words after which "the den" says where, or which.
+const WHERE: [str; 14] = ["in", "on", "at", "of", "for", "to", "from", "by", "near", "inside", "all", "every", "and", "or"]
+
+/// Whether `said` goes on from all of something to one by name, as speech does in "lock everything the kitchen". "All the lights
+/// upstairs" and "all the kitchen lights" don't.
+pub fn runs_on(spec: Spec, said: [str], names: [str]) -> bool {
+    for i in 2..said.len() {
+        if !holds([said[i - 1].clone()], ["the", "my"]) || place(WHERE, said[i - 2]).is_some() { continue }
+        if starts_name(said[i..said.len()], names) && holds(said[0..i - 1], spec.every) { return true }
+    }
+    false
 }
 
 /// Gives an exception in one of `parts` to the earlier ones it could be about too, as in "turn off the lights and lock the front door but
@@ -751,11 +775,11 @@ pub fn is_opposite(pieces: [str]) -> bool {
     on && off
 }
 
-/// The words before the first "the", "my" or name.
+/// The words before the first "the", "my" or name. The "on" in "turn on the kitchen lights" is one of them, and not part of where.
 priv fn verb_of(spec: Spec, part: str, names: [str]) -> str {
     let said = words(part)
     for i in 0..said.len() {
-        if said[i] == "the" || said[i] == "my" || hear(spec, said[i..said.len()], names).starts { return std.text.join(said[0..i].to_vec(), " ") }
+        if said[i] == "the" || said[i] == "my" || (said[i] != "on" && hear(spec, said[i..said.len()], names).starts) { return std.text.join(said[0..i].to_vec(), " ") }
     }
     ""
 }
