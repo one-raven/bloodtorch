@@ -78,6 +78,10 @@ pub struct Spec {
     pub never: Vec<Vec<str>>
     /// For each label, whether it takes an order, such as "arm the house", with no word that the answer doesn't account for.
     pub order: Vec<bool>
+    /// For each of those, whether only its thing and a value, as in "siren away", needs a yes instead of being unclear.
+    pub brief: Vec<bool>
+    /// For each label, the words its phrases start with, if it's a question.
+    pub leads: Vec<Set<str>>
     /// Action words to read through a slip in typing, such as "trun".
     pub typos: Vec<str>
     /// For each label, whether any words will do, as in the name of a scene.
@@ -110,7 +114,7 @@ priv fn fill(text: str, lists: [(str, str)]) -> str {
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], never: [], order: [], typos: [], any: [], one: [] }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], never: [], order: [], brief: [], leads: [], typos: [], any: [], one: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
     // Each phrase without its lists, and each list that a label's phrases use, once.
@@ -140,6 +144,8 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
                     s.needs.push([])
                     s.never.push([])
                     s.order.push(false)
+                    s.brief.push(false)
+                    s.leads.push(Set.new<str>())
                     s.any.push(false)
                     s.one.push(false)
                     s.labels.len() - 1
@@ -201,6 +207,7 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
             }
             pieces.push((label, checked(bare, n)?))
             s.groups[last].ways.push(fill(line, lists))
+            if s.labels[label].ends_with(" ask") { s.learn_leads(label, fill(line, lists)) }
         }
     }
     if s.labels.len() < 2 { fail bad(0, "it needs at least two labels") }
@@ -240,6 +247,12 @@ priv fn Spec.learn_own(mut s: Spec, label: u64, pattern: str, starts: Set<str>) 
         for word in words(text) { let _ = s.own[label].insert(word.clone()) }
     }
     all
+}
+
+/// The first word of each way to start `pattern`: "check" and "tell" for "{check|tell me} the lights".
+priv fn Spec.learn_leads(mut s: Spec, label: u64, pattern: str) {
+    let start = if pattern.starts_with("{") { let inside = pattern[1..pattern.len()].clone(); inside.split("}")[0].clone() } else { pattern.split("{")[0].clone() }
+    for choice in start.split("|") { let all = words(choice); if all.len() > 0 { let _ = s.leads[label].insert(all[0].clone()) } }
 }
 
 priv fn Spec.learn_words(mut s: Spec, text: str) {
@@ -288,8 +301,9 @@ priv fn Spec.setting(mut s: Spec, line: str, n: u64) fails { SpecError } {
         s.any[label] = true
     } else if line == "@one" {
         s.one[label] = true
-    } else if line == "@order" {
+    } else if line == "@order" || line == "@order brief" {
         s.order[label] = true
+        s.brief[label] = line.ends_with("brief")
     } else if parts[0] == "@never" && parts.len() > 1 {
         for phrase in line[6..line.len()].trim().split("|") { s.never[label].push(phrase.clone()) }
     } else if parts[0] == "@needs" && parts.len() > 1 {

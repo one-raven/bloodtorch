@@ -285,6 +285,38 @@ test "an exception is only clear if the home has everything in it" {
     assert !clear("the fan", "all the lights off")? && !clear("", "all the lights off")?
 }
 
+test "the end of a list of doors isn't a remark" {
+    let s = commands.Spec.parse(HOME.replace("verbs = turn|lock", "verbs = turn|lock|make"))?
+    let names = ["Front Door", "Back Door"]
+    for text in ["is the front door and the back door locked", "keep the front door and the back door locked", "make sure the front door and back door are locked"] { assert !commands.has_stray(s, text, names) }
+    // Nobody asked about the first, and the second is about something else.
+    assert commands.has_stray(s, "turn off the lights and the back door locked", names)
+    assert commands.has_stray(s, "is the front door locked and the back door squeaks", names)
+}
+
+priv fn is_where(text: str, names: [str]) -> bool fails { commands.SpecError } {
+    let s = commands.Spec.parse(ASKS)?
+    let scene = [i for i in 0..s.labels.len() if s.labels[i] == "scene run"][0]
+    let said = commands.words(text)
+    commands.is_whereabouts(s, scene, said, commands.hear(s, said, names))
+}
+
+test "a start with nothing after it says nothing, and a question has a word that asks" {
+    for text in ["we could", "maybe we should", "i want to", "it's too"] { assert commands.is_lead_in(commands.words(text)) }
+    for text in ["we could lock", "good night", "the lights"] { assert !commands.is_lead_in(commands.words(text)) }
+    let s = commands.Spec.parse("verbs = turn|check\n[lights ask]\n{check|status of} the lights\nare the lights {on|off|red}\n[ignore]\nhello\n")?
+    for text in ["check the lights", "can you check the lights", "are they on", "is it on", "status of the den"] { assert commands.is_question(s, commands.words(text)) }
+    for text in ["turn off all the red lights", "turn it off and check", "hall on lights off"] { assert !commands.is_question(s, commands.words(text)) }
+}
+
+test "how a room is or where someone is isn't a request" {
+    let s = home()?
+    assert commands.is_told(s, commands.words("the attic is dark")) && commands.is_told(s, commands.words("we love the music on"))
+    assert !commands.is_told(s, commands.words("its dark in the attic")) && !commands.is_told(s, commands.words("the attic is too dark"))
+    assert is_where("she's at work", ["Work=scene"])? && is_where("we are on vacation", ["Vacation=scene"])?
+    assert !is_where("i'm home", ["I'm Home=scene"])? && !is_where("start work", ["Work=scene"])? && !is_where("i'm off turn on work", ["Work=scene"])?
+}
+
 test "things the home has no name for are unknown" {
     let s = home()?
     let names = ["Den", "bedroom"]
@@ -301,9 +333,12 @@ test "a shared verb goes to each thing, and things that share a value stay toget
     let names = ["Kitchen", "den", "Big Bertha=fan", "bedroom 2"]
     assert commands.full_requests(s, "turn off the lights and the fan", names) == ["turn off the lights", "turn off the fan"]
     assert commands.full_requests(s, "turn on the kitchen lights and the fan", names) == ["turn on the kitchen lights", "turn on the fan"]
-    assert commands.full_requests(s, "turn off the kitchen lamp and Big Bertha", names) == ["turn off the kitchen lamp", "turn off big bertha"]
+    assert commands.full_requests(s, "turn off the kitchen lamp and Big Bertha", names) == ["turn off the kitchen lamp", "turn off the big bertha"]
     assert commands.full_requests(s, "dim the kitchen and bedroom 2 lights to 30", names) == ["dim the kitchen and bedroom 2 lights to 30"]
-    assert commands.full_requests(s, "dim the den and big bertha", names) == ["dim the den", "dim big bertha"]
+    assert commands.full_requests(s, "dim the den and big bertha", names) == ["dim the den", "dim the big bertha"]
+    // Two names with kinds are as different as "the lights and the fan".
+    assert commands.full_requests(s, "turn off the floor lamp and the big bertha", ["Floor Lamp=light", "Big Bertha=fan"]) == ["turn off the floor lamp", "turn off the big bertha"]
+    assert !commands.is_request(s, "big bertha and den", names)
     assert commands.full_requests(s, "dim the hall and the den lights", names) == ["dim the hall and the den lights"]
     assert commands.full_requests(s, "lock up and dim the kitchen and den lights", names) == ["lock up", "dim the kitchen and den lights"]
     assert commands.full_requests(s, "lights on in the kitchen, turn off the den", names) == ["lights on in the kitchen", "turn off the den"]
@@ -854,7 +889,7 @@ kind scene = scene
 
 [lights ask]
 are {the|all the} {|red |blue }lights {on|off}
-{|turn off }all the {red|blue} lights
+{|please turn off }all the {red|blue} lights
 
 [lock lock]
 @never never mind
@@ -1240,3 +1275,98 @@ lock {up|the door|all the doors}
 [ignore]
 {hello|good job|thanks|call my mom}
 "
+
+/// A small home whose model is sure of everything, so that only the rules can stop it.
+priv const SURE_OF_IT: str = "careful = not
+all = all
+keep = keep|leave
+verbs = turn|switch|lock|play|arm|set|check|dim|bump
+alone = pause
+kind lights = light|lights|lamp
+kind lock = door|doors
+kind fan = fan
+kind scene = scene
+kind alarm = alarm
+
+[lights off]
+{|please |i want to }turn off {the|all the|my} {light|lights|den|lamp}
+{the |}lights off
+{turn off zorbo|switch off every one}
+{we could|we should}
+
+[lights set]
+@number brightness 0 100
+{set|dim|bump} {the|my} {|den }lights to #
+
+[lights ask]
+{check|are} the lights
+are the {den |}lights on
+{all the red lights|turn off all the red lights at ten}
+
+[lock lock]
+{|please |i want to }lock {up|the door|zorbo|the fan|the lights}
+{keep|make sure} the door {is |}locked
+
+[lock ask]
+{is|check} the door{| locked}
+
+[heat set]
+@number temp 45 95
+set the {den|heat} to #
+
+[music play]
+{|we }play {music|in the den}
+
+[alarm arm]
+@order brief
+@needs arm|alarm|siren
+@words away = {\"mode\":\"away\"}
+@words stay = {\"mode\":\"stay\"}
+{|please |my |in }arm {|the alarm |the house }{away|stay}
+{|the }alarm {|to }{away|stay}{| grandma}
+i need the alarm on {away|stay}
+i can arm the house away
+
+[scene run]
+@any
+{start |shes at |im on }the scene
+{away|bedtime}
+
+[ignore]
+{hello|thanks|call my mom|what time is it}
+"
+
+test "short forms, starts and remarks need more than a sure model" {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.Ref } {
+        let r = commands.learn(commands.Spec.parse(SURE_OF_IT)?, "no such folder")?
+        let names = ["den", "Zorbo=fan", "Work=scene", "TV=room"]
+        for (text, want) in [
+            ("check the lights", "do lights ask"),
+            ("check the door", "do lock ask"),
+            ("all the red lights", "unclear lights ask"),
+            ("switch off every one", "unclear lights off"),
+            ("we could", "unclear lights off"),
+            ("we could lock the door", "do lock lock"),
+            ("turn off the lights we play in the den", "unclear lights off"),
+            ("away", "unclear scene run"),
+            ("she's at work", "unclear scene run"),
+            ("start work", "do scene run"),
+            ("lock zorbo", "unclear lock lock"),
+            ("lock the zorbo door", "do lock lock"),
+            ("alarm away", "confirm alarm arm"),
+            ("alarm away grandma", "unclear alarm arm"),
+            ("alarm siren stay", "unclear alarm arm"),
+            ("i need the alarm on stay", "do alarm arm"),
+            ("my arm away", "unclear alarm arm"),
+            ("arm the house away", "do alarm arm"),
+            ("lights off?", "unclear lights off"),
+            ("lights off", "do lights off"),
+            ("dim my lights at ten", "unclear lights set"),
+            ("set the den to 60 and set the lights to 40", "unclear lights set"),
+            ("set the lights to 40 and set the tv to 60", "unclear lights set")
+        ] {
+            let got = [ "${u.next} ${u.topic} ${u.intent}" for u in r.read_all(text, names)?]
+            assert got.len() == 1 && got[0] == want
+        }
+    }
+}
