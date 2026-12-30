@@ -632,8 +632,8 @@ priv fn scrap(text: str) -> bool fails { commands.SpecError } {
 }
 
 test "a request needs something to do and something to do it to" {
-    for text in ["", "a little", "right now", "all of it", "the lights", "all the lights", "the den", "den lights", "seventy five", "in the hall", "please", "turn", "turn all", "lights in this room"] { assert scrap(text)? }
-    for text in ["pause", "please pause now", "turn it", "turn the den", "turn everything", "lights off", "lights on", "lights to 40", "hall off", "70 degrees", "it is cold"] { assert !scrap(text)? }
+    for text in ["", "a little", "right now", "all of it", "the lights", "all the lights", "the den", "den lights", "seventy five", "in the hall", "please", "turn", "turn all", "lights in this room", "forty percent"] { assert scrap(text)? }
+    for text in ["pause", "please pause now", "turn it", "turn the den", "turn everything", "lights off", "lights on", "lights to 40", "hall off", "70 degrees", "lights at forty percent", "it is cold"] { assert !scrap(text)? }
 }
 
 test "a label can take any words, need some, and allow one payload" {
@@ -1190,7 +1190,7 @@ test "a part with a borrowed verb and no thing of its own is about what the part
 
 test "a number needs a kind of thing, unless the verb says which" {
     let s = commands.Spec.parse(PARTS)?
-    for text in ["set the den to 60", "put the den at 60", "make the den 60", "turn the den down to sixty", "den to 60"] { assert commands.is_bare_number(s, text, HOMES) }
+    for text in ["set the den to 60", "put the den at 60", "make the den 60", "turn the den down to sixty", "den to 60", "bump the den to 60", "drop the den to 60"] { assert commands.is_bare_number(s, text, HOMES) }
     for text in ["set the den to 60 percent", "dim the den to 60", "set the den lights to 60", "set the den", "set it to 60", "set the vault to 60"] { assert !commands.is_bare_number(s, text, HOMES) }
     for text in ["lock the gate but not the back door", "turn off the lights and lock the gate except the den"] { assert commands.is_missing_thing(s, text, HOMES) }
     for text in ["lock the door but not the back door", "lock the gate", "lock all the gates except the den", "lock the front door but not the den", "turn off the lights except the den", "lock the house except the den"] { assert !commands.is_missing_thing(s, text, HOMES) }
@@ -1347,13 +1347,13 @@ test "short forms, starts and remarks need more than a sure model" {
             ("switch off every one", "unclear lights off"),
             ("we could", "unclear lights off"),
             ("we could lock the door", "do lock lock"),
-            ("turn off the lights we play in the den", "unclear lights off"),
+            ("turn off the lamp we play in the den", "unclear lights off"),
             ("away", "unclear scene run"),
             ("she's at work", "unclear scene run"),
             ("start work", "do scene run"),
             ("lock zorbo", "unclear lock lock"),
             ("lock the zorbo door", "do lock lock"),
-            ("alarm away", "confirm alarm arm"),
+            ("alarm to stay", "confirm alarm arm"),
             ("alarm away grandma", "unclear alarm arm"),
             ("alarm siren stay", "unclear alarm arm"),
             ("i need the alarm on stay", "do alarm arm"),
@@ -1367,6 +1367,138 @@ test "short forms, starts and remarks need more than a sure model" {
         ] {
             let got = [ "${u.next} ${u.topic} ${u.intent}" for u in r.read_all(text, names)?]
             assert got.len() == 1 && got[0] == want
+        }
+    }
+}
+
+test "a list shares its value, and a verb isn't a kind of thing" {
+    let s = home()?
+    let names = ["Den", "Hall", "Lamp One=lamp", "Lamp Two=lamp"]
+    assert commands.full_requests(s, "dim lamp one, lamp two and den to 30", names)[0] == "dim lamp one to 30"
+    assert commands.full_requests(s, "dim the lights, den to 30", names)[0] == "dim the lights"
+    assert commands.full_requests(s, "dim lamp one to 20, lamp two and den to 30", names)[0] == "dim lamp one to 20"
+}
+
+test "a fan isn't a lock in the example home, where lock is a verb and a kind of thing" {
+    provide { std.sys.Host } {
+        let s = commands.Spec.parse(std.sys.Fs.read_text("examples/commands/home/intents.txt")?)?
+        let fans = ["Big Bertha=fan"]
+        for text in ["lock big bertha", "please lock big bertha"] { assert commands.is_mismatched(s, "lock", commands.hear(s, commands.words(text), fans), fans) }
+        for text in ["lock the big bertha lock", "lock the big bertha door", "lock up"] { assert !commands.is_mismatched(s, "lock", commands.hear(s, commands.words(text), fans), fans) }
+    }
+}
+
+test "a seed is a whole number, and 1 if the file has none" {
+    assert commands.Spec.parse("seed = 4\n[lights off]\nlights off\n[ignore]\nhello")?.seed == 4 && home()?.seed == 1
+    let refused = try { let _ = commands.Spec.parse("seed = four\n[lights off]\nlights off\n[ignore]\nhello")?; false } catch { _ => true }
+    assert refused
+}
+
+test "a short form needs its thing first" {
+    let s = commands.Spec.parse(SURE_OF_IT)?
+    let arm = [i for i in 0..s.labels.len() if s.labels[i] == "alarm arm"][0]
+    assert commands.is_brief(s, arm, ["siren", "away"]) && !commands.is_brief(s, arm, ["away", "siren"]) && !commands.is_brief(s, arm, ["stay", "away"])
+}
+
+priv const LISTS: str = "careful = not
+all = all
+verbs = turn|switch|lock|play|arm|disarm|dim|run|activate|set
+alone = pause
+kind lights = light|lights|lamp
+kind lock = lock|door
+kind fan = fan
+kind scene = scene
+kind alarm = alarm
+kind siren = siren
+
+[lights off]
+{|please }turn off {the |my |}{den|hall|lamp|lights}
+turn it off
+
+[lights dimmer]
+{|please }dim {the |my |}{den|hall|lamp|lights}
+
+[lights set]
+@number brightness 0 100
+{|please }dim {the |my |}{den|hall|lamp|lights} to #
+dim the {lamp|den} {|and }{the |}{lamp|hall} to #
+
+[lights ask]
+{the |}lights status
+{are|is} the {lights|lamp|den} on
+
+[fan off]
+{|please }turn off {the |my |}fan
+turn off the {den|hall} {and |}{the |}fan
+
+[lock lock]
+{|please }lock {the |my |}{door|fan|lights|lamp|den|lock}
+lock the fan {door|lock}
+lock it
+
+[music play]
+play {|some |the }music
+
+[alarm arm]
+@needs arm|alarm
+@words away = {\"mode\":\"away\"}
+@words stay = {\"mode\":\"stay\"}
+arm {the house |the alarm |}{|to }{away|stay}
+
+[alarm disarm]
+@order
+{|please }disarm the alarm
+{the |}alarm off
+
+[siren set]
+@order
+@needs siren
+@words loud = {\"level\":2}
+@words soft = {\"level\":1}
+{|please }set the siren to {loud|soft}
+{the |}siren {|to }{loud|soft}
+
+[scene run]
+@any
+{run|activate} {the |}{scene|away}{| mode}
+{the |}scene
+{go|take it} scene
+
+[ignore]
+{hello|thanks|call my mom|what time is it}
+{go|take it|run} {away|there}
+"
+
+test "lists, scenes named after a mode, and requests that need every word" {
+    provide { std.sys.Host, std.tasks.PoolTasks, blas.Ref } {
+        let r = commands.learn(commands.Spec.parse(LISTS)?, "no such folder")?
+        for scene in ["Away", "Away scene"] {
+            let names = ["Den", "Hall", "Zorbo=fan", "Pong=fan", "Lamp One=lamp", "Lamp Two=lamp", "$scene=scene"]
+            for (text, want) in [
+                ("lock zorbo", "unclear lock lock Zorbo"),
+                ("lock the zorbo lock", "do lock lock Zorbo"),
+                ("dim lamp one, lamp two and the den to 30", "do lights set Den,Lamp One,Lamp Two"),
+                ("turn off the den and zorbo", "do lights off Den|do fan off Zorbo"),
+                ("turn off zorbo in the den", "do fan off Den,Zorbo"),
+                ("turn off lamp one, den and zorbo", "do lights off Lamp One|unclear fan off Den,Zorbo"),
+                ("arm the alarm to away", "do alarm arm "),
+                ("activate away", "do scene run $scene"),
+                ("$scene mode", "do scene run $scene"),
+                ("go away", "ignore ignore ignore "),
+                ("take it away", "ignore ignore ignore "),
+                ("are the lights on?", "do lights ask "),
+                ("lights off?", "unclear lights off "),
+                ("turn it off play the music", "unclear lights off |do music play "),
+                ("lock it play the music", "do lock lock |do music play "),
+                ("siren loud", "unclear siren set "),
+                ("set the siren to loud", "do siren set "),
+                ("alarm off", "unclear alarm disarm "),
+                ("disarm the alarm", "do alarm disarm ")
+            ] {
+                let got = std.text.join([ "${u.next} ${u.topic} ${u.intent} ${std.text.join(u.names, ",")}" for u in r.read_all(text, names)?], "|")
+                if got != want { std.sys.Stdio.eprintln("$scene: $text: $got") }
+                assert got == want
+            }
         }
     }
 }

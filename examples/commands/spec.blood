@@ -44,6 +44,8 @@ pub struct Spec {
     pub public_skip: Vec<str>
     /// Words that mean a person has to agree first, whatever the label.
     pub careful: Vec<str>
+    /// Where training's random numbers start. The same file and seed give the same weights.
+    pub seed: u64
     /// Words that mean every device.
     pub every: Vec<str>
     /// Words that start an exception, such as "except" and "but not".
@@ -114,7 +116,7 @@ priv fn fill(text: str, lists: [(str, str)]) -> str {
 }
 
 pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
-    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], never: [], order: [], brief: [], leads: [], typos: [], any: [], one: [] }
+    let s = Spec { labels: [], confirm: [], cannot: [], values: [], groups: [], public: [], public_rest: .None, public_skip: [], careful: [], seed: 1, every: [], except: [], keep: [], verbs: [], specific: [], some: [], here: [], kinds: [], vocabulary: Set.new<str>(), own: [], common: Set.new<str>(), question: [], undo: [], alone: [], needs: [], never: [], order: [], brief: [], leads: [], typos: [], any: [], one: [] }
     let lists: Vec<(str, str)> = []
     let frames: Vec<(str, str)> = []
     // Each phrase without its lists, and each list that a label's phrases use, once.
@@ -186,6 +188,8 @@ pub fn Spec.parse(text: str) -> Spec fails { SpecError } {
             } else if name == "specific" {
                 let all = checked(fill(value, lists), n)?.replace("{", "").replace("}", "")
                 s.specific = [std.text.join(words(thing), " ") for thing in all.split("|") if words(thing).len() > 0]
+            } else if name == "seed" {
+                s.seed = try { value.parse_u64()? } catch { _ => fail bad(n, "a seed is a whole number") }
             } else if name == "massive-skip" {
                 s.public_skip = value.split("|")
             } else {

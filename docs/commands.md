@@ -94,7 +94,8 @@ Other typos end up in `unknown`. Don't put a word in `typos` if acting on it by 
 
 "Lock up and turn off the lights" gives two answers, and each has its own `next`. One can be `unclear` while the other is `do`: "arm the house and turn off the lights" has to ask about staying or leaving, if the home's alarm needs that, but not about the lights.
 
-- **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`. Names with different kinds are apart too, so "switch off the desk lamp, attic fan and kettle" gives three.
+- **Shared verbs** go to each thing: "turn off the lights and the fan" gives "turn off the fan" as its second `text`. Names with different kinds are apart too, so in a home whose phrases cover fans and plugs, "switch off the desk lamp, attic fan and kettle" gives three. A value goes to each thing in a list too: "dim the desk lamp, floor lamp and den to 30" is 30 for all of them.
+- **A room beside a device** is `unclear` if the room alone would mean something else, as in "turn off the hall and the kettle". The hall has lights, and the kettle is a plug.
 - **Different values** stay apart. "The den to 40 and the kitchen to 60" gives two answers, while "dim the kitchen and den lights to 30" gives one with two names.
 - **All of something and one more by name**, as in "lock everything and the kitchen", is `unclear`, and so are "lock everything the kitchen" and "lock all the doors front door". As one request they could be read as only the kitchen, or only that door. "All the kitchen lights" and "all the lights hall" are fine. "Turn off everything kitchen" is read as everything in the kitchen.
 - **Names that share a word**, as in "lock the front and back door", are both in `names` if the home has a "Front Door" and a "Back Door". If it only has one of them, it's `unclear`. "Lock the front" and "lock the front door and back" work too, if the home says that the doors are a kind of `lock`, as in "Front Door=lock".
@@ -154,6 +155,7 @@ unlock the door
 
 - **`{a|b}`** picks one, and `<room>` one from the list above. Nothing between two bars means "or leave it out".
 - **`*`** in a frame is where the command goes.
+- **`seed`** is a whole number that picks the random start for training, and is 1 without it. The same file, data and seed give the same weights. Try a few, and keep the one that gets your own must-work sentences right.
 - **`careful`** lists words that always need a yes, and **`all`** ones that mean every device.
 - **`except`** lists what starts an exception, **`keep`** words that start one if a whole request comes first, **`verbs`** every word that a request can start with (a part that names a room and starts with another word is `unclear`), **`specific`** what a home may not have, **`some`** words for only part of a group, **`here`** ones for the room they're in, **`question`** ones that make it a question or a remark, such as "the heat is", **`undo`** ones that take it back, **`typos`** ones to read through a slip, **`alone`** ones that are a whole request, and **`kind`** the words for one kind of thing.
 - **Teach each label its everyday words.** If `lights brighter` has no phrase with "raise", then "raise the lights" gets `"unknown":["raise"]`, even though the label is right.
@@ -176,7 +178,9 @@ Each real command counts 20 times. With a small `test.csv`, one command either w
 
 ## Names
 
-Give it the home's own names for rooms, devices and scenes. A new one needs no training. Add what the thing is after an `=`, as in `"Big Bertha=fan"`, and the model reads "fan" where someone wrote the name. Then "lock Big Bertha" is `unclear`, because a fan isn't a lock. The kind can be any word that your phrases use for the thing, and does the most if it's in a `kind` list. "Den=room" is the same as "Den".
+Give it the home's own names for rooms, devices and scenes. A new one needs no training. Add what the thing is after an `=`, as in `"Big Bertha=fan"`, and the model reads "fan" where someone wrote the name. Then "lock Big Bertha" is `unclear`, because a fan isn't a lock. That needs a `kind` list for both, as the example home has. The kind can be any word that your phrases use for the thing, and does the most if it's in a `kind` list. "Den=room" is the same as "Den".
+
+**A scene can share its name with a value**, as "Away" does with an alarm's mode. "Arm the house away" is then about the alarm, "run away" and "away mode" run the scene, and "go away" does neither. "Away scene=scene" works the same as "Away=scene".
 
 **It never sees the list of what the home has.** "Turn on the pool heater" can come out as the heating, with `"unknown":["pool"]`, so check that a request makes sense for the home before acting on it.
 
@@ -184,7 +188,7 @@ Give it the home's own names for rooms, devices and scenes. A new one needs no t
 
 `./commands-model listen DIR [NAME...]` stays running. It reads a command from each line that comes in, and answers with a line of JSON. A line that isn't valid UTF-8 gets `ignore`. Names are read at the start, so restart it when they change. Starting takes about 8 ms on a Mac, most of it reading `intents.txt`, so running it once for each command works too.
 
-It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 0.9 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
+It uses `blas.Ref`, which is matrix maths in plain Blood, so it needs nothing from Apple. On 64-bit ARM Linux, `blood build commands.main --target aarch64-unknown-linux-musl` gives one 1.2 MB file that needs no libraries. That was built and tested in a Debian 13 container on the same Mac, where it gave the same answers on every test below. A home server's chip will be slower. Linux on Intel hasn't been tried.
 
 ## How often it's right
 
@@ -197,7 +201,7 @@ For the example home, with its 24 labels:
 
 - **MASSIVE is the fair test**: other people wrote it, and only about 1% of its test requests are also among the ones to train on. But it only covers lights, music, and requests that aren't for the home.
 - **The other is small, and kinder than real life.** The same author wrote it and the training phrases, and some phrases were added after seeing it. `test.csv` has 138 commands, but the phrases in `intents.txt` can produce 70 of them word for word. Those only show that nothing broke, so the table counts the other 68.
-- **Another home's model**, with 42 labels, got 27 of 31. It asked about three of the four it missed. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it got 26 to 28. The rules above don't change that much, and adding more phrases for remarks made it worse, at about 25. Expect real commands to do worse.
+- **Another home's model**, with 42 labels, got 29 of 31. It asked about one of the two it missed. Those 31 are what's left of 50 commands by the same author, without the 19 that its phrases can produce word for word. Some of that was luck: trained four times from different random numbers, it got 27 to 29, and this start was picked for other sentences it had to get right. The rules above don't change that much, and adding more phrases for remarks made it worse, at about 25. Expect real commands to do worse.
 - **Check your own test the same way.** A command that your phrases can produce doesn't tell you how the model does on new ones.
 - **Luck matters less than it did.** Training starts from random numbers, and with 500 made-up commands for each group of phrases, everyday sentences near the 80% line changed sides from one training to the next. With 1,500 they mostly stay put. Keep a list of sentences that must work, and check it each time.
 - **Locks, thermostats and scenes have only been tested on those**, so try them on real commands before relying on them.

@@ -28,6 +28,7 @@ alone = scene|goodnight|pause|play|stop|skip|next|previous|mute|unmute|resume|un
 question = will the|is the|are the|did|does|do the lights|why|should|when will|how come
 kind lights = light|lights|lamp|lamps
 kind lock = lock|locks|door|doors
+kind fan = fan|fans
 kind thermostat = thermostat|temperature|heat|heating|heater|ac|air conditioning
 kind music = music|speaker|speakers|volume|song
 all = all|every|everything|everywhere|in the house|in the whole house|in my house|in my home|in the home

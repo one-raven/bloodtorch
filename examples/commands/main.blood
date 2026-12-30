@@ -44,7 +44,7 @@ pub fn gather(spec: Spec, dir: str, mut rng: std.rand.Rng) -> (Examples, u64, u6
 
 /// Learns from what `gather` finds.
 pub fn learn(move spec: Spec, dir: str) -> Reader needs { std.sys.Fs, std.sys.Stdio, blas.Blas, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad, tables.Error, SpecError, bloodtorch.Error, blas.Error } {
-    let rng = std.rand.seeded(1)
+    let rng = std.rand.seeded(spec.seed)
     let (data, real, left_out) = gather(spec, dir, mut rng)?
     if real > 0 { std.sys.Stdio.write_out("$real real commands, $left_out of them left out because they're in test.csv\n")? }
     let params = bloodtorch.Params.new<f32>()

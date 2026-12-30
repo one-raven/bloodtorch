@@ -185,7 +185,9 @@ pub fn is_lead_in(said: [str]) -> bool {
 pub fn is_mismatched(spec: Spec, topic: str, heard: Heard, names: [str]) -> bool {
     let wanted: Vec<str> = []
     for (kind, kinds) in spec.kinds { if kind == topic { wanted = kinds.clone() } }
-    if wanted.len() == 0 || holds(heard.rest, wanted) { return false }
+    // The "lock" in "lock zorbo" is what to do, and in "lock the zorbo lock" the second one is a thing.
+    let things = [heard.rest[i].clone() for i in 0..heard.rest.len() if !spec.verbs.contains(heard.rest[i]) || (i > 0 && place(OWNERS, heard.rest[i - 1]).is_some())]
+    if wanted.len() == 0 || holds(things, wanted) { return false }
     let wrong = false
     for name in names {
         let two = name.split("=")
@@ -243,7 +245,7 @@ pub fn is_scrap(spec: Spec, label: u64, said: [str], heard: Heard) -> bool {
     if rest.len() < limited.len() { things += 1 }
     for i in 0..rest.len() {
         let word = rest[i]
-        if (is_filler(word) && word != "on") || word == "every" || word == "to" || word == "at" { continue }
+        if (is_filler(word) && word != "on") || word == "every" || word == "to" || word == "at" || word == "percent" { continue }
         if place(PRONOUNS, word).is_some() { things += 1; continue }
         if is_number(rest, i) {
             if i == 0 || !is_number(rest, i - 1) { acts.push(word.clone()) }
@@ -597,7 +599,79 @@ const LONGEST: u64 = 60
 /// lights", or if one makes no sense alone. It's then `unclear` if that part says something the whole doesn't cover.
 pub fn Reader.read_all(r: Reader, said: str, given: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     // A room is no kind of thing, so "Den=room" is only a name.
-    let names = [if name.trim().ends_with("=room") { name.split("=")[0].trim() } else { name.clone() } for name in given]
+    let plain = [if name.trim().ends_with("=room") { name.split("=")[0].trim() } else { name.clone() } for name in given]
+    let names = [without_kind(r.spec, name) for name in plain]
+    let modes = [name.clone() for name in names if is_mode(r.spec, name) && holds(words(said), [name.split("=")[0].trim()])]
+    let parts = r.read_parts(said, names)?
+    if modes.len() > 0 {
+        // "arm the house away" is about the alarm, though the home has a scene called "Away". "Go away" is about neither.
+        let without = r.read_parts(said, [name.clone() for name in names if !modes.contains(name)])?
+        let about = [u.clone() for u in without if holds(words(u.text), [mode.split("=")[0].trim() for mode in modes])]
+        let fits = [true for u in about if (u.next == "do" || u.next == "confirm") && !is_any_topic(r.spec, u.topic)].len() == about.len() && about.len() > 0
+        // "Run away" and "away scene" tell the scene to run. "Put it away" and "go away" don't.
+        let is_told = (has_verb(r.spec, said) || holds(words(said), ["scene", "mode", "routine"])) && [true for word in words(said) if place(PRONOUNS, word).is_some()].len() == 0
+        if fits || !is_told { parts = without }
+        for i in 0..parts.len() { if !fits && !is_told && is_any_topic(r.spec, parts[i].topic) && (parts[i].next == "do" || parts[i].next == "confirm") { parts[i].next = "unclear" } }
+    }
+    for i in 0..parts.len() {
+        if (parts[i].next == "do" || parts[i].next == "confirm") && r.is_room_apart(parts[i], names)? { parts[i].next = "unclear" }
+        // The names go back as they were given.
+        parts[i].names = [as_given(name, names, plain) for name in parts[i].names]
+        parts[i].except = [as_given(name, names, plain) for name in parts[i].except]
+    }
+    parts
+}
+
+/// Whether a label of `topic` takes any words, as one that runs a scene by its name does.
+priv fn is_any_topic(spec: Spec, topic: str) -> bool {
+    for i in 0..spec.labels.len() { if spec.any[i] && spec.labels[i].split(" ")[0] == topic { return true } }
+    false
+}
+
+/// `name` without its kind at the end, so that "Away scene=scene" is "Away=scene".
+priv fn without_kind(spec: Spec, name: str) -> str {
+    let two = name.split("=")
+    if two.len() != 2 || !is_any_topic(spec, two[1].trim()) { return name.clone() }
+    let own = two[0].trim()
+    let end = " ${two[1].trim()}"
+    if own.lower().ends_with(end) && own.len() > end.len() { "${own[0..own.len() - end.len()]}=${two[1].trim()}" } else { name.clone() }
+}
+
+priv fn as_given(name: str, names: [str], given: [str]) -> str {
+    for i in 0..names.len() { if names[i] != given[i] && names[i].split("=")[0] == name { return given[i].split("=")[0].trim() } }
+    name.clone()
+}
+
+/// Whether `name` is a scene that's called what another label has as a value, as "Away" is for an alarm.
+pub fn is_mode(spec: Spec, name: str) -> bool {
+    let two = name.split("=")
+    if two.len() != 2 || !is_any_topic(spec, two[1].trim()) { return false }
+    let own = std.text.join(words(two[0]), " ")
+    for values in spec.values { for value in values { if value is .Words { phrases, .. } { for phrase in phrases { if std.text.join(words(phrase), " ") == own { return true } } } } }
+    false
+}
+
+/// Whether `u` takes a room for the kind of thing beside it, as in "turn off the hall and the kettle" for a plug. "Turn off the
+/// hall" alone is about its lights.
+priv fn Reader.is_room_apart(r: Reader, u: Understood, names: [str]) -> bool needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
+    let given = [name.clone() for name in u.names if is_kind_given([name.clone()], names)]
+    if u.intent == "ask" || given.len() == 0 || given.len() == u.names.len() { return false }
+    let rest = hear(r.spec, words(u.text), names).rest
+    for (kind, kinds) in r.spec.kinds { if kind == u.topic && holds(rest, kinds) { return false } }
+    // "Turn off the kettle in the hall" says where it is.
+    if holds(rest, ["in", "at", "from", "by", "near", "inside"]) { return false }
+    let verb = verb_of(r.spec, u.text, names)
+    if verb.is_empty() { return false }
+    for name in u.names {
+        if given.contains(name) { continue }
+        let alone = r.read("$verb the $name", names)?
+        if alone.topic != u.topic { return true }
+    }
+    false
+}
+
+/// `read_all` for `names` as the phrases have them.
+priv fn Reader.read_parts(r: Reader, said: str, names: [str]) -> Vec<Understood> needs { blas.Blas, std.tasks.Tasks } fails { bloodtorch.Error, blas.Error } {
     // Nobody says this much to a home, and the time it takes grows with the square of the length.
     if words(said).len() > LONGEST {
         let whole = r.read(said, names)?
@@ -1087,7 +1161,7 @@ priv fn Reader.with_and(r: Reader, text: str, names: [str]) -> str needs { blas.
         let from: u64 = 0
         for i in 1..said.len() {
             // "his arm" is no request.
-            // Nor is "we play", unlike "turn it off play some music".
+            // Nor is "we play", unlike "turn it off play a song".
             if i <= from || place(OWNERS, said[i - 1]).is_some() || (place(WHO, said[i - 1]).is_some() && place(["it", "that", "you"], said[i - 1]).is_none()) || i + 1 >= said.len() || !r.spec.verbs.contains(said[i]) || start_of(said[from..i]) == i - from || is_lead_in(said[from..i]) || is_only_limit(r.spec, said[from..i]) || is_only_home(said[from..i]) { continue }
             let (left, right) = (r.read(std.text.join(said[from..i].to_vec(), " "), names)?, r.read(std.text.join(said[i..said.len()].to_vec(), " "), names)?)
             if is_sure(left) && is_sure(right) && !is_only_when(r.spec, left, names) && !is_bare(r.spec, right) && (left.topic != right.topic || left.intent != right.intent) {
@@ -1401,6 +1475,10 @@ pub fn full_requests(spec: Spec, text: str, names: [str]) -> Vec<str> {
     let out: Vec<str> = []
     let verb = ""
     for part in joined {
+        // "dim the pendant, floor lamp and den light to 30" is 30 for each. "dim the lights, den to 40" could be for the den alone.
+        if part.contains(" and ") && !verb.is_empty() && !is_switch(verb) && !has_verb(spec, part) {
+            if value_after(words(part)) is .Some(value) { for i in 0..out.len() { if out[i].starts_with(verb) && !has_number(words(out[i])) { out[i] = "${out[i]} $value" } } }
+        }
         if is_request(spec, part, names) {
             verb = verb_of(spec, part, names)
             out.push(part.clone())
@@ -1415,6 +1493,14 @@ pub fn full_requests(spec: Spec, text: str, names: [str]) -> Vec<str> {
         }
     }
     out
+}
+
+/// The end of `said` from its last "to" or "at", if that's a number, as "to 30" is.
+priv fn value_after(said: [str]) -> Option<str> {
+    let at: Option<u64> = .None
+    for i in 0..said.len() { if said[i] == "to" || said[i] == "at" { at = .Some(i) } }
+    if at is .Some(i) { if i + 1 < said.len() && is_number(said, i + 1) { return .Some(std.text.join(said[i..said.len()].to_vec(), " ")) } }
+    .None
 }
 
 priv fn is_switch(part: str) -> bool { holds(words(part), ["on", "off"]) }
